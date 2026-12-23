@@ -1,0 +1,81 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "computer.h"
+#include "disksector.h"
+
+#include <ctype.h>
+#include <string.h>
+
+static bool has(const char* text, size_t length, const char* word) {
+	size_t const n = strlen(word);
+	for (size_t i = 0; i + n <= length; i++) {
+		size_t k = 0;
+		while (k < n && tolower((unsigned char) text[i + k]) == word[k]) {
+			k++;
+		}
+		if (k == n) {
+			return true;
+		}
+	}
+	return false;
+}
+
+enum Computer computerOfPath(const char* path) {
+	// The innermost folder that says; the file's own name doesn't count
+	size_t end = strlen(path);
+	while (end && path[end - 1] != '/' && path[end - 1] != '\\') {
+		end--;
+	}
+	while (end) {
+		size_t start = --end;
+		while (start && path[start - 1] != '/' && path[start - 1] != '\\') {
+			start--;
+		}
+		const char* const name = path + start;
+		size_t const length = end - start;
+		if (has(name, length, "spectrum") || has(name, length, "zxs") || has(name, length, "specpls3")) {
+			return COMPUTER_SPECTRUM;
+		}
+		if (has(name, length, "amstrad") || has(name, length, "cpc")) {
+			return COMPUTER_CPC;
+		}
+		end = start;
+	}
+	return COMPUTER_UNKNOWN;
+}
+
+enum Computer computerOfDisk(struct ArqDisk* disk, unsigned side) {
+	unsigned const says = arqDiskPlatforms(disk);
+	bool const spectrum = says >> ARQ_DISK_SPECTRUM & 1, cpc = says >> ARQ_DISK_AMSTRAD_CPC & 1;
+	if (spectrum != cpc) {
+		return spectrum ? COMPUTER_SPECTRUM : COMPUTER_CPC;
+	}
+	uint8_t s[DISK_SECTOR];
+	unsigned first, sum = 0;
+	if (!diskSector(disk, side, 0, 0, s, &first)) {
+		return COMPUTER_SPECTRUM;
+	}
+	for (unsigned i = 0; i < DISK_SECTOR; i++) {
+		sum += s[i];
+	}
+	// The +3's ROM starts a disk whose first sector adds up to 3. Sectors from 1 are its own format; it reads the
+	// CPC's two as well, so for those its files are looked at: +3DOS puts its name in each
+	if ((sum & 0xFF) == 3 || (first != 0x41 && first != 0xC1)) {
+		return COMPUTER_SPECTRUM;
+	}
+	unsigned const reserved = first == 0x41 ? 2 : 0;
+	for (unsigned e = 0; e < 64; e++) {
+		uint8_t file[DISK_SECTOR];
+		if (!(e & 15) && !diskSector(disk, side, reserved, e / 16, s, &first)) {
+			break;
+		}
+		const uint8_t* const entry = s + (e & 15) * 32;
+		unsigned const sector = entry[16] * 2u;
+		if (entry[0] < 16 && !entry[12] && entry[16] && diskSector(disk, side, reserved + sector / 9, sector % 9, file, &first) &&
+			!memcmp(file, "PLUS3DOS\x1A", 9)) {
+			return COMPUTER_SPECTRUM;
+		}
+	}
+	return COMPUTER_CPC;
+}

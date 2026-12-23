@@ -1,12 +1,13 @@
 # arqZ80
 
 An emulator of home computers built on the Z80, for ARM and x86 handhelds, as a libretro core and an app of its own.
-It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3 so far; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
+It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, and the Amstrad CPC 464, 664 and 6128 (from disk so far); [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
 
 ## Games
 
 `.tap` and `.tzx` tapes, `.dsk` and `.ipf` disks (and `.m3u` lists of them), `.z80` and `.sna` snapshots and 16K `.rom` cartridges, also in a `.zip` or `.7z`. A tape
-starts by itself, on the model its name or its code asks for, and a disk on the +3.
+starts by itself, on the model its name or its code asks for. A disk starts on the +3 or the CPC, whichever its folder's
+name or its contents say it's for; Computer for Disks in the options settles it by hand.
 
 ## System ROMs
 
@@ -18,11 +19,14 @@ They go in the system folder, and are known by their contents, whatever they're 
 | 128K | `128-0.rom`, `128-1.rom` |
 | +2 | `plus2-0.rom`, `plus2-1.rom` |
 | +2A, +3 | `plus3-0.rom` to `plus3-3.rom` |
+| CPC 464 | `cpc464.rom` |
+| CPC 664 | `cpc664.rom`, `cpc_amsdos.rom` |
+| CPC 6128 | `cpc6128.rom`, `cpc_amsdos.rom` |
 
 ## Controls
 
-Pad 1 is a Kempston joystick: the D-pad and B. Its other buttons press keys, which the options change. Select opens the
-on-screen keyboard: B presses a key, Y holds it down, and L and R turn to the tape's buttons.
+Pad 1 is a Kempston joystick on the Spectrum and the first joystick on the CPC: the D-pad and B. Its other buttons press keys, which the options change. Select opens the
+on-screen keyboard: B presses a key, Y holds it down, and L and R turn to its other page (the tape's buttons, or the CPC's number pad and cursor keys).
 
 ## Building
 

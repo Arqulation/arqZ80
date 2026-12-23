@@ -17,6 +17,7 @@ set(CORE_SOURCES
 	src/cpc/cpc.c
 	src/cpc/start.c
 	src/disksector.c
+	src/computer.c
 	src/resample.c
 )
 
@@ -55,6 +56,8 @@ add_executable(specrun tests/specrun.c)
 target_link_libraries(specrun arq_z80 m)
 add_executable(cpcrun tests/cpcrun.c)
 target_link_libraries(cpcrun arq_z80 m)
+add_executable(whichtest tests/whichtest.c)
+target_link_libraries(whichtest arq_z80 m)
 
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
 # games in a .zip or .7z (arqulators-archive)

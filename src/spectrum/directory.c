@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "spectrum.h"
+#include "disksector.h"
 
 #include <ctype.h>
 #include <string.h>
@@ -10,52 +11,7 @@
 // file called DISK. A disk with neither came with a program's name to type, which is found here: the first BASIC
 // program in the directory with a line to start from, else the first one.
 
-enum { SECTOR = 512, SECTORS = 9, ENTRIES = 64 };
-
-static unsigned cellByte(const struct ArqDiskTrack* t, uint32_t cell) {
-	unsigned v = 0;
-	for (unsigned i = 0; i < 8; i++) {
-		uint32_t const at = (cell + 2 * i + 1) % t->count;
-		v = v << 1 | (t->cells[at >> 3] >> (~at & 7) & 1);
-	}
-	return v;
-}
-
-// The sector with the nth number up from the track's lowest, that number in *first; false when it isn't there
-static bool readSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nth, uint8_t out[SECTOR], unsigned* first) {
-	const struct ArqDiskTrack* const t = arqDiskTrack(disk, track, side);
-	uint32_t fields[64];
-	unsigned ids[64], count = 0, lowest = 256;
-	uint16_t shift = 0;
-	int id = -1;
-	// Each of a field's three sync marks is seen; the last has the field's mark after it
-	for (uint32_t i = 0; i < t->count + 16 && count < 64; i++) {
-		uint32_t const k = i % t->count;
-		shift = (uint16_t) (shift << 1 | (t->cells[k >> 3] >> (~k & 7) & 1));
-		if (shift != 0x4489 || i < 15) {
-			continue;
-		}
-		unsigned const mark = cellByte(t, k + 1);
-		if (mark == 0xFE) {
-			id = cellByte(t, k + 1 + 4 * 16) == 2 ? (int) cellByte(t, k + 1 + 3 * 16) : -1;
-		} else if ((mark == 0xFB || mark == 0xF8) && id >= 0) {
-			fields[count] = k + 1 + 16;
-			ids[count++] = (unsigned) id;
-			lowest = (unsigned) id < lowest ? (unsigned) id : lowest;
-			id = -1;
-		}
-	}
-	for (unsigned i = 0; i < count; i++) {
-		if (ids[i] == lowest + nth) {
-			for (unsigned b = 0; b < SECTOR; b++) {
-				out[b] = (uint8_t) cellByte(t, fields[i] + 16 * b);
-			}
-			*first = lowest;
-			return true;
-		}
-	}
-	return false;
-}
+enum { SECTOR = DISK_SECTOR, SECTORS = 9, ENTRIES = 64 };
 
 // A file's name as it's typed, without the spaces; false for one with characters that aren't typed here
 static bool typedName(const uint8_t* entry, char name[13]) {
@@ -82,7 +38,7 @@ bool specDiskProgram(struct ArqDisk* disk, unsigned side, char name[13]) {
 	uint8_t s[SECTOR];
 	unsigned first, reserved = 1, blockSectors = 2, sum = 0, unused = 0;
 	name[0] = 0;
-	if (!readSector(disk, side, 0, 0, s, &first)) {
+	if (!diskSector(disk, side, 0, 0, s, &first)) {
 		return false;
 	}
 	if (first == 1) {
@@ -114,7 +70,7 @@ bool specDiskProgram(struct ArqDisk* disk, unsigned side, char name[13]) {
 	for (unsigned e = 0; e < ENTRIES; e++) {
 		uint8_t file[SECTOR];
 		char entryName[13];
-		if (!(e & 15) && !readSector(disk, side, reserved, e / 16, s, &first)) {
+		if (!(e & 15) && !diskSector(disk, side, reserved, e / 16, s, &first)) {
 			break;
 		}
 		const uint8_t* const entry = s + (e & 15) * 32;
@@ -127,7 +83,7 @@ bool specDiskProgram(struct ArqDisk* disk, unsigned side, char name[13]) {
 			return false;
 		}
 		unsigned const sector = entry[16] * blockSectors;
-		if (!entry[16] || !readSector(disk, side, reserved + sector / SECTORS, sector % SECTORS, file, &first)) {
+		if (!entry[16] || !diskSector(disk, side, reserved + sector / SECTORS, sector % SECTORS, file, &first)) {
 			continue;
 		}
 		// +3DOS's header: its name, then at 15 what SAVE wrote (0 for a program) and at 18 the line it starts from

@@ -58,6 +58,8 @@ int main(int argc, char** argv) {
 	}
 	cpc.drives = (struct Upd765Drives) { .heads = { 1, 0 }, .cylinders = 42, .clock = 4000000 };
 	cpcInsertDisk(0, disk, 0);
+	cpcStartDisk();
+	printf("types %s\n", cpc.command[0] ? cpc.command : "nothing");
 	int const frames = number("CPCRUN_FRAMES", 200);
 	bool const reloading = getenv("CPCRUN_RELOAD") != NULL;
 	static struct CpcState saved;
@@ -66,6 +68,7 @@ int main(int argc, char** argv) {
 	struct timespec from, to;
 	clock_gettime(CLOCK_MONOTONIC, &from);
 	for (int f = 0; f < frames; f++) {
+		memset(cpc.keys, 0, sizeof(cpc.keys));
 		cpcRunFrame();
 		sound = hash(sound, cpc.samples, (size_t) cpc.soundFrames * 4);
 		samples += cpc.soundFrames;

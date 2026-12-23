@@ -15,6 +15,8 @@ set(CORE_SOURCES
 	src/spectrum/choose.c
 	src/spectrum/directory.c
 	src/cpc/cpc.c
+	src/cpc/start.c
+	src/disksector.c
 	src/resample.c
 )
 

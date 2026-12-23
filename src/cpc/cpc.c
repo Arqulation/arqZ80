@@ -373,12 +373,59 @@ void cpcKey(unsigned key) {
 	cpc.keys[key / 8] |= (uint8_t) (1u << key % 8);
 }
 
+enum { KEY_FRAMES = 3, START_FRAMES = 150 };
+
+void cpcStartDisk(void) {
+	cpc.command[0] = 0;
+	if (cpc.drives.disk[0]) {
+		cpcDiskCommand(cpc.drives.disk[0], cpc.drives.side[0], cpc.command);
+	}
+	M.typing = cpc.command[0] != 0;
+	M.typingFrames = START_FRAMES;
+}
+
+static void typeKey(char c) {
+	// By key number; the second string's are the same keys with SHIFT
+	static const char plain[] = "\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1[\r]\1\1\\\1^-@P;:/.09OILKM,87UYHJN 65RTGFBV43EWSDCX12\1Q\1A\1Z";
+	static const char shifted[] = "\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1{\1}\1\1`\1\1=|\1+*?>_)\1\1\1\1\1<('\1\1\1\1\1\1&%\1\1\1\1\1\1$#\1\1\1\1\1\1!\"";
+	const char* at = strchr(plain, c);
+	if (!at) {
+		at = strchr(shifted, c);
+		if (!at) {
+			return;
+		}
+		cpcKey(CPC_SHIFT);
+		cpcKey((unsigned) (at - shifted));
+		return;
+	}
+	cpcKey((unsigned) (at - plain));
+}
+
+static void type(void) {
+	if (!M.typing) {
+		return;
+	}
+	unsigned const length = (unsigned) strlen(cpc.command);
+	if (M.typingFrames > KEY_FRAMES) {
+		M.typingFrames--;
+	} else if (M.typingFrames) {
+		// Held for some frames, then let go for as many
+		typeKey(M.typing <= length ? cpc.command[M.typing - 1] : '\r');
+		M.typingFrames--;
+	} else if (M.typing++ > length) {
+		M.typing = 0;
+	} else {
+		M.typingFrames = 2 * KEY_FRAMES;
+	}
+}
+
 void cpcReset(void) {
 	z80Reset();
 	M.control = M.banks = M.upper = M.pen = 0;
 	M.lines = M.afterSync = M.interrupt = 0;
 	M.portA = M.portC = 0;
 	M.ports = 0x9B;
+	M.typing = 0;
 	cpcAyPower(&M.ay);
 	upd765Motor(&M.disk, false);
 	upd765Reset(&M.disk);
@@ -399,6 +446,7 @@ void cpcPower(unsigned model, unsigned crtcType) {
 void cpcRunFrame(void) {
 	cpc.soundFrames = 0;
 	frameOver = false;
+	type();
 	while (!frameOver) {
 		if (M.interrupt && z80Irq(0xFF)) {
 			M.interrupt = 0;
@@ -434,6 +482,7 @@ bool cpcLoaded(unsigned model) {
 		M.inks[i] &= 31;
 	}
 	M.mode &= 3;
+	M.typing = M.typing > strlen(cpc.command) + 1 ? 0 : M.typing;
 	M.lines %= 52;
 	M.afterSync &= 3;
 	M.beamX %= LINE_MOST;

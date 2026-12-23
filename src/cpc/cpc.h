@@ -61,6 +61,8 @@ struct CpcState {
 	struct Resample sound;
 	struct Upd765 disk;
 	uint32_t diskClock;
+	uint8_t typing;          // the keys cpcStartDisk types: how far it is (0 for none), and for how long
+	uint16_t typingFrames;
 	uint8_t ram[8][0x4000];
 };
 
@@ -69,6 +71,7 @@ struct Cpc {
 	// What isn't the machine's own state
 	uint8_t rom[3][0x4000];  // the firmware, BASIC, and AMSDOS where there's a disk drive
 	struct Upd765Drives drives;
+	char command[24];        // what cpcStartDisk types
 	uint8_t keys[10];        // the keys held, a byte a line, 1 held
 	uint8_t stereo;          // 0 mono, 1 the socket's: A left, B in the middle, C right
 	uint8_t muted;           // bits 0 to 2, the AY's channels
@@ -93,5 +96,9 @@ void cpcRunFrame(void);
 void cpcKey(unsigned key);
 // A disk in a drive, or NULL. It stays the caller's: it must be taken out before it's closed.
 void cpcInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side);
+// What starts a disk, typed at BASIC: RUN and its program's name, or |CPM. Empty when there's nothing on it to start.
+void cpcDiskCommand(struct ArqDisk* disk, unsigned side, char command[24]);
+// Types what starts the disk in the first drive, once BASIC is up
+void cpcStartDisk(void);
 // After cpc.m is put back from a save state. False when it's another machine's.
 bool cpcLoaded(unsigned model);

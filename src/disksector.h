@@ -1,0 +1,13 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include "disk.h"
+
+// Reading a disk's directory and files without its machine, to find what starts it.
+
+enum { DISK_SECTOR = 512 };
+
+// The 512-byte sector with the nth number up from the track's lowest, that number in *first; false when it isn't there
+bool diskSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nth, uint8_t out[DISK_SECTOR], unsigned* first);

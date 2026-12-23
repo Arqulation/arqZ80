@@ -20,7 +20,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] The Spectrum +2A and +3: their paging, memory delays and disk drive
 - [x] Disks that don't start by themselves: their program's name is typed
 - [x] Turning a disk over and changing it, playlists, and keeping what a game writes (Arqulators' `libretro/disks.h`)
-- [ ] The CPC 464, 664 and 6128: the 6845 and its types, the gate array
+- [x] The CPC 464, 664 and 6128 start: the 6845 (Arqulators), the gate array and its waits, the keyboard and AY sound
+- [ ] CPC games from disk, in the libretro core; the 6845's types, checked against hardware tests
 - [ ] Which machine a .dsk is for: a table of known disks, the folder it's in, then its sector numbers
 
 ## 3. Tapes with their own loaders, and the timing tests

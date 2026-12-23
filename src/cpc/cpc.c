@@ -1,0 +1,448 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "cpc.h"
+
+#include <string.h>
+
+struct Cpc cpc;
+#define M cpc.m
+
+unsigned cpcRoms(unsigned model, uint32_t crcs[3]) {
+	static const uint32_t roms[CPC_MODELS][3] = {
+		[CPC_464] = { 0x815752DF, 0x7D9A3BAC }, [CPC_664] = { 0x3F5A6DC4, 0x32FEE492, 0x1FE22ECD },
+		[CPC_6128] = { 0x0219BB74, 0xCA6AF63D, 0x1FE22ECD },
+	};
+	memcpy(crcs, roms[model], sizeof(roms[model]));
+	return cpcHasDisk(model) ? 3 : 2;
+}
+
+bool cpcHasDisk(unsigned model) {
+	return model != CPC_464;
+}
+
+// --- Memory ---
+
+static const uint8_t* readable[4];
+static uint8_t* writable[4];
+
+static void map(void) {
+	static const uint8_t sets[8][4] = {
+		{ 0, 1, 2, 3 }, { 0, 1, 2, 7 }, { 4, 5, 6, 7 }, { 0, 3, 2, 7 }, { 0, 4, 2, 3 }, { 0, 5, 2, 3 }, { 0, 6, 2, 3 }, { 0, 7, 2, 3 },
+	};
+	const uint8_t* const set = sets[M.model == CPC_6128 ? M.banks & 7 : 0];
+	for (unsigned i = 0; i < 4; i++) {
+		readable[i] = writable[i] = M.ram[set[i]];
+	}
+	// A ROM is only over what is read
+	if (!(M.control & 4)) {
+		readable[0] = cpc.rom[0];
+	}
+	if (!(M.control & 8)) {
+		readable[3] = cpc.rom[M.upper == 7 && cpcHasDisk(M.model) ? 2 : 1];
+	}
+}
+
+// --- The picture ---
+
+void cpcColour(unsigned colour, uint8_t levels[3]) {
+	// Red, green and blue as digits
+	static const uint8_t colours[32][3] = {
+		{ 1, 1, 1 }, { 1, 1, 1 }, { 0, 2, 1 }, { 2, 2, 1 }, { 0, 0, 1 }, { 2, 0, 1 }, { 0, 1, 1 }, { 2, 1, 1 },
+		{ 2, 0, 1 }, { 2, 2, 1 }, { 2, 2, 0 }, { 2, 2, 2 }, { 2, 0, 0 }, { 2, 0, 2 }, { 2, 1, 0 }, { 2, 1, 2 },
+		{ 0, 0, 1 }, { 0, 2, 1 }, { 0, 2, 0 }, { 0, 2, 2 }, { 0, 0, 0 }, { 0, 0, 2 }, { 0, 1, 0 }, { 0, 1, 2 },
+		{ 1, 0, 1 }, { 1, 2, 1 }, { 1, 2, 0 }, { 1, 2, 2 }, { 1, 0, 0 }, { 1, 0, 2 }, { 1, 1, 0 }, { 1, 1, 2 },
+	};
+	memcpy(levels, colours[colour & 31], 3);
+}
+
+static uint8_t pens[4][256][8];   // a byte's 8 pixels in each mode, as pens
+
+static void makePens(void) {
+	for (unsigned b = 0; b < 256; b++) {
+		for (unsigned x = 0; x < 8; x++) {
+			unsigned const two = x >> 2, four = x >> 1;
+			unsigned const low = (b >> (7 - two) & 1) | (b >> (3 - two) & 1) << 1;
+			pens[0][b][x] = (uint8_t) (low | (b >> (5 - two) & 1) << 2 | (b >> (1 - two) & 1) << 3);
+			pens[1][b][x] = (uint8_t) ((b >> (7 - four) & 1) | (b >> (3 - four) & 1) << 1);
+			pens[2][b][x] = b >> (7 - x) & 1;
+			pens[3][b][x] = (uint8_t) low;
+		}
+	}
+}
+
+// The beam's place: characters from the horizontal sync's start to the picture's left edge, and lines from the
+// vertical's to its top. With the firmware's settings the text is then in the middle.
+enum { LEFT = 14, TOP = 36, COLUMNS = CPC_WIDTH / 16 };
+// The monitor comes back by itself when a sync is late, and takes no notice of one that's early
+enum { LINE_LEAST = 50, LINE_MOST = 72, FRAME_LEAST = 260, FRAME_MOST = 352 };
+
+static bool frameOver;
+
+static void draw(const struct Mc6845* c) {
+	uint32_t const x = M.beamX - LEFT, y = M.beamY - TOP;
+	if (x >= COLUMNS || y >= CPC_HEIGHT || cpc.skipVideo) {
+		return;
+	}
+	uint16_t* const to = &cpc.picture[y * CPC_WIDTH + x * 16];
+	if (!c->de) {
+		uint16_t const colour = c->hsync || c->vsync ? cpc.palette[20] : cpc.palette[M.inks[16]];
+		for (unsigned i = 0; i < 16; i++) {
+			to[i] = colour;
+		}
+		return;
+	}
+	unsigned const at = (c->ma & 0x3FF) << 1 | (c->line & 7u) << 11;
+	const uint8_t* const bytes = &M.ram[c->ma >> 12 & 3][at];
+	for (unsigned n = 0; n < 2; n++) {
+		const uint8_t* const p = pens[M.mode][bytes[n]];
+		for (unsigned i = 0; i < 8; i++) {
+			to[n * 8 + i] = cpc.palette[M.inks[p[i]]];
+		}
+	}
+}
+
+// A horizontal sync's end, which the gate array counts
+static void lineCounted(void) {
+	M.lines++;
+	if (M.afterSync && !--M.afterSync) {
+		// Two lines into the vertical sync the count starts again, with an interrupt if one was far enough off
+		if (M.lines >= 32) {
+			M.interrupt = 1;
+		}
+		M.lines = 0;
+	}
+	if (M.lines == 52) {
+		M.lines = 0;
+		M.interrupt = 1;
+	}
+}
+
+static void videoTo(uint32_t clock) {
+	uint32_t const target = clock >> 2;
+	struct Mc6845* const c = &M.crtc;
+	while (M.videoClock < target) {
+		M.videoClock++;
+		uint8_t const hsync = c->hsync, vsync = c->vsync;
+		mc6845Step(c);
+		M.beamX++;
+		if (c->vsync && !vsync) {
+			M.afterSync = 2;
+			if (M.beamY >= FRAME_LEAST) {
+				frameOver = true;
+				M.beamY = 0;
+			}
+		}
+		if (c->hsync && !hsync) {
+			M.mode = M.control & 3;
+		}
+		if ((c->hsync && !hsync && M.beamX >= LINE_LEAST) || M.beamX >= LINE_MOST) {
+			M.beamX = 0;
+			M.beamY++;
+			if (M.beamY >= FRAME_MOST) {
+				frameOver = true;
+				M.beamY = 0;
+			}
+		}
+		if (hsync && !c->hsync) {
+			lineCounted();
+		}
+		draw(c);
+	}
+}
+
+// --- The sound ---
+
+#define AY8910_NAME(x) cpcAy##x
+#define AY8910_PORT_IN(s, n) cpcKeyboard(n)
+static uint8_t cpcKeyboard(unsigned port) {
+	unsigned const line = M.portC & 15;
+	return port || line > 9 ? 0xFF : (uint8_t) ~cpc.keys[line];
+}
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "ay8910.inc"
+#pragma GCC diagnostic pop
+
+// The AY has 1 MHz, and steps every 8 of its clocks
+enum { SLOT = 32 };
+static struct ResampleFilter filter;
+
+// GI's data sheet: each step 3 dB
+static int16_t const levels[16] = { 0, 78, 110, 156, 220, 311, 439, 620, 877, 1240, 1754, 2480, 3507, 4960, 7014, 9920 };
+
+static void soundTo(uint32_t clock) {
+	while (M.soundClock <= clock) {
+		uint8_t level[3];
+		cpcAyStep(&M.ay, level);
+		int const a = cpc.muted & 1 ? 0 : levels[level[0]], b = cpc.muted & 2 ? 0 : levels[level[1]], c = cpc.muted & 4 ? 0 : levels[level[2]];
+		int16_t sample[2];
+		if (resampleSlot(&M.sound, &filter, cpc.stereo ? a + (b >> 1) : (a + b + c) >> 1, cpc.stereo ? c + (b >> 1) : (a + b + c) >> 1, sample) &&
+			cpc.soundFrames < CPC_SOUND_MOST) {
+			memcpy(&cpc.samples[cpc.soundFrames++ * 2], sample, sizeof(sample));
+		}
+		M.soundClock += SLOT;
+	}
+}
+
+// --- The 8255 ---
+
+// Its port C's top bits work the AY: 1 reads a register, 2 writes it, 3 chooses it
+static void ayWorked(uint32_t clock) {
+	unsigned const what = M.portC >> 6;
+	if (what == 3) {
+		// A number past the last chooses none
+		M.ay.address = M.portA & 15;
+	} else if (what == 2) {
+		soundTo(clock);
+		cpcAyStore(&M.ay, M.ay.address, M.portA);
+	}
+}
+
+static uint8_t ppiRead(unsigned port) {
+	switch (port) {
+	case 0:
+		if (!(M.ports & 0x10)) {
+			return M.portA;
+		}
+		return M.portC >> 6 == 1 ? cpcAyLoad(&M.ay, M.ay.address) : 0xFF;
+	case 1:
+		// Made by Amstrad, for 50 Hz, with no printer, nothing on the expansion port's line and no tape
+		return (uint8_t) (0x5E | M.crtc.vsync);
+	case 2:
+		return M.portC;
+	default:
+		return 0xFF;
+	}
+}
+
+static void ppiWrite(unsigned port, uint8_t value, uint32_t clock) {
+	if (port == 0) {
+		M.portA = value;
+	} else if (port == 2) {
+		M.portC = value;
+	} else if (port == 3) {
+		if (value & 0x80) {
+			// A new control byte clears the outputs
+			M.ports = value;
+			M.portA = M.portC = 0;
+		} else {
+			unsigned const bit = value >> 1 & 7;
+			M.portC = (uint8_t) ((M.portC & ~(1u << bit)) | (value & 1u) << bit);
+		}
+	}
+	if (port != 1) {
+		ayWorked(clock);
+	}
+}
+
+// --- The disk ---
+
+static void diskTo(uint32_t clock) {
+	if (clock > M.diskClock) {
+		upd765Run(&M.disk, &cpc.drives, (clock - M.diskClock) * 250);
+		M.diskClock = clock;
+	}
+}
+
+void cpcInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side) {
+	drive &= 1;
+	cpc.drives.disk[drive] = disk;
+	cpc.drives.side[drive] = side & 1;
+	upd765Changed(&M.disk, &cpc.drives);
+}
+
+// --- Ports: each part has an address line of its own, low for it ---
+
+static uint8_t portRead(uint16_t port, uint32_t clock) {
+	uint8_t value = 0xFF;
+	if (!(port & 0x4000)) {
+		unsigned const which = port >> 8 & 3;
+		value &= which == 2 ? mc6845Status(&M.crtc) : which == 3 ? mc6845Read(&M.crtc) : 0xFF;
+	}
+	if (!(port & 0x0800)) {
+		value &= ppiRead(port >> 8 & 3);
+	}
+	if (cpcHasDisk(M.model) && (port & 0x0580) == 0x0100) {
+		diskTo(clock);
+		value &= port & 1 ? upd765Read(&M.disk) : upd765Status(&M.disk);
+	}
+	return value;
+}
+
+static void gateArrayWrite(uint8_t value) {
+	switch (value >> 6) {
+	case 0:
+		M.pen = value & 0x10 ? 16 : value & 15;
+		break;
+	case 1:
+		M.inks[M.pen] = value & 31;
+		break;
+	case 2:
+		M.control = value;
+		if (value & 0x10) {
+			M.lines = 0;
+			M.interrupt = 0;
+		}
+		map();
+		break;
+	default:
+		M.banks = value;
+		map();
+	}
+}
+
+static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
+	if ((port & 0xC000) == 0x4000) {
+		gateArrayWrite(value);
+	}
+	if (!(port & 0x4000)) {
+		unsigned const which = port >> 8 & 3;
+		if (which == 0) {
+			mc6845Address(&M.crtc, value);
+		} else if (which == 1) {
+			mc6845Write(&M.crtc, value);
+		}
+	}
+	if (!(port & 0x2000)) {
+		M.upper = value;
+		map();
+	}
+	if (!(port & 0x0800)) {
+		ppiWrite(port >> 8 & 3, value, clock);
+	}
+	if (cpcHasDisk(M.model) && !(port & 0x0480)) {
+		diskTo(clock);
+		if (!(port & 0x0100)) {
+			upd765Motor(&M.disk, value & 1);
+		} else if (port & 1) {
+			upd765Write(&M.disk, &cpc.drives, value);
+		}
+	}
+}
+
+// --- The CPU ---
+
+// The gate array holds WAIT down for three T-states of every four. The CPU looks at it in a memory access's
+// second T-state and a port's third, so an access waits until that one falls on the fourth.
+static inline void turn(unsigned clocks, unsigned phase) {
+	M.clock += (phase - (M.clock - clocks)) & 3;
+}
+
+static inline uint8_t memoryRead(uint16_t address, unsigned clocks) {
+	turn(clocks, 0);
+	return readable[address >> 14][address & 0x3FFF];
+}
+
+static inline void memoryWrite(uint16_t address, uint8_t value) {
+	turn(3, 0);
+	if (writable[address >> 14] < M.ram[4]) {
+		videoTo(M.clock);
+	}
+	writable[address >> 14][address & 0x3FFF] = value;
+}
+
+static uint8_t portIn(uint16_t port) {
+	turn(4, 3);
+	videoTo(M.clock);
+	return portRead(port, M.clock);
+}
+
+static void portOut(uint16_t port, uint8_t value) {
+	turn(4, 3);
+	videoTo(M.clock);
+	portWrite(port, value, M.clock);
+}
+
+#define z80 M.cpu
+#define Z80_STEP(n) (M.clock += (n))
+#define Z80_READ(address) memoryRead((address), 3)
+#define Z80_FETCH(address) memoryRead((address), 4)
+#define Z80_WRITE(address, data) memoryWrite((address), (data))
+#define Z80_IN(address) portIn((address))
+#define Z80_OUT(address, data) portOut((address), (data))
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "z80.inc"
+#pragma GCC diagnostic pop
+#undef z80
+
+// --- The machine ---
+
+void cpcKey(unsigned key) {
+	cpc.keys[key / 8] |= (uint8_t) (1u << key % 8);
+}
+
+void cpcReset(void) {
+	z80Reset();
+	M.control = M.banks = M.upper = M.pen = 0;
+	M.lines = M.afterSync = M.interrupt = 0;
+	M.portA = M.portC = 0;
+	M.ports = 0x9B;
+	cpcAyPower(&M.ay);
+	upd765Motor(&M.disk, false);
+	upd765Reset(&M.disk);
+	map();
+}
+
+void cpcPower(unsigned model, unsigned crtcType) {
+	memset(&M, 0, sizeof(M));
+	M.model = model;
+	M.soundClock = SLOT;
+	makePens();
+	resampleFilter(&filter, CPC_HZ / SLOT);
+	z80Power(MOSFET_NMOS);
+	mc6845Power(&M.crtc, crtcType);
+	cpcReset();
+}
+
+void cpcRunFrame(void) {
+	cpc.soundFrames = 0;
+	frameOver = false;
+	while (!frameOver) {
+		if (M.interrupt && z80Irq(0xFF)) {
+			M.interrupt = 0;
+			M.lines &= 31;
+		}
+		z80Instruction();
+		videoTo(M.clock);
+	}
+	soundTo(M.clock);
+	diskTo(M.clock);
+	// The next frame's clock starts from the microsecond this one ended in
+	uint32_t const over = M.videoClock << 2;
+	M.clock -= over;
+	M.soundClock -= over;
+	M.diskClock -= over;
+	M.videoClock = 0;
+	M.frames++;
+}
+
+bool cpcLoaded(unsigned model) {
+	if (M.model != model) {
+		return false;
+	}
+	z80Loaded();
+	mc6845Loaded(&M.crtc);
+	cpcAyLoaded(&M.ay);
+	resampleLoaded(&M.sound, &filter);
+	M.ay.address &= 15;
+	M.clock &= 0xFF;
+	M.videoClock = 0;
+	M.pen = M.pen > 16 ? 16 : M.pen;
+	for (unsigned i = 0; i < 17; i++) {
+		M.inks[i] &= 31;
+	}
+	M.mode &= 3;
+	M.lines %= 52;
+	M.afterSync &= 3;
+	M.beamX %= LINE_MOST;
+	M.beamY %= FRAME_MOST;
+	if (M.soundClock > M.clock + SLOT) {
+		M.soundClock = M.clock + SLOT;
+	}
+	M.diskClock = M.diskClock > M.clock ? M.clock : M.diskClock;
+	upd765Loaded(&M.disk, &cpc.drives);
+	map();
+	return true;
+}

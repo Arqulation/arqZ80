@@ -14,6 +14,8 @@ set(CORE_SOURCES
 	src/spectrum/snapshot.c
 	src/spectrum/choose.c
 	src/spectrum/directory.c
+	src/cpc/cpc.c
+	src/resample.c
 )
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -38,7 +40,7 @@ add_subdirectory(arqulators)
 
 add_library(arq_z80 STATIC ${CORE_SOURCES})
 target_include_directories(arq_z80 PUBLIC src)
-target_link_libraries(arq_z80 PUBLIC arqulators-z80 arqulators-ay8910 arqulators-tape arqulators-floppy m)
+target_link_libraries(arq_z80 PUBLIC arqulators-z80 arqulators-ay8910 arqulators-mc6845 arqulators-tape arqulators-floppy m)
 target_compile_options(arq_z80 PRIVATE -O3 -falign-functions=64)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo)
@@ -49,6 +51,8 @@ endif()
 # Runs games with no frontend (tests/specrun.c)
 add_executable(specrun tests/specrun.c)
 target_link_libraries(specrun arq_z80 m)
+add_executable(cpcrun tests/cpcrun.c)
+target_link_libraries(cpcrun arq_z80 m)
 
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
 # games in a .zip or .7z (arqulators-archive)

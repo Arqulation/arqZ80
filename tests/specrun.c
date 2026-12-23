@@ -19,6 +19,7 @@
 //   SPECRUN_EVERY=n      with one file: a picture every n frames too, as dir/fN.ppm
 //   SPECRUN_REAL=1       the tape's pulses, not its bytes at once
 //   SPECRUN_CHECK=1      a state saved and loaded halfway must play the same
+//   SPECRUN_RELOAD=1     a state is saved and loaded after every frame, which must change nothing
 
 static uint8_t* readFile(const char* path, size_t* size) {
 	FILE* const f = fopen(path, "rb");
@@ -103,7 +104,7 @@ int main(int argc, char** argv) {
 	}
 	int const frames = number("SPECRUN_FRAMES", 3000), every = number("SPECRUN_EVERY", 0), wanted = number("SPECRUN_MODEL", -1);
 	const char* const shots = getenv("SPECRUN_SHOTS");
-	bool const checking = getenv("SPECRUN_CHECK") != NULL;
+	bool const checking = getenv("SPECRUN_CHECK") != NULL, reloading = getenv("SPECRUN_RELOAD") != NULL;
 	for (int i = 0; i < 16; i++) {
 		unsigned const v = i & 8 ? 0xFF : 0xD7;
 		spec.palette[i] = (uint16_t) ((i & 2 ? v >> 3 << 11 : 0) | (i & 4 ? v >> 2 << 5 : 0) | (i & 1 ? v >> 3 : 0));
@@ -160,6 +161,11 @@ int main(int argc, char** argv) {
 		for (int f = 0; f < frames; f++) {
 			memset(spec.keys, 0, sizeof(spec.keys));
 			specRunFrame();
+			if (reloading) {
+				saved = spec.m;
+				spec.m = saved;
+				specLoaded((unsigned) model);
+			}
 			if (tracing) {
 				static uint32_t block, playing;
 				if (spec.m.tape.block != block || spec.m.tapePlaying != playing) {

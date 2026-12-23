@@ -1,0 +1,40 @@
+# arqZ80's roadmap
+
+One emulator for the home computers built on the Z80, apart from MSX (arqMSX). Each machine has its own folder
+under `src/`. Arqulators holds what other emulators can use too.
+
+## 1. ZX Spectrum 48K and 128K
+
+- [x] The 16K, 48K, 128K and +2: memory delays, the ULA's picture as the beam draws it, the border, the floating
+  bus, beeper and AY sound
+- [x] .tap tapes, loaded at once through the ROM's loader; .z80 and .sna snapshots
+- [x] Kempston, Sinclair and Cursor joysticks, the player's keyboard, an on-screen keyboard, keys on the pad's buttons
+- [x] Games start by themselves, on the model they are for
+- [ ] The whole set: every game starts and answers its input
+- [ ] The real-time tape path on loaders of games' own
+- [ ] Cheats, and more than one tape for a game
+
+## 2. Disks, and the Amstrad CPC
+
+- [ ] The uPD765, with .dsk and .ipf images (Arqulators, `floppy/`)
+- [ ] The Spectrum +2A and +3: their paging and memory delays
+- [ ] The CPC 464, 664 and 6128: the 6845 and its types, the gate array
+- [ ] Which machine a .dsk is for: a table of known disks, the folder it's in, then its sector numbers
+
+## 3. Tapes with their own loaders, and the timing tests
+
+- [ ] .tzx's CSW and generalized data blocks, .cdt; loaders run faster than real time
+- [ ] The Spectrum's timing tests, on each model: delays, the refresh address, the floating bus, the border
+- [ ] The CPC's timing tests
+
+## 4. More machines
+
+- [ ] ZX81, ZX80, Timex, CPC Plus and GX4000
+
+## Open questions about the hardware
+
+- Whether the refresh address on the bus delays the CPU as any other does. The reference pages leave it out; here it
+  does. A hardware test decides.
+- The AY's levels: GI's data sheet gives steps of 3 dB, which this uses. Measured chips are said to differ.
+- `EX (SP),HL`: the shared Z80 writes the low byte first. The order can matter only where the two bytes are delayed
+  differently.

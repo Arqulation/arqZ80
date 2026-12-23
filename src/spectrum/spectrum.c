@@ -1,0 +1,742 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "spectrum.h"
+
+#include <math.h>
+#include <string.h>
+
+struct Spec spec;
+#define M spec.m
+
+// --- The models ---
+
+// The ULA's times, in T-states from the interrupt: the first of a frame's delayed accesses, one before the
+// first byte of the picture is wanted; and how long the interrupt line is held.
+struct Timing {
+	uint32_t hz, line, lines, delays, interrupt;
+};
+
+static const struct Timing timings[SPEC_MODELS] = {
+	[SPEC_16K] = { 3500000, 224, 312, 14335, 32 },
+	[SPEC_48K] = { 3500000, 224, 312, 14335, 32 },
+	[SPEC_128K] = { 3546900, 228, 311, 14361, 36 },
+	[SPEC_PLUS2] = { 3546900, 228, 311, 14361, 36 },
+};
+
+static struct Timing t;
+static uint32_t frameClocks;
+static bool has128;
+
+unsigned specRoms(unsigned model, uint32_t crcs[2]) {
+	static const uint32_t roms[SPEC_MODELS][2] = {
+		[SPEC_16K] = { 0xDDEE531F }, [SPEC_48K] = { 0xDDEE531F }, [SPEC_128K] = { 0xE76799D2, 0xB96A36BE },
+		[SPEC_PLUS2] = { 0x5D2E8C66, 0x98B1320B },
+	};
+	crcs[0] = roms[model][0];
+	crcs[1] = roms[model][1];
+	return specHas128(model) ? 2 : 1;
+}
+
+uint32_t specHz(unsigned model) {
+	return timings[model].hz;
+}
+
+uint32_t specFrameClocks(unsigned model) {
+	return timings[model].line * timings[model].lines;
+}
+
+bool specHas128(unsigned model) {
+	return model >= SPEC_128K;
+}
+
+// --- Memory ---
+
+// The longest instruction runs well under this many T-states past a frame's end, its delays included
+enum { OVERRUN = 512, FRAME_MOST = 228 * 312 };
+
+static uint8_t delays[FRAME_MOST + OVERRUN];  // how long the ULA holds an access that starts at each T-state
+static uint8_t* readable[4];
+static uint8_t* writable[4];
+static bool delayed[4];
+static const uint8_t* screen;     // the bank on show
+static uint8_t* screenAt[4];      // where that bank is written, by 16K page (NULL if it isn't there)
+static uint8_t nowhere[0x4000];   // takes what is written to ROM
+
+static void map(void) {
+	unsigned const top = has128 ? M.paging & 7 : 0;
+	uint8_t* const banks[4] = { spec.rom[has128 ? M.paging >> 4 & 1 : 0], M.ram[5], M.ram[2], M.ram[top] };
+	for (unsigned i = 0; i < 4; i++) {
+		readable[i] = banks[i];
+		writable[i] = i ? banks[i] : nowhere;
+		// The ULA shares the 48K's lower 16K and the 128K's odd banks with the CPU
+		delayed[i] = i == 1 || (i == 3 && has128 && (top & 1));
+	}
+	screen = M.ram[has128 && (M.paging & 8) ? 7 : 5];
+	for (unsigned i = 0; i < 4; i++) {
+		screenAt[i] = i && banks[i] == screen ? banks[i] : NULL;
+	}
+}
+
+// A 16K has nothing above 7FFF: its bus reads FF there
+static bool absent(uint16_t address) {
+	return M.model == SPEC_16K && address >= 0x8000;
+}
+
+// --- The picture ---
+
+static uint8_t flashing;
+static uint64_t spread[256][2];   // a byte's 8 pixels as masks of 16 bits each
+
+// The ULA fetches in groups of 8 T-states: a byte, its attribute, the next byte and its attribute, then
+// nothing for 4. The first group's first byte comes 3 T-states after the first delay (the documented
+// floating bus shows them there). Two steps to a byte, 64 a line.
+enum { STEPS = 64, FIRST_FETCH = 3 };
+
+static void drawCell(unsigned line, unsigned column, uint8_t bits, uint8_t attribute) {
+	unsigned const bright = attribute >> 3 & 8;
+	uint16_t const ink = spec.palette[bright | (attribute & 7)], paper = spec.palette[bright | (attribute >> 3 & 7)];
+	bits ^= attribute & flashing ? 0xFF : 0;
+	uint64_t const inks = ink * 0x0001000100010001ull, papers = paper * 0x0001000100010001ull;
+	uint64_t const pixels[2] = { papers ^ ((inks ^ papers) & spread[bits][0]), papers ^ ((inks ^ papers) & spread[bits][1]) };
+	memcpy(&spec.picture[(SPEC_BORDER + line) * SPEC_WIDTH + SPEC_BORDER + column * 8], pixels, sizeof(pixels));
+}
+
+static unsigned bitmapAddress(unsigned line, unsigned column) {
+	return (line & 0xC0) << 5 | (line & 7) << 8 | (line & 0x38) << 2 | column;
+}
+
+// Everything fetched before a clock, drawn
+static void videoTo(uint32_t clock) {
+	uint32_t const first = t.delays + FIRST_FETCH;
+	uint32_t target = 0;
+	if (clock > first) {
+		uint32_t const since = clock - first, line = since / t.line, in = since % t.line;
+		target = line >= SPEC_SCREEN_HEIGHT ? SPEC_SCREEN_HEIGHT * STEPS
+			: line * STEPS + (in >= 128 ? STEPS : (in >> 3) * 4 + ((in & 7) < 4 ? in & 7 : 4));
+	}
+	uint32_t step = M.videoStep;
+	if (step >= target) {
+		return;
+	}
+	M.videoStep = target;
+	if (spec.skipVideo) {
+		// Only the byte a half-drawn cell needs
+		if (target & 1) {
+			M.bitmap = screen[bitmapAddress(target / STEPS, target % STEPS / 2)];
+		}
+		return;
+	}
+	if (step & 1) {
+		unsigned const line = step / STEPS, column = step % STEPS / 2;
+		drawCell(line, column, M.bitmap, screen[0x1800 + (line >> 3) * 32 + column]);
+		step++;
+	}
+	for (; step + 2 <= target; step += 2) {
+		unsigned const line = step / STEPS, column = step % STEPS / 2;
+		drawCell(line, column, screen[bitmapAddress(line, column)], screen[0x1800 + (line >> 3) * 32 + column]);
+	}
+	if (step < target) {
+		M.bitmap = screen[bitmapAddress(step / STEPS, step % STEPS / 2)];
+	}
+}
+
+// The border, in cells of 4 T-states (8 pixels), 44 a line
+enum { CELLS = SPEC_WIDTH / 8 };
+
+static void borderTo(uint32_t clock) {
+	uint32_t const first = t.delays + 1 - SPEC_BORDER * t.line - SPEC_BORDER / 2;
+	uint32_t target = 0;
+	if (clock > first) {
+		uint32_t const since = clock - first, line = since / t.line, cell = (since % t.line + 3) / 4;
+		target = line >= SPEC_HEIGHT ? SPEC_HEIGHT * CELLS : line * CELLS + (cell < CELLS ? cell : CELLS);
+	}
+	uint32_t cell = M.borderCell;
+	if (cell >= target) {
+		return;
+	}
+	M.borderCell = target;
+	if (spec.skipVideo) {
+		return;
+	}
+	uint64_t const colour = spec.palette[M.border] * 0x0001000100010001ull;
+	while (cell < target) {
+		unsigned const line = cell / CELLS, x = cell % CELLS;
+		if (x == SPEC_BORDER / 8 && line >= SPEC_BORDER && line < SPEC_BORDER + SPEC_SCREEN_HEIGHT) {
+			cell += SPEC_SCREEN_WIDTH / 8;
+			continue;
+		}
+		uint64_t const pixels[2] = { colour, colour };
+		memcpy(&spec.picture[line * SPEC_WIDTH + x * 8], pixels, sizeof(pixels));
+		cell++;
+	}
+}
+
+// What the ULA is fetching at a clock, which an unused port reads
+static uint8_t floatingBus(uint32_t clock) {
+	uint32_t const first = t.delays + FIRST_FETCH;
+	if (clock < first) {
+		return 0xFF;
+	}
+	uint32_t const line = (clock - first) / t.line, in = (clock - first) % t.line;
+	if (line >= SPEC_SCREEN_HEIGHT || in >= 128 || (in & 4)) {
+		return 0xFF;
+	}
+	unsigned const column = (in >> 3) * 2 + (in >> 1 & 1);
+	return screen[in & 1 ? 0x1800 + (line >> 3) * 32 + column : bitmapAddress(line, column)];
+}
+
+// --- The sound ---
+
+// The AY steps once every 16 T-states, so the sound is made in slots that long: the beeper's level averaged
+// over each, and the AY's at its end. A windowed sinc then takes them down to 48,000 samples a second.
+enum { SLOT = 16, PHASES = 64 };
+
+#define AY8910_NAME(x) specAy##x
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "ay8910.inc"
+#pragma GCC diagnostic pop
+
+static int16_t fir[PHASES][SPEC_FIR_TAPS];
+
+// GI's data sheet: each step 3 dB
+static int16_t const ayLevels[16] = {
+	0, 51, 73, 103, 145, 205, 290, 410, 580, 820, 1159, 1639, 2318, 3278, 4636, 6556,
+};
+// The voltages measured on port FE's output, by its bits 4 (the speaker) and 3 (the tape output), over the lowest
+static int16_t const beeperLevels[4] = { 0, 760, 7400, 7680 };
+enum { TAPE_LEVEL = 760 };
+
+static void makeFilter(void) {
+	// Cut off at 20 kHz, as part of the slots' rate, under a Blackman window
+	double const cutoff = 20000.0 / (t.hz / (double) SLOT);
+	for (int p = 0; p < PHASES; p++) {
+		double taps[SPEC_FIR_TAPS], sum = 0;
+		for (int i = 0; i < SPEC_FIR_TAPS; i++) {
+			double const x = i - (SPEC_FIR_TAPS / 2 - 1) - p / (double) PHASES, w = (x + SPEC_FIR_TAPS / 2) / SPEC_FIR_TAPS;
+			double const sinc = fabs(x) < 1e-9 ? 2 * cutoff : sin(2 * M_PI * cutoff * x) / (M_PI * x);
+			taps[i] = sinc * (0.42 - 0.5 * cos(2 * M_PI * w) + 0.08 * cos(4 * M_PI * w));
+			sum += taps[i];
+		}
+		for (int i = 0; i < SPEC_FIR_TAPS; i++) {
+			fir[p][i] = (int16_t) lrint(taps[i] / sum * 32768);
+		}
+	}
+}
+
+static void slotDone(int beeper) {
+	int left = spec.muted & 8 ? 0 : beeper, right = left;
+	if (has128) {
+		uint8_t level[3];
+		specAyStep(&M.ay, level);
+		int const a = spec.muted & 1 ? 0 : ayLevels[level[0]], b = spec.muted & 2 ? 0 : ayLevels[level[1]],
+			c = spec.muted & 4 ? 0 : ayLevels[level[2]];
+		// Stereo as fitted to the 128's AY: one channel each side, one in the middle
+		int const middle = spec.stereo == 2 ? c : b, side = spec.stereo == 2 ? b : c;
+		left += spec.stereo ? a + (middle >> 1) + (side >> 2) : (a + b + c) >> 1;
+		right += spec.stereo ? side + (middle >> 1) + (a >> 2) : (a + b + c) >> 1;
+	}
+	// Each slot is kept twice, so that the filter always reads a straight run
+	uint32_t const at = M.slotAt;
+	M.slots[0][at] = M.slots[0][at + SPEC_FIR_TAPS] = (int16_t) left;
+	M.slots[1][at] = M.slots[1][at + SPEC_FIR_TAPS] = (int16_t) right;
+	M.slotAt = at + 1 == SPEC_FIR_TAPS ? 0 : at + 1;
+	// The samples due: phase counts slots in 1/hz of a sample's length
+	M.phase += SPEC_RATE * SLOT;
+	if (M.phase < t.hz) {
+		return;
+	}
+	M.phase -= t.hz;
+	const int16_t* const taps = fir[(uint32_t) ((uint64_t) M.phase * PHASES / (SPEC_RATE * SLOT)) % PHASES];
+	for (int side = 0; side < 2; side++) {
+		const int16_t* const in = &M.slots[side][M.slotAt];
+		int32_t sum = 0;
+		for (int i = 0; i < SPEC_FIR_TAPS; i++) {
+			sum += taps[SPEC_FIR_TAPS - 1 - i] * in[i];
+		}
+		// A DC blocker, as the output's capacitor: about 8 Hz
+		int32_t const sample = sum >> 15;
+		int32_t out = (sample - M.dcIn[side]) * 256 + M.dcOut[side];
+		out -= out >> 10;
+		M.dcIn[side] = sample;
+		M.dcOut[side] = out;
+		out >>= 8;
+		if (spec.soundFrames < SPEC_SOUND_MOST) {
+			spec.sound[spec.soundFrames * 2 + side] = (int16_t) (out < -32768 ? -32768 : out > 32767 ? 32767 : out);
+		}
+	}
+	spec.soundFrames += spec.soundFrames < SPEC_SOUND_MOST;
+}
+
+static void soundTo(uint32_t clock) {
+	int const level = beeperLevels[M.ear] + (M.tapePlaying && spec.tapeSound && M.tapeLevel ? TAPE_LEVEL : 0);
+	while (M.soundClock < clock) {
+		uint32_t const end = clock < M.slotEnd ? clock : M.slotEnd;
+		M.slotSum += level * (int32_t) (end - M.soundClock);
+		M.soundClock = end;
+		if (end == M.slotEnd) {
+			slotDone(M.slotSum / SLOT);
+			M.slotSum = 0;
+			M.slotEnd += SLOT;
+		}
+	}
+}
+
+void specAyWrite(unsigned reg, uint8_t value) {
+	specAyStore(&M.ay, (int) reg, value);
+}
+
+// --- The tape ---
+
+void specPlayTape(bool play) {
+	if (play && !M.tapePlaying && spec.tapeFile && M.tape.block < spec.tapeFile->count) {
+		M.tapePlaying = 1;
+		M.tapeStarted = M.tape.block;
+		M.tapeEdge = M.clock;
+		M.tapeIdle = 0;
+	} else if (!play) {
+		M.tapePlaying = 0;
+		M.tapeByHand = 0;
+	}
+}
+
+void specRewindTape(void) {
+	specPlayTape(false);
+	arqTapeSeek(&M.tape, 0);
+}
+
+static void tapeTo(uint32_t clock) {
+	while (M.tapePlaying && M.tapeEdge <= clock) {
+		uint32_t length;
+		uint8_t level;
+		if (spec.tapeSound) {
+			soundTo(M.tapeEdge < M.soundClock ? M.soundClock : M.tapeEdge);
+		}
+		if (arqTapeNext(spec.tapeFile, &M.tape, !has128, &length, &level) == ARQ_TAPE_PULSE) {
+			M.tapeEdge += length;
+			M.tapeLevel = level;
+		} else {
+			specPlayTape(false);
+		}
+	}
+}
+
+// A loader waits for the tape's edges in a loop that reads port FE every few dozen T-states and counts in a
+// register. A loop that waits for a key reads as often, but counts nothing. So: this many reads that close, a
+// register pair changed at each, start the tape. The ROM's loop gives up after 100 without an edge and starts again
+// some 400 T-states later, so a gap that short keeps the count; it takes about 6 ms.
+enum { POLL_GAP = 160, ROUND_GAP = 1000, POLLS = 256, IDLE_FRAMES = 25 };
+
+static void tapePolled(uint32_t clock) {
+	uint32_t const hash = (uint32_t) M.cpu.bc.word << 16 ^ (uint32_t) M.cpu.de.word << 8 ^ M.cpu.hl.word;
+	uint32_t const gap = clock - M.pollClock;
+	bool const counting = hash != M.polledHash;
+	M.pollClock = clock;
+	M.polledHash = hash;
+	M.polls = !counting || gap >= ROUND_GAP ? 0 : M.polls + (gap < POLL_GAP);
+	if (M.polls >= POLLS) {
+		M.tapeIdle = 0;
+		M.polls = POLLS;
+		specPlayTape(true);
+	}
+}
+
+// Once a frame: a tape no loader has read for half a second stops. If it hadn't come to a block's bytes, it goes
+// back to the block's start, so that a tape started by mistake loses nothing.
+static void tapeWatch(void) {
+	if (!M.tapePlaying || M.tapeByHand || M.tapeIdle++ < IDLE_FRAMES) {
+		return;
+	}
+	bool const before = !M.tape.byte && M.tape.block < spec.tapeFile->count;
+	specPlayTape(false);
+	arqTapeSeek(&M.tape, before ? M.tape.block : M.tape.block + 1);
+}
+
+// --- Ports ---
+
+static uint8_t keyboard(uint8_t high) {
+	uint8_t held = 0;
+	for (unsigned row = 0; row < 8; row++) {
+		held |= high >> row & 1 ? 0 : spec.keys[row];
+	}
+	return (uint8_t) ~held & 0x1F;
+}
+
+static uint8_t portRead(uint16_t port, uint32_t clock) {
+	if (!(port & 1)) {
+		uint8_t ear;
+		if (spec.tapeFile) {
+			tapePolled(clock);
+		}
+		if (M.tapePlaying) {
+			tapeTo(clock);
+			ear = M.tapeLevel;
+		} else {
+			// With no signal in, the output leaks back: the speaker's bit, and the tape's too on an issue 2
+			ear = M.ear & 2 || (spec.issue2 && !has128 && (M.ear & 1));
+		}
+		return (uint8_t) (0xA0 | keyboard(port >> 8) | ear << 6);
+	}
+	if (spec.hasKempston && !(port & 0xE0)) {
+		return spec.kempston;
+	}
+	if (has128 && (port & 0xC002) == 0xC000) {
+		return specAyLoad(&M.ay, M.ay.address);
+	}
+	return floatingBus(clock);
+}
+
+void specPage(uint8_t value) {
+	if (has128) {
+		M.paging = value;
+	}
+	map();
+}
+
+static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
+	if (!(port & 1)) {
+		if (M.border != (value & 7)) {
+			borderTo(clock);
+			M.border = value & 7;
+		}
+		uint8_t const ear = value >> 3 & 3;
+		if (M.ear != ear) {
+			soundTo(clock);
+			M.ear = ear;
+		}
+	}
+	if (!has128) {
+		return;
+	}
+	if (!(port & 0x8002) && !(M.paging & 0x20)) {
+		if ((M.paging ^ value) & 8) {
+			videoTo(clock);
+		}
+		specPage(value);
+	}
+	if ((port & 0xC002) == 0xC000) {
+		M.ay.address = value & 15;
+	} else if ((port & 0xC002) == 0x8000) {
+		soundTo(clock);
+		specAyStore(&M.ay, M.ay.address, value);
+	}
+}
+
+// --- The CPU ---
+
+// Z80_STEP has already counted an access's clocks when its macro runs, so a delay is looked up for the
+// T-state it started at and added after.
+static inline uint8_t memoryRead(uint16_t address, unsigned clocks) {
+	unsigned const page = address >> 14;
+	if (delayed[page]) {
+		M.clock += delays[M.clock - clocks];
+	}
+	return absent(address) ? 0xFF : readable[page][address & 0x3FFF];
+}
+
+static inline void memoryWrite(uint16_t address, uint8_t value) {
+	unsigned const page = address >> 14, in = address & 0x3FFF;
+	if (delayed[page]) {
+		M.clock += delays[M.clock - 3];
+	}
+	if (screenAt[page] && in < 0x1B00) {
+		videoTo(M.clock);
+	}
+	if (!absent(address)) {
+		writable[page][in] = value;
+	}
+}
+
+static inline void internal(unsigned clocks, uint16_t address) {
+	if (delayed[address >> 14]) {
+		while (clocks--) {
+			M.clock += delays[M.clock] + 1u;
+		}
+	} else {
+		M.clock += clocks;
+	}
+}
+
+// A port's 4 T-states: the ULA delays them by the address's high byte, as memory's, and its own port's by
+// the last three. The write is made after the first of them, the read before the last ends.
+static inline uint32_t portStart(uint16_t port) {
+	M.clock -= 4;
+	if (delayed[port >> 14]) {
+		M.clock += delays[M.clock];
+	}
+	return ++M.clock;
+}
+
+static inline void portEnd(uint16_t port) {
+	if (!(port & 1)) {
+		M.clock += delays[M.clock] + 3u;
+	} else if (delayed[port >> 14]) {
+		for (int i = 0; i < 3; i++) {
+			M.clock += delays[M.clock] + 1u;
+		}
+	} else {
+		M.clock += 3;
+	}
+}
+
+static uint8_t portIn(uint16_t port) {
+	portStart(port);
+	portEnd(port);
+	return portRead(port, M.clock - 1);
+}
+
+static void portOut(uint16_t port, uint8_t value) {
+	uint32_t const clock = portStart(port);
+	portEnd(port);
+	portWrite(port, value, clock);
+}
+
+#define z80 M.cpu
+#define Z80_STEP(n) (M.clock += (n))
+#define Z80_INTERNAL(n, address) internal((n), (address))
+#define Z80_READ(address) memoryRead((address), 3)
+#define Z80_FETCH(address) memoryRead((address), 4)
+#define Z80_WRITE(address, data) memoryWrite((address), (data))
+#define Z80_IN(address) portIn((address))
+#define Z80_OUT(address, data) portOut((address), (data))
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "z80.inc"
+#pragma GCC diagnostic pop
+#undef z80
+
+// --- Loading at once ---
+
+// The ROM's LD-BYTES has the byte that says header or data in A', whether to load or verify in F''s carry, the
+// address in IX and the length in DE by the time it looks for the first edge, at 056C. From there on this does
+// its work with the tape's next block, and returns as it would.
+enum { LD_START = 0x056C };
+
+static void poke(uint16_t address, uint8_t value) {
+	unsigned const page = address >> 14;
+	if (screenAt[page] && (address & 0x3FFF) < 0x1B00) {
+		videoTo(M.clock);
+	}
+	if (!absent(address)) {
+		writable[page][address & 0x3FFF] = value;
+	}
+}
+
+static uint8_t peek(uint16_t address) {
+	return absent(address) ? 0xFF : readable[address >> 14][address & 0x3FFF];
+}
+
+static bool loadBlock(void) {
+	const struct ArqTape* const file = spec.tapeFile;
+	if (M.tapePlaying || !file || (has128 && !(M.paging & 0x10)) || readable[0][LD_START] != 0xCD) {
+		return false;
+	}
+	uint32_t const block = arqTapePlays(file, M.tape.block);
+	if (block == file->count) {
+		// At the tape's end it's wound back, for a game whose later parts want the first again
+		if (M.tape.block) {
+			arqTapeSeek(&M.tape, 0);
+			return loadBlock();
+		}
+		return false;
+	}
+	const struct ArqTapeBlock* const b = &file->blocks[block];
+	if (!arqTapeStandard(b)) {
+		return false;
+	}
+	arqTapeSeek(&M.tape, block + 1);
+	const uint8_t* const bytes = file->file + b->at;
+	uint8_t const flag = M.cpu.af_.byte.hi;
+	bool const load = M.cpu.af_.byte.lo & 1;
+	uint8_t parity = bytes[0], last = bytes[0];
+	uint16_t ix = M.cpu.ix.word, left = M.cpu.de.word;
+	bool good = false;
+	if (bytes[0] == flag) {
+		uint32_t at = 1;
+		bool same = true;
+		while (left && at < b->size && same) {
+			last = bytes[at++];
+			parity ^= last;
+			if (load) {
+				poke(ix, last);
+			} else {
+				same = peek(ix) == last;
+			}
+			if (same) {
+				ix++;
+				left--;
+			}
+		}
+		if (!left && at < b->size) {
+			last = bytes[at];
+			parity ^= last;
+			good = !parity;
+		}
+	}
+	M.cpu.ix.word = ix;
+	M.cpu.de.word = left;
+	M.cpu.hl.byte.hi = parity;
+	M.cpu.hl.byte.lo = last;
+	M.cpu.bc.byte.hi = 0xB0;
+	M.cpu.af.word = (uint16_t) (parity << 8 | (good ? 1 : 0));
+	M.cpu.cf = good, M.cpu.zf = 0, M.cpu.nf = 1, M.cpu.pf = 0, M.cpu.sf = 0, M.cpu.hf = 0;
+	M.cpu.pc = (uint16_t) (peek(M.cpu.sp) | peek((uint16_t) (M.cpu.sp + 1)) << 8);
+	M.cpu.sp = (uint16_t) (M.cpu.sp + 2);
+	return true;
+}
+
+void specInsertTape(struct ArqTape* tape) {
+	specPlayTape(false);
+	arqTapeClose(spec.tapeFile);
+	spec.tapeFile = tape;
+	arqTapeSeek(&M.tape, 0);
+}
+
+// --- Typing ---
+
+// What loads a tape, a key (and the one held with it) at a time; NO_KEY for none
+enum { NO_KEY = 0xFF, KEY_FRAMES = 5 };
+static const uint8_t typed48[][2] = {
+	{ SPEC_J, NO_KEY }, { SPEC_P, SPEC_SYMBOL }, { SPEC_P, SPEC_SYMBOL }, { SPEC_ENTER, NO_KEY },
+};
+static const uint8_t typed128[][2] = { { SPEC_ENTER, NO_KEY } };
+
+void specLoadTape(void) {
+	M.typing = 1;
+	// The RAM test and the start of BASIC take about a second and a half
+	M.typingFrames = has128 ? 130 : 100;
+}
+
+void specKey(unsigned key) {
+	spec.keys[key / 5] |= (uint8_t) (1u << key % 5);
+}
+
+static void type(void) {
+	if (!M.typing) {
+		return;
+	}
+	if (M.typingFrames > KEY_FRAMES) {
+		M.typingFrames--;
+		return;
+	}
+	// Held for some frames, then let go for as many
+	unsigned const count = has128 ? 1 : 4;
+	const uint8_t* const keys = has128 ? typed128[0] : typed48[(M.typing - 1u) & 3];
+	if (M.typingFrames) {
+		specKey(keys[0]);
+		if (keys[1] != NO_KEY) {
+			specKey(keys[1]);
+		}
+		M.typingFrames--;
+	} else if (M.typing++ == count) {
+		M.typing = 0;
+	} else {
+		M.typingFrames = 2 * KEY_FRAMES;
+	}
+}
+
+// --- The machine ---
+
+static void setUp(unsigned model) {
+	t = timings[model];
+	frameClocks = t.line * t.lines;
+	has128 = specHas128(model);
+	static const uint8_t pattern[8] = { 6, 5, 4, 3, 2, 1, 0, 0 };
+	memset(delays, 0, sizeof(delays));
+	for (unsigned line = 0; line < SPEC_SCREEN_HEIGHT; line++) {
+		for (unsigned i = 0; i < 128; i++) {
+			delays[t.delays + line * t.line + i] = pattern[i & 7];
+		}
+	}
+	for (unsigned byte = 0; byte < 256; byte++) {
+		uint16_t pixels[8];
+		for (unsigned i = 0; i < 8; i++) {
+			pixels[i] = byte << i & 0x80 ? 0xFFFF : 0;
+		}
+		memcpy(spread[byte], pixels, sizeof(pixels));
+	}
+	makeFilter();
+	map();
+}
+
+static void startFrame(void) {
+	M.videoStep = M.borderCell = 0;
+	flashing = M.frames & 16 ? 0x80 : 0;
+}
+
+void specPower(unsigned model) {
+	memset(&M, 0, sizeof(M));
+	M.model = model;
+	M.slotEnd = SLOT;
+	M.border = 7;
+	setUp(model);
+	z80Power(MOSFET_NMOS);
+	specAyPower(&M.ay);
+	startFrame();
+}
+
+void specReset(void) {
+	z80Reset();
+	M.paging = 0;
+	M.typing = 0;
+	M.polls = 0;
+	specPlayTape(false);
+	soundTo(M.clock);
+	specAyPower(&M.ay);
+	map();
+}
+
+void specRunFrame(void) {
+	spec.soundFrames = 0;
+	type();
+	while (M.clock < frameClocks) {
+		if (M.clock < t.interrupt) {
+			z80Irq(0xFF);
+		}
+		if (M.cpu.pc == LD_START && spec.instantLoad && loadBlock()) {
+			continue;
+		}
+		z80Instruction();
+	}
+	videoTo(frameClocks);
+	borderTo(frameClocks);
+	tapeTo(frameClocks);
+	soundTo(frameClocks);
+	tapeWatch();
+	// The next frame's clock starts from its interrupt
+	M.clock -= frameClocks;
+	M.soundClock -= frameClocks;
+	M.slotEnd -= frameClocks;
+	M.pollClock -= frameClocks;
+	M.tapeEdge = M.tapePlaying ? M.tapeEdge - frameClocks : 0;
+	M.frames++;
+	startFrame();
+}
+
+bool specLoaded(unsigned model) {
+	if (M.model != model) {
+		return false;
+	}
+	z80Loaded();
+	specAyLoaded(&M.ay);
+	M.ay.address &= 15;
+	M.clock %= frameClocks;
+	M.border &= 7;
+	M.ear &= 3;
+	M.typing = M.typing > 4 ? 0 : M.typing;
+	M.videoStep = M.videoStep > SPEC_SCREEN_HEIGHT * STEPS ? 0 : M.videoStep;
+	M.borderCell = M.borderCell > SPEC_HEIGHT * CELLS ? 0 : M.borderCell;
+	M.slotAt %= SPEC_FIR_TAPS;
+	M.phase %= t.hz;
+	if (M.soundClock > frameClocks || M.slotEnd <= M.soundClock || M.slotEnd - M.soundClock > SLOT) {
+		M.soundClock = M.clock;
+		M.slotEnd = M.clock + SLOT;
+	}
+	arqTapeLoaded(spec.tapeFile, &M.tape);
+	M.tapeLevel &= 1;
+	M.tapePlaying = M.tapePlaying && spec.tapeFile;
+	setUp(model);
+	flashing = M.frames & 16 ? 0x80 : 0;
+	return true;
+}

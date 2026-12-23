@@ -1,0 +1,208 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "spectrum/spectrum.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+// specrun <folder of ROMs> <file>...: runs each .tap, .tzx, .z80 or .sna with no frontend and prints, a line a
+// file, the model, the picture's hash at the end, how many of the last 200 frames changed it, whether pressing
+// keys and the joystick changed it from what it would have been, how far the tape got, and the frames a second.
+//   SPECRUN_FRAMES=n     how long (3000)
+//   SPECRUN_MODEL=n      spectrum.h's SpecModel in place of the one chosen
+//   SPECRUN_SHOTS=dir    the picture at the end, and after the keys, as dir/N.ppm and dir/N-keys.ppm
+//   SPECRUN_EVERY=n      with one file: a picture every n frames too, as dir/fN.ppm
+//   SPECRUN_REAL=1       the tape's pulses, not its bytes at once
+//   SPECRUN_CHECK=1      a state saved and loaded halfway must play the same
+
+static uint8_t* readFile(const char* path, size_t* size) {
+	FILE* const f = fopen(path, "rb");
+	if (!f) {
+		return NULL;
+	}
+	fseek(f, 0, SEEK_END);
+	long const length = ftell(f);
+	rewind(f);
+	uint8_t* const data = malloc(length > 0 ? (size_t) length : 1);
+	*size = fread(data, 1, length > 0 ? (size_t) length : 0, f);
+	fclose(f);
+	return data;
+}
+
+static uint32_t hash(uint32_t h, const void* data, size_t size) {
+	for (const uint8_t* p = data; size--; p++) {
+		h = (h ^ *p) * 16777619;
+	}
+	return h;
+}
+
+static uint32_t pictureHash(void) {
+	return hash(2166136261u, spec.picture, sizeof(spec.picture));
+}
+
+static void shot(const char* folder, const char* name) {
+	char path[4096];
+	snprintf(path, sizeof(path), "%s/%s.ppm", folder, name);
+	FILE* const f = fopen(path, "wb");
+	if (!f) {
+		return;
+	}
+	fprintf(f, "P6 %d %d 255\n", SPEC_WIDTH, SPEC_HEIGHT);
+	for (int i = 0; i < SPEC_WIDTH * SPEC_HEIGHT; i++) {
+		unsigned const p = spec.picture[i];
+		uint8_t const rgb[3] = { (uint8_t) (p >> 11 << 3), (uint8_t) (p >> 5 << 2), (uint8_t) (p << 3) };
+		fwrite(rgb, 1, 3, f);
+	}
+	fclose(f);
+}
+
+static bool roms(const char* folder, unsigned model) {
+	static const char* const names[SPEC_MODELS][2] = {
+		{ "48.rom", NULL }, { "48.rom", NULL }, { "128-0.rom", "128-1.rom" }, { "plus2-0.rom", "plus2-1.rom" },
+	};
+	for (int i = 0; i < 2 && names[model][i]; i++) {
+		char path[4096];
+		size_t size = 0;
+		snprintf(path, sizeof(path), "%s/%s", folder, names[model][i]);
+		uint8_t* const rom = readFile(path, &size);
+		if (!rom || size != 0x4000) {
+			fprintf(stderr, "no %s\n", path);
+			return false;
+		}
+		memcpy(spec.rom[i], rom, 0x4000);
+		free(rom);
+	}
+	return true;
+}
+
+static int number(const char* name, int fallback) {
+	return getenv(name) ? atoi(getenv(name)) : fallback;
+}
+
+// The keys most games start and are played with, one after another, and the joystick's fire with them
+static void press(int frame) {
+	static const uint8_t keys[] = { SPEC_ENTER, SPEC_SPACE, SPEC_1, SPEC_0, SPEC_S, SPEC_5, SPEC_Q, SPEC_P, SPEC_O, SPEC_A, SPEC_M, SPEC_2, SPEC_K, SPEC_J, SPEC_Y, SPEC_N };
+	memset(spec.keys, 0, sizeof(spec.keys));
+	spec.kempston = 0;
+	if (frame % 20 < 8) {
+		specKey(keys[frame / 20 % (int) sizeof(keys)]);
+		spec.kempston = (uint8_t) (frame / 20 % 3 ? 1u << (frame / 20 % 5) : SPEC_KEMPSTON_FIRE);
+	}
+}
+
+int main(int argc, char** argv) {
+	if (argc < 3) {
+		fprintf(stderr, "specrun <ROMs> <file>...\n");
+		return 2;
+	}
+	int const frames = number("SPECRUN_FRAMES", 3000), every = number("SPECRUN_EVERY", 0), wanted = number("SPECRUN_MODEL", -1);
+	const char* const shots = getenv("SPECRUN_SHOTS");
+	bool const checking = getenv("SPECRUN_CHECK") != NULL;
+	for (int i = 0; i < 16; i++) {
+		unsigned const v = i & 8 ? 0xFF : 0xD7;
+		spec.palette[i] = (uint16_t) ((i & 2 ? v >> 3 << 11 : 0) | (i & 4 ? v >> 2 << 5 : 0) | (i & 1 ? v >> 3 : 0));
+	}
+	spec.hasKempston = true;
+	spec.instantLoad = !getenv("SPECRUN_REAL");
+	static struct SpecState saved;
+	int failures = 0;
+	for (int n = 1; n < argc - 1; n++) {
+		const char* const path = argv[n + 1];
+		const char* const slash = strrchr(path, '/');
+		size_t size = 0;
+		uint8_t* const data = readFile(path, &size);
+		const char* const dot = strrchr(path, '.');
+		bool const isTape = data && dot && (!strcasecmp(dot, ".tap") || !strcasecmp(dot, ".tzx"));
+		struct ArqTape* const tape = isTape ? arqTapeOpen(data, size) : NULL;
+		int model = tape ? (int) specTapeModel(tape, slash ? slash + 1 : path) : data && !isTape ? specSnapshotModel(data, size) : -1;
+		if (model < 0) {
+			printf("%d\tBAD\t%s\n", n, path);
+			free(data);
+			failures++;
+			continue;
+		}
+		model = wanted >= 0 ? wanted : model;
+		if (!roms(argv[1], (unsigned) model)) {
+			return 2;
+		}
+		specPower((unsigned) model);
+		specInsertTape(tape);
+		memset(spec.keys, 0, sizeof(spec.keys));
+		spec.kempston = 0;
+		if (tape) {
+			specLoadTape();
+		} else if (!specSnapshot(data, size)) {
+			printf("%d\tBAD\t%s\n", n, path);
+			free(data);
+			failures++;
+			continue;
+		}
+		free(data);
+		struct timespec from, to;
+		clock_gettime(CLOCK_MONOTONIC, &from);
+		uint32_t last = 0, soundHash = 2166136261u;
+		int moved = 0;
+		char name[32];
+		for (int f = 0; f < frames; f++) {
+			memset(spec.keys, 0, sizeof(spec.keys));
+			specRunFrame();
+			soundHash = hash(soundHash, spec.sound, (size_t) spec.soundFrames * 4);
+			if (f >= frames - 200) {
+				uint32_t const h = pictureHash();
+				moved += h != last;
+				last = h;
+			}
+			if (every && f % every == 0 && shots) {
+				snprintf(name, sizeof(name), "f%05d", f);
+				shot(shots, name);
+			}
+		}
+		clock_gettime(CLOCK_MONOTONIC, &to);
+		double const seconds = (double) (to.tv_sec - from.tv_sec) + (double) (to.tv_nsec - from.tv_nsec) / 1e9;
+		if (shots) {
+			snprintf(name, sizeof(name), "%d", n);
+			shot(shots, name);
+		}
+		uint32_t const end = last;
+		uint32_t const tapeAt = spec.m.tape.block;
+		// Left alone, then again from here with keys pressed
+		saved = spec.m;
+		uint32_t alone[2] = { 2166136261u, 2166136261u }, pressed = 2166136261u, again[2] = { 2166136261u, 2166136261u };
+		for (int f = 0; f < 640; f++) {
+			memset(spec.keys, 0, sizeof(spec.keys));
+			specRunFrame();
+			alone[0] = hash(alone[0], spec.picture, sizeof(spec.picture));
+			alone[1] = hash(alone[1], spec.sound, (size_t) spec.soundFrames * 4);
+		}
+		if (checking) {
+			spec.m = saved;
+			specLoaded((unsigned) model);
+			for (int f = 0; f < 640; f++) {
+				specRunFrame();
+				again[0] = hash(again[0], spec.picture, sizeof(spec.picture));
+				again[1] = hash(again[1], spec.sound, (size_t) spec.soundFrames * 4);
+			}
+			failures += again[0] != alone[0] || again[1] != alone[1];
+		}
+		spec.m = saved;
+		specLoaded((unsigned) model);
+		for (int f = 0; f < 640; f++) {
+			press(f);
+			specRunFrame();
+			pressed = hash(pressed, spec.picture, sizeof(spec.picture));
+		}
+		if (shots) {
+			snprintf(name, sizeof(name), "%d-keys", n);
+			shot(shots, name);
+		}
+		static const char* const models[SPEC_MODELS] = { "16K", "48K", "128K", "+2" };
+		printf("%d\t%s\t%08x\t%08x\tmoved=%d\t%s\ttape=%u/%u\tfps=%.0f\t%s%s\n", n, models[model], end, soundHash, moved,
+			pressed != alone[0] ? "answers" : "deaf", tapeAt, tape ? tape->count : 0, frames / seconds,
+			!checking ? "" : again[0] == alone[0] && again[1] == alone[1] ? "same " : "STATE DIFFERS ", slash ? slash + 1 : path);
+		fflush(stdout);
+	}
+	return failures != 0;
+}

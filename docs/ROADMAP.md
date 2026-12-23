@@ -27,7 +27,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 
 ## 3. Tapes with their own loaders, and the timing tests
 
-- [ ] .tzx's CSW and generalized data blocks, .cdt; loaders run faster than real time
+- [x] The CPC's tapes (.cdt), its motor worked by the machine; loaders run faster than real time
+- [ ] .tzx's CSW and generalized data blocks
 - [ ] For arqMSX: .cas images and .tsx's Kansas City blocks (Arqulators, `tape/`)
 - [ ] The Spectrum's timing tests, on each model: delays, the refresh address, the floating bus, the border
 - [ ] The CPC's timing tests

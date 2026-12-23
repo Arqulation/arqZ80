@@ -1,13 +1,13 @@
 # arqZ80
 
 An emulator of home computers built on the Z80, for ARM and x86 handhelds, as a libretro core and an app of its own.
-It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, and the Amstrad CPC 464, 664 and 6128 (from disk so far); [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
+It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, and the Amstrad CPC 464, 664 and 6128; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
 
 ## Games
 
-`.tap` and `.tzx` tapes, `.dsk` and `.ipf` disks (and `.m3u` lists of them), `.z80` and `.sna` snapshots and 16K `.rom` cartridges, also in a `.zip` or `.7z`. A tape
+`.tap`, `.tzx` and `.cdt` tapes, `.dsk` and `.ipf` disks (and `.m3u` lists of them), `.z80` and `.sna` snapshots and 16K `.rom` cartridges, also in a `.zip` or `.7z`. A tape
 starts by itself, on the model its name or its code asks for. A disk starts on the +3 or the CPC, whichever its folder's
-name or its contents say it's for; Computer for Disks in the options settles it by hand.
+name or its contents say it's for, and a `.cdt` on the CPC; Computer in the options settles it by hand.
 
 ## System ROMs
 

@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-// Runs a CPC with no frontend: cpcrun <464|664|6128> <its ROM> <AMSDOS ROM, or -> <picture.ppm> [disk]
+// Runs a CPC with no frontend: cpcrun <464|664|6128> <its ROM> <AMSDOS ROM, or -> <picture.ppm> [disk or tape]
 //   CPCRUN_FRAMES=n   how long (200)
 //   CPCRUN_CRTC=n     the 6845's type (0)
 //   CPCRUN_CRTC_SHOWN=1   its registers at the end
@@ -55,12 +55,14 @@ int main(int argc, char** argv) {
 	struct ArqDisk* disk = NULL;
 	if (argc > 5) {
 		disk = arqDiskOpen(file, readFile(argv[5], file, sizeof(file)));
-		printf("disk %s\n", disk ? "opened" : "not read");
+		struct ArqTape* const tape = disk ? NULL : arqTapeOpen(file, readFile(argv[5], file, sizeof(file)));
+		cpcInsertTape(tape);
+		printf("%s\n", disk ? "disk opened" : tape ? "tape opened" : "not read");
 	}
 	cpc.drives = (struct Upd765Drives) { .heads = { 1, 0 }, .cylinders = 42, .clock = 4000000 };
 	cpcInsertDisk(0, disk, 0);
-	cpcStartDisk();
-	printf("types %s\n", cpc.command[0] ? cpc.command : "nothing");
+	cpcStartMedia();
+	printf("types %s\n", !disk && cpc.tapeFile ? "for the tape" : cpc.command[0] ? cpc.command : "nothing");
 	int const frames = number("CPCRUN_FRAMES", 200);
 	bool const reloading = getenv("CPCRUN_RELOAD") != NULL;
 	static struct CpcState saved;
@@ -105,6 +107,10 @@ int main(int argc, char** argv) {
 		}
 		fclose(out);
 	}
+	if (cpc.tapeFile) {
+		printf("tape at block %u of %u, %s\n", cpc.m.tape.block, cpc.tapeFile->count, cpcTapeRuns() ? "running" : "stopped");
+	}
+	cpcInsertTape(NULL);
 	arqDiskClose(disk);
 	return 0;
 }

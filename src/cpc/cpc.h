@@ -6,6 +6,7 @@
 #include "z80.h"
 #include "ay8910.h"
 #include "mc6845.h"
+#include "tape.h"
 #include "upd765.h"
 #include "resample.h"
 
@@ -61,7 +62,12 @@ struct CpcState {
 	struct Resample sound;
 	struct Upd765 disk;
 	uint32_t diskClock;
-	uint8_t typing;          // the keys cpcStartDisk types: how far it is (0 for none), and for how long
+	// The tape: where it is, when its level next changes, by the clock with the motor on and from now with it off, and
+	// the sevenths of a T-state left over from its own time
+	struct ArqTapeAt tape;
+	uint32_t tapeEdge, tapeRest;
+	uint8_t tapeLevel, tapeEnded;
+	uint8_t typing;          // the keys cpcStartMedia types: how far it is (0 for none), and for how long
 	uint16_t typingFrames;
 	uint8_t ram[8][0x4000];
 };
@@ -71,7 +77,8 @@ struct Cpc {
 	// What isn't the machine's own state
 	uint8_t rom[3][0x4000];  // the firmware, BASIC, and AMSDOS where there's a disk drive
 	struct Upd765Drives drives;
-	char command[24];        // what cpcStartDisk types
+	struct ArqTape* tapeFile;
+	char command[24];        // what cpcStartMedia types
 	uint8_t keys[10];        // the keys held, a byte a line, 1 held
 	uint8_t stereo;          // 0 mono, 1 the socket's: A left, B in the middle, C right
 	uint8_t muted;           // bits 0 to 2, the AY's channels
@@ -98,7 +105,11 @@ void cpcKey(unsigned key);
 void cpcInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side);
 // What starts a disk, typed at BASIC: RUN and its program's name, or |CPM. Empty when there's nothing on it to start.
 void cpcDiskCommand(struct ArqDisk* disk, unsigned side, char command[24]);
-// Types what starts the disk in the first drive, once BASIC is up
-void cpcStartDisk(void);
+// Types what starts the disk in the first drive, or the tape without one, once BASIC is up
+void cpcStartMedia(void);
+// A tape in the recorder (cpc owns it from then on; NULL to take it out). The machine works its motor.
+void cpcInsertTape(struct ArqTape* tape);
+void cpcRewindTape(void);
+bool cpcTapeRuns(void);
 // After cpc.m is put back from a save state. False when it's another machine's.
 bool cpcLoaded(unsigned model);

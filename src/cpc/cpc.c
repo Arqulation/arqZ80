@@ -185,6 +185,57 @@ static void soundTo(uint32_t clock) {
 	}
 }
 
+// --- The tape ---
+
+static bool motor(void) {
+	return M.portC & 0x10;
+}
+
+bool cpcTapeRuns(void) {
+	return cpc.tapeFile && motor() && !M.tapeEnded;
+}
+
+static void tapeTo(uint32_t clock) {
+	while (cpcTapeRuns() && M.tapeEdge <= clock) {
+		uint32_t length;
+		uint8_t level;
+		enum ArqTapeEvent const event = arqTapeNext(cpc.tapeFile, &M.tape, false, &length, &level);
+		M.tapeLevel = level;
+		if (event == ARQ_TAPE_PULSE) {
+			// The file counts 3.5 MHz clocks
+			uint64_t const sevenths = (uint64_t) length * 8 + M.tapeRest;
+			M.tapeEdge += (uint32_t) (sevenths / 7);
+			M.tapeRest = (uint32_t) (sevenths % 7);
+		} else if (event == ARQ_TAPE_END) {
+			M.tapeEnded = 1;
+		}
+		// A stop in the file is for a machine that can't stop the tape itself
+	}
+}
+
+// The 8255 gives the motor's relay a new level
+static void motorTurned(bool before, uint32_t clock) {
+	if (motor() && !before) {
+		M.tapeEdge += clock;
+	} else if (!motor() && before) {
+		M.tapeEdge = M.tapeEdge > clock ? M.tapeEdge - clock : 0;
+	}
+}
+
+void cpcRewindTape(void) {
+	// The firmware lets the motor run two seconds before it listens. A cassette's blank leader lasts longer; a file
+	// may start with its first tone
+	arqTapeSeek(&M.tape, 0);
+	M.tapeEdge = (motor() ? M.clock : 0) + 3 * CPC_HZ;
+	M.tapeRest = M.tapeLevel = M.tapeEnded = 0;
+}
+
+void cpcInsertTape(struct ArqTape* tape) {
+	arqTapeClose(cpc.tapeFile);
+	cpc.tapeFile = tape;
+	cpcRewindTape();
+}
+
 // --- The 8255 ---
 
 // Its port C's top bits work the AY: 1 reads a register, 2 writes it, 3 chooses it
@@ -199,7 +250,7 @@ static void ayWorked(uint32_t clock) {
 	}
 }
 
-static uint8_t ppiRead(unsigned port) {
+static uint8_t ppiRead(unsigned port, uint32_t clock) {
 	switch (port) {
 	case 0:
 		if (!(M.ports & 0x10)) {
@@ -207,8 +258,9 @@ static uint8_t ppiRead(unsigned port) {
 		}
 		return M.portC >> 6 == 1 ? cpcAyLoad(&M.ay, M.ay.address) : 0xFF;
 	case 1:
-		// Made by Amstrad, for 50 Hz, with no printer, nothing on the expansion port's line and no tape
-		return (uint8_t) (0x5E | M.crtc.vsync);
+		// Made by Amstrad, for 50 Hz, with no printer and nothing on the expansion port's line; and the tape
+		tapeTo(clock);
+		return (uint8_t) (0x5E | M.crtc.vsync | M.tapeLevel << 7);
 	case 2:
 		return M.portC;
 	default:
@@ -217,6 +269,8 @@ static uint8_t ppiRead(unsigned port) {
 }
 
 static void ppiWrite(unsigned port, uint8_t value, uint32_t clock) {
+	bool const before = motor();
+	tapeTo(clock);
 	if (port == 0) {
 		M.portA = value;
 	} else if (port == 2) {
@@ -234,6 +288,7 @@ static void ppiWrite(unsigned port, uint8_t value, uint32_t clock) {
 	if (port != 1) {
 		ayWorked(clock);
 	}
+	motorTurned(before, clock);
 }
 
 // --- The disk ---
@@ -261,7 +316,7 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 		value &= which == 2 ? mc6845Status(&M.crtc) : which == 3 ? mc6845Read(&M.crtc) : 0xFF;
 	}
 	if (!(port & 0x0800)) {
-		value &= ppiRead(port >> 8 & 3);
+		value &= ppiRead(port >> 8 & 3, clock);
 	}
 	if (cpcHasDisk(M.model) && (port & 0x0580) == 0x0100) {
 		diskTo(clock);
@@ -375,10 +430,13 @@ void cpcKey(unsigned key) {
 
 enum { KEY_FRAMES = 3, START_FRAMES = 150 };
 
-void cpcStartDisk(void) {
+void cpcStartMedia(void) {
 	cpc.command[0] = 0;
 	if (cpc.drives.disk[0]) {
 		cpcDiskCommand(cpc.drives.disk[0], cpc.drives.side[0], cpc.command);
+	} else if (cpc.tapeFile) {
+		// The firmware then asks for PLAY and any key: the RETURN that ends every command
+		strcpy(cpc.command, cpcHasDisk(M.model) ? "|TAPE\rRUN\"\r" : "RUN\"\r");
 	}
 	M.typing = cpc.command[0] != 0;
 	M.typingFrames = START_FRAMES;
@@ -423,7 +481,9 @@ void cpcReset(void) {
 	z80Reset();
 	M.control = M.banks = M.upper = M.pen = 0;
 	M.lines = M.afterSync = M.interrupt = 0;
+	bool const before = motor();
 	M.portA = M.portC = 0;
+	motorTurned(before, M.clock);
 	M.ports = 0x9B;
 	M.typing = 0;
 	cpcAyPower(&M.ay);
@@ -441,6 +501,7 @@ void cpcPower(unsigned model, unsigned crtcType) {
 	z80Power(MOSFET_NMOS);
 	mc6845Power(&M.crtc, crtcType);
 	cpcReset();
+	cpcRewindTape();
 }
 
 void cpcRunFrame(void) {
@@ -457,11 +518,13 @@ void cpcRunFrame(void) {
 	}
 	soundTo(M.clock);
 	diskTo(M.clock);
+	tapeTo(M.clock);
 	// The next frame's clock starts from the microsecond this one ended in
 	uint32_t const over = M.videoClock << 2;
 	M.clock -= over;
 	M.soundClock -= over;
 	M.diskClock -= over;
+	M.tapeEdge -= cpcTapeRuns() ? over : 0;
 	M.videoClock = 0;
 	M.frames++;
 }
@@ -492,6 +555,9 @@ bool cpcLoaded(unsigned model) {
 	}
 	M.diskClock = M.diskClock > M.clock ? M.clock : M.diskClock;
 	upd765Loaded(&M.disk, &cpc.drives);
+	arqTapeLoaded(cpc.tapeFile, &M.tape);
+	M.tapeLevel &= 1;
+	M.tapeRest %= 7;
 	map();
 	return true;
 }

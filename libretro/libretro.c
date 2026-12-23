@@ -103,10 +103,10 @@ static const struct OptionChoice joysticks[] = {
 	"The Spectrum key this button of pad 1 presses.", NULL, "input_keys", { { NULL, NULL } }, key }
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
-	{ "arq_z80_computer", "Computer for Disks", NULL,
-		"The Spectrum +3 and the Amstrad CPC share .dsk images. Auto: by the game's folder, then by what's on the disk. "
+	{ "arq_z80_computer", "Computer", NULL,
+		"The Spectrum and the Amstrad CPC share .dsk and .tzx files. Auto: by the game's folder, then by what's on the disk. "
 		"With no game, Auto is a Spectrum. Applies when a game is loaded.",
-		NULL, "system", { { "auto", "Auto" }, { "spectrum", "ZX Spectrum +3" }, { "cpc", "Amstrad CPC" }, { NULL, NULL } }, "auto" },
+		NULL, "system", { { "auto", "Auto" }, { "spectrum", "ZX Spectrum" }, { "cpc", "Amstrad CPC" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_cpc_model", "Amstrad CPC Model", "Model",
 		"Each needs its ROM in the system folder, and the 664 and 6128 the disk drive's (cpc_amsdos.rom). The 464 has no "
 		"disk drive. Applies on Restart.",
@@ -152,7 +152,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Load a tape or disk as soon as the computer starts. Off: type the command yourself. Applies on Restart.",
 		NULL, "media", SWITCH, "enabled" },
 	{ "arq_z80_tape_loading", "Tape Loading", NULL,
-		"Fast: blocks for the computer's own loader load at once, and the rest play several times faster. Real Time: as "
+		"Fast: the tape plays several times faster, and the Spectrum's own loader takes its blocks at once. Real Time: as "
 		"long as the tape took.",
 		NULL, "media", { { "fast", "Fast" }, { "real", "Real Time" }, { NULL, NULL } }, "fast" },
 	{ "arq_z80_channel_selection", "Channel Selection", NULL, "Show a switch for each sound channel.", NULL, "advanced", SWITCH, "disabled" },
@@ -185,7 +185,7 @@ static bool showOptions(void) {
 	for (const struct retro_core_option_v2_definition* d = optionDefinitions; d->key; d++) {
 		bool show = strncmp(d->key, "arq_z80_channel_", 16) || !strcmp(d->key, "arq_z80_channel_selection") || channels;
 		// Only the machine that's running
-		if (loaded && (isCpc ? strstr(d->key, "_spec_") || !strcmp(d->key, "arq_z80_tape_loading") : strstr(d->key, "_cpc_") != NULL)) {
+		if (loaded && (isCpc ? strstr(d->key, "_spec_") != NULL : strstr(d->key, "_cpc_") != NULL)) {
 			show = false;
 		}
 		if (!has128 && (!strcmp(d->key, "arq_z80_spec_stereo") || !strcmp(d->key, "arq_z80_channel_spec_a") ||
@@ -323,7 +323,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = "tap|tzx|z80|sna|dsk|ipf|m3u|rom";
+	info->valid_extensions = "tap|tzx|cdt|z80|sna|dsk|ipf|m3u|rom";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -383,6 +383,9 @@ static const struct OskKey cpcPadKeys[] = {
 	K("F1", 2, 0, 2, CPC_F1), K("F2", 2, 2, 2, CPC_F2), K("F3", 2, 4, 2, CPC_F3), K("~", 2, 10, 2, CPC_DOWN),
 	K("F0", 3, 0, 2, CPC_F0), K("F.", 3, 2, 2, CPC_FDOT), K("ENTER", 3, 4, 4, CPC_SMALL_ENTER), K("POUND", 3, 10, 5, CPC_CARET),
 };
+// The CPC works its recorder itself: only winding back is left to the player
+static const struct OskKey cpcTapeKeys[] = { { "REWIND", 0, 0, 4, TARGET_TAPE, TAPE_REWIND } };
+static const struct OskPage cpcTapePage = { "TAPE", cpcTapeKeys, 1 };
 static const struct OskPage cpcPage = { "KEYBOARD", cpcKeys, sizeof(cpcKeys) / sizeof(*cpcKeys) };
 static const struct OskPage cpcPadPage = { "NUMBERS", cpcPadKeys, sizeof(cpcPadKeys) / sizeof(*cpcPadKeys) };
 static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
@@ -390,8 +393,8 @@ static const struct OskPage tapePage = { "TAPE", tapeKeys, sizeof(tapeKeys) / si
 
 static void giveInputs(void) {
 	const struct OskPage* const pages[2] = { &keyboardPage, &tapePage };
-	const struct OskPage* const cpcPages[2] = { &cpcPage, &cpcPadPage };
-	oskUse(isCpc ? cpcPages : pages, !loaded || !oskWanted ? 0 : isCpc || spec.tapeFile ? 2 : 1);
+	const struct OskPage* const cpcPages[3] = { &cpcPage, &cpcPadPage, &cpcTapePage };
+	oskUse(isCpc ? cpcPages : pages, !loaded || !oskWanted ? 0 : isCpc ? (cpc.tapeFile ? 3 : 2) : spec.tapeFile ? 2 : 1);
 	static const struct {
 		unsigned id;
 		const char* name;
@@ -523,6 +526,8 @@ static void pressStick(int type, unsigned bits) {
 static void pressOsk(const struct OskKey* k) {
 	if (k->target == TARGET_KEY) {
 		pressKey((int) k->code);
+	} else if (isCpc) {
+		cpcRewindTape();
 	} else if (k->code == TAPE_PLAY) {
 		specPlayTape(true);
 		spec.m.tapeByHand = spec.m.tapePlaying;
@@ -572,8 +577,9 @@ static void readInput(void) {
 
 // --- Running ---
 
-// Frames run for each one shown while a loader reads the tape, with Tape Loading on Fast
-enum { FAST_FRAMES = 12 };
+// Frames run for each one shown while a loader reads the tape, with Tape Loading on Fast: what a Cortex-A55 has time
+// for. A CPC's take it longer
+enum { FAST_FRAMES = 12, CPC_FAST_FRAMES = 6 };
 
 void retro_run(void) {
 	input_poll_cb();
@@ -588,6 +594,12 @@ void retro_run(void) {
 	spec.skipVideo = cpc.skipVideo = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
 		environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe;
 	if (isCpc) {
+		bool const skip = cpc.skipVideo;
+		for (int i = 1; i < CPC_FAST_FRAMES && fastTape && cpcTapeRuns(); i++) {
+			cpc.skipVideo = true;
+			cpcRunFrame();
+		}
+		cpc.skipVideo = skip;
 		cpcRunFrame();
 		disksFrame(cpc.m.disk.motor);
 		if (cpc.soundFrames) {
@@ -735,7 +747,7 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {
-		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|z80|sna|dsk|ipf|rom");
+		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|z80|sna|dsk|ipf|rom");
 		const char* pick = NULL;
 		for (size_t i = 0; list && i < list->size; i++) {
 			const char* const file = list->elems[i].data;
@@ -849,8 +861,8 @@ static bool openDisks(const struct retro_game_info* game) {
 static bool startCpc(void) {
 	static const struct OptionChoice types[] = { { "0", 0 }, { "1", 1 }, { "2", 2 }, { "4", 4 } };
 	cpcPower(model, (unsigned) optionChoice(environ_cb, "arq_z80_cpc_crtc", types, 4, 0));
-	if (diskIn && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
-		cpcStartDisk();
+	if ((diskIn || cpc.tapeFile) && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
+		cpcStartMedia();
 		while (cpc.m.typing) {
 			memset(cpc.keys, 0, sizeof(cpc.keys));
 			cpcRunFrame();
@@ -958,6 +970,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 			tape = arqTapeOpen(gameData, gameSize);
 			gameIsTape = true;
 			gameIn48 = tape && specTapeIn48(tape, name);
+			// A .cdt is the CPC's own, but the same file as a .tzx
+			isCpc = tape && !optionIs(environ_cb, "arq_z80_computer", "spectrum") && (arqHasExtension(name, "cdt") ||
+				optionIs(environ_cb, "arq_z80_computer", "cpc") || computerOfPath(game->path ? game->path : "") == COMPUTER_CPC);
 			best = !tape ? -1 : with48k ? SPEC_48K : (int) specTapeModel(tape, name);
 		}
 		if (best < 0) {
@@ -978,7 +993,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 		model = gameIsDisk && !cpcHasDisk(model) ? CPC_6128 : model;
 	}
 	readOptions();
-	specInsertTape(tape);
+	specInsertTape(isCpc ? NULL : tape);
+	cpcInsertTape(isCpc ? tape : NULL);
 	if (!findRoms(model) || !start()) {
 		retro_unload_game();
 		return false;
@@ -998,6 +1014,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 
 void retro_unload_game(void) {
 	specInsertTape(NULL);
+	cpcInsertTape(NULL);
 	disksClose();
 	diskIn = NULL;
 	free(gameData);

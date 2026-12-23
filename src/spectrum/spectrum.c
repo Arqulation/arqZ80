@@ -82,10 +82,14 @@ static uint8_t* writable[8];
 static bool delayed[8];
 static const uint8_t* screen;     // the bank on show
 static bool screenAt[8];          // where that bank is written
+static unsigned bitmapAt;          // a Timex's screen: where its cells' bits are from the bank's start (0 or 2000),
+static bool colourByLine;          // and whether each line of a cell has its own colours
 static uint8_t nowhere[0x2000];   // takes what is written to ROM
 static uint8_t nothing[0x2000];   // what's read where there's no memory
 
 static void map(void) {
+	bitmapAt = (M.scld & 7) == 1 ? 0x2000 : 0;
+	colourByLine = M.scld & 2;
 	unsigned const top = has128 ? M.paging & 7 : 0;
 	uint8_t* banks[4] = { spec.rom[has128 ? (M.paging >> 4 & 1) | (plus3 ? M.paging3 >> 1 & 2 : 0) : 0], M.ram[5], M.ram[2], M.ram[top] };
 	bool const allRam = plus3 && (M.paging3 & 1);
@@ -175,13 +179,12 @@ static void drawCell(unsigned line, unsigned column, uint8_t bits, uint8_t attri
 
 // Where a cell's two bytes are, from the screen's start. A Timex has a second screen 8K on (mode 1), colours for each
 // line of a cell there (2), or both as 512 dots a line (6): its second byte is then the next 8 dots.
-static unsigned bitmapAddress(unsigned line, unsigned column) {
-	return (M.scld & 7) == 1 ? 0x2000 | (line & 0xC0) << 5 | (line & 7) << 8 | (line & 0x38) << 2 | column
-		: (line & 0xC0) << 5 | (line & 7) << 8 | (line & 0x38) << 2 | column;
+static inline unsigned bitmapAddress(unsigned line, unsigned column) {
+	return bitmapAt | (line & 0xC0) << 5 | (line & 7) << 8 | (line & 0x38) << 2 | column;
 }
 
-static unsigned colourAddress(unsigned line, unsigned column) {
-	return M.scld & 2 ? 0x2000 | bitmapAddress(line, column) : (M.scld & 1 ? 0x3800 : 0x1800) + (line >> 3) * 32 + column;
+static inline unsigned colourAddress(unsigned line, unsigned column) {
+	return colourByLine ? 0x2000 | bitmapAddress(line, column) : bitmapAt + 0x1800 + (line >> 3) * 32 + column;
 }
 
 static uint8_t wideCells[SPEC_SCREEN_HEIGHT][SPEC_SCREEN_WIDTH / 8];  // the cells of 512 dots this frame, 1 each
@@ -744,8 +747,10 @@ static void portOut(uint16_t port, uint8_t value) {
 // The 2068s have the same code in their second ROM, at 0112.
 enum { LD_START = 0x056C, LD_START_2068 = 0x0112 };
 
-static bool atLoader(void) {
-	return hasDock ? M.cpu.pc == LD_START_2068 && readable[0] == spec.rom[1] : M.cpu.pc == LD_START;
+static uint16_t loaderAt;
+
+static inline bool atLoader(void) {
+	return M.cpu.pc == loaderAt && (!hasDock || readable[0] == spec.rom[1]);
 }
 
 static void poke(uint16_t address, uint8_t value) {
@@ -932,6 +937,7 @@ static void setUp(unsigned model) {
 	hasAy = specHasAy(model);
 	hasScld = model >= SPEC_TC2048;
 	hasDock = specHasDock(model);
+	loaderAt = hasDock ? LD_START_2068 : LD_START;
 	memset(nothing, 0xFF, sizeof(nothing));
 	static const uint8_t patterns[2][8] = { { 6, 5, 4, 3, 2, 1, 0, 0 }, { 1, 0, 7, 6, 5, 4, 3, 2 } };
 	const uint8_t* const pattern = patterns[plus3];

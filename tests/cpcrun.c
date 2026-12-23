@@ -4,6 +4,7 @@
 // Runs a CPC with no frontend: cpcrun <464|664|6128> <its ROM> <AMSDOS ROM, or -> <picture.ppm> [disk]
 //   CPCRUN_FRAMES=n   how long (200)
 //   CPCRUN_CRTC=n     the 6845's type (0)
+//   CPCRUN_CRTC_SHOWN=1   its registers at the end
 //   CPCRUN_RELOAD=1   a state is saved and loaded after every frame, which must change nothing
 #include "cpc/cpc.h"
 
@@ -85,6 +86,12 @@ int main(int argc, char** argv) {
 	double const seconds = (double) (to.tv_sec - from.tv_sec) + (double) (to.tv_nsec - from.tv_nsec) / 1e9;
 	printf("%s\t%08x\t%08x\tsamples=%.1f\tpc=%04X\tfps=%.0f\n", argv[1], hash(2166136261u, cpc.picture, sizeof(cpc.picture)), sound,
 		(double) samples / frames, cpc.m.cpu.pc, frames / seconds);
+	if (getenv("CPCRUN_CRTC_SHOWN")) {
+		for (int i = 0; i < 16; i++) {
+			printf("R%d=%d ", i, cpc.m.crtc.regs[i]);
+		}
+		printf("control %02X mode %u\n", cpc.m.control, cpc.m.mode);
+	}
 	FILE* const out = fopen(argv[4], "wb");
 	if (out) {
 		fprintf(out, "P6\n%d %d\n255\n", CPC_WIDTH, CPC_HEIGHT * 2);

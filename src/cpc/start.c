@@ -4,14 +4,22 @@
 #include "cpc.h"
 #include "disksector.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
 // What starts a CPC disk. Its box said what to type: RUN and a program's name, or |CPM for a disk that starts from
 // its first sector. The name is found in the directory: the player was given one that's easy to see and to type, so
-// the files the directory hides come last, then BASIC programs come before machine code, and DISC and DISK first.
+// the files the directory hides come last, BASIC programs come before machine code, and DISC and DISK first. What
+// isn't a program is left out, and one that another BASIC program loads comes after it.
 
-enum { ENTRIES = 64, SECTORS = 9 };
+enum { ENTRIES = 64, SECTORS = 9, LOOKED_AT = 8 * DISK_SECTOR };
+
+struct Program {
+	char name[9], type[4];
+	unsigned rank, reserved;
+	uint8_t blocks[4], records;
+};
 
 static unsigned rank(const char* name, const char* type, bool hidden) {
 	unsigned r = !strcmp(type, "BAS") ? 40 : !type[0] ? 30 : !strcmp(type, "BIN") ? 20 : 0;
@@ -22,9 +30,55 @@ static unsigned rank(const char* name, const char* type, bool hidden) {
 	return hidden ? r / 10 : r;
 }
 
+// The start of a program's file; how many bytes of it there are
+static unsigned readProgram(struct ArqDisk* disk, unsigned side, const struct Program* p, uint8_t out[LOOKED_AT]) {
+	unsigned size = 0;
+	for (unsigned i = 0; i < 8 && size < p->records * 128u; i++) {
+		unsigned const sector = p->blocks[i / 2] * 2u + i % 2;
+		unsigned first;
+		if (!p->blocks[i / 2] || !diskSector(disk, side, p->reserved + sector / SECTORS, sector % SECTORS, out + size, &first)) {
+			break;
+		}
+		size += DISK_SECTOR;
+	}
+	return size < p->records * 128u ? size : p->records * 128u;
+}
+
+// AMSDOS's header: the sum of its first 67 bytes comes after them
+static bool hasHeader(const uint8_t* file, unsigned size) {
+	unsigned sum = 0;
+	for (unsigned i = 0; i < 67 && size >= 128; i++) {
+		sum += file[i];
+	}
+	return sum && sum == (file[67] | (unsigned) file[68] << 8);
+}
+
+static bool sameLetters(const uint8_t* text, const char* name, unsigned length) {
+	for (unsigned i = 0; i < length; i++) {
+		if (toupper(text[i]) != name[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Whether a BASIC program has another's name in quotes, with the ! that keeps its loading quiet or without
+static bool names(const uint8_t* file, unsigned size, const char* name) {
+	unsigned const length = (unsigned) strlen(name);
+	for (unsigned i = 128; i + length + 2 < size; i++) {
+		unsigned const at = i + 1 + (file[i + 1] == '!');
+		if (file[i] == '"' && sameLetters(file + at, name, length) && (file[at + length] == '"' || file[at + length] == '.')) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void cpcDiskCommand(struct ArqDisk* disk, unsigned side, char command[24]) {
 	uint8_t s[DISK_SECTOR];
-	unsigned first, best = 0;
+	static uint8_t file[LOOKED_AT];
+	struct Program programs[ENTRIES];
+	unsigned first, count = 0;
 	command[0] = 0;
 	if (!diskSector(disk, side, 0, 0, s, &first)) {
 		return;
@@ -46,24 +100,45 @@ void cpcDiskCommand(struct ArqDisk* disk, unsigned side, char command[24]) {
 		if (entry[0] || entry[12] || !entry[15]) {
 			continue;
 		}
-		char name[9], type[4];
+		struct Program* const p = &programs[count];
 		bool good = true;
 		for (unsigned i = 0; i < 11; i++) {
 			char const c = (char) (entry[1 + i] & 0x7F);
 			good = good && c >= ' ' && c != '"' && c < 'a';
-			*(i < 8 ? &name[i] : &type[i - 8]) = c;
+			*(i < 8 ? &p->name[i] : &p->type[i - 8]) = c;
 		}
-		name[8] = type[3] = 0;
-		for (unsigned i = 8; i && name[i - 1] == ' '; i--) {
-			name[i - 1] = 0;
+		p->name[8] = p->type[3] = 0;
+		for (unsigned i = 8; i && p->name[i - 1] == ' '; i--) {
+			p->name[i - 1] = 0;
 		}
-		for (unsigned i = 3; i && type[i - 1] == ' '; i--) {
-			type[i - 1] = 0;
+		for (unsigned i = 3; i && p->type[i - 1] == ' '; i--) {
+			p->type[i - 1] = 0;
 		}
-		unsigned const r = good && name[0] ? rank(name, type, entry[10] & 0x80) : 0;
+		p->rank = good && p->name[0] ? rank(p->name, p->type, entry[10] & 0x80) : 0;
+		p->reserved = reserved;
+		p->records = entry[15];
+		memcpy(p->blocks, entry + 16, sizeof(p->blocks));
+		count += p->rank != 0;
+	}
+	unsigned loadedBy[ENTRIES] = { 0 };
+	for (unsigned i = 0; i < count; i++) {
+		unsigned const size = readProgram(disk, side, &programs[i], file);
+		bool const header = hasHeader(file, size);
+		if (!strcmp(programs[i].type, "BIN") && !header) {
+			programs[i].rank = 0;
+		}
+		// 18 is the file's kind: BASIC's are 0, and 1 when it's protected
+		for (unsigned j = 0; j < count && header && file[18] < 2; j++) {
+			loadedBy[j] += i != j && names(file, size, programs[j].name);
+		}
+	}
+	unsigned best = 0;
+	for (unsigned i = 0; i < count; i++) {
+		const struct Program* const p = &programs[i];
+		unsigned const r = p->rank ? p->rank * 2 + !loadedBy[i] : 0;
 		if (r > best) {
 			best = r;
-			snprintf(command, 24, "RUN\"%s%s%s", name, type[0] ? "." : "", type);
+			snprintf(command, 24, "RUN\"%s%s%s", p->name, p->type[0] ? "." : "", p->type);
 		}
 	}
 	if (!best && starts) {

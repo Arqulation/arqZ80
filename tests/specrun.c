@@ -14,6 +14,7 @@
 //   SPECRUN_FRAMES=n     how long (3000)
 //   SPECRUN_MODEL=n      spectrum.h's SpecModel in place of the one chosen
 //   SPECRUN_SHOTS=dir    the picture at the end, and after the keys, as dir/N.ppm and dir/N-keys.ppm
+//   SPECRUN_USR0=0 or 1  whether tapes load from a 128's 48 BASIC, in place of what specTapeIn48 says
 //   SPECRUN_EVERY=n      with one file: a picture every n frames too, as dir/fN.ppm
 //   SPECRUN_REAL=1       the tape's pulses, not its bytes at once
 //   SPECRUN_CHECK=1      a state saved and loaded halfway must play the same
@@ -133,7 +134,8 @@ int main(int argc, char** argv) {
 		memset(spec.keys, 0, sizeof(spec.keys));
 		spec.kempston = 0;
 		if (tape) {
-			specLoadTape();
+			int const in48 = number("SPECRUN_USR0", -1);
+			specLoadTape(in48 < 0 ? specTapeIn48(tape, slash ? slash + 1 : path) : in48 != 0);
 		} else if (!specSnapshot(data, size)) {
 			printf("%d\tBAD\t%s\n", n, path);
 			free(data);

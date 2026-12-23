@@ -33,7 +33,7 @@ static bool loaded;
 static unsigned model;
 static uint8_t* gameData;      // the game's file, kept to start it again
 static size_t gameSize;
-static bool gameIsTape, gameIsCartridge;
+static bool gameIsTape, gameIsCartridge, gameIn48;
 
 // --- Options ---
 
@@ -625,7 +625,7 @@ static bool start(void) {
 	}
 	if (!optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
 		// The computer's start and the typing aren't waited for
-		specLoadTape();
+		specLoadTape(gameIn48);
 		while (fastTape && spec.m.typing) {
 			memset(spec.keys, 0, sizeof(spec.keys));
 			specRunFrame();
@@ -675,6 +675,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		} else {
 			tape = arqTapeOpen(gameData, gameSize);
 			gameIsTape = true;
+			gameIn48 = tape && specTapeIn48(tape, name);
 			best = !tape ? -1 : with48k ? SPEC_48K : (int) specTapeModel(tape, name);
 		}
 		if (best < 0) {

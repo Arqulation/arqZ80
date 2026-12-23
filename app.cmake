@@ -27,7 +27,7 @@ set(APP_SYSTEM_spectrum "ZX Spectrum" zxspectrum "zx spectrum" "sinclair zx spec
 # - for one the core doesn't use, and APP_BUTTON_ORDER lists them by libretro's numbers.
 # The keyboard is the Spectrum's own, so the pad's buttons have few keys: the arrows and Right Alt for the
 # joystick, and the F keys for the keyboard on the screen.
-set(APP_KEYS "Right Alt" NONE F9 NONE UP DOWN LEFT RIGHT NONE NONE NONE NONE NONE NONE NONE NONE)
+set(APP_KEYS RALT NONE F9 NONE UP DOWN LEFT RIGHT NONE NONE NONE NONE NONE NONE NONE NONE)
 set(APP_BUTTON_NAMES "Joystick Fire" "Key Y" "On-Screen Keyboard" "Key Start" Up Down Left Right "Key A" "Key X"
 	"Key L" "Key R" "Key L2" "Key R2" "Key L3" "Key R3")
 set(APP_BUTTON_ORDER 4 5 6 7 0 8 9 1 3 2 10 11 12 13 14 15)

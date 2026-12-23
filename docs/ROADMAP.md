@@ -16,7 +16,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 
 ## 2. Disks, and the Amstrad CPC
 
-- [ ] The uPD765, with .dsk and .ipf images (Arqulators, `floppy/`)
+- [ ] The uPD765 (Arqulators), on the disk images arqAMI makes there (`floppy/`: .dsk, .ipf)
 - [ ] The Spectrum +2A and +3: their paging and memory delays
 - [ ] The CPC 464, 664 and 6128: the 6845 and its types, the gate array
 - [ ] Which machine a .dsk is for: a table of known disks, the folder it's in, then its sector numbers
@@ -24,6 +24,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 ## 3. Tapes with their own loaders, and the timing tests
 
 - [ ] .tzx's CSW and generalized data blocks, .cdt; loaders run faster than real time
+- [ ] For arqMSX: .cas images and .tsx's Kansas City blocks (Arqulators, `tape/`)
 - [ ] The Spectrum's timing tests, on each model: delays, the refresh address, the floating bus, the border
 - [ ] The CPC's timing tests
 

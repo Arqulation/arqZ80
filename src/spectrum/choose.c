@@ -41,3 +41,23 @@ unsigned specTapeModel(const struct ArqTape* tape, const char* name) {
 	}
 	return SPEC_48K;
 }
+
+bool specTapeIn48(const struct ArqTape* tape, const char* name) {
+	if (name && says(name, "128K")) {
+		return false;
+	}
+	// 5B5C is where the 128's BASIC keeps what it last wrote to the paging port. It's 0 when the machine started in
+	// its 48 BASIC, so a game that pages by it would bring the 128's ROM in. Its uses: LD with A, BC, DE or HL, and
+	// the number in a BASIC line, as a PEEK has it.
+	const uint8_t* const d = tape->file;
+	for (size_t i = 1; i + 2 < tape->size; i++) {
+		if (d[i] == 0x5C && d[i + 1] == 0x5B) {
+			uint8_t const before = d[i - 1];
+			if (before == 0x3A || before == 0x32 || before == 0x21 || before == 0x11 || before == 0x01 ||
+				(i > 1 && d[i - 2] == 0xED && (before & 0xC7) == 0x43) || (i > 1 && !before && !d[i - 2] && !d[i + 2])) {
+				return false;
+			}
+		}
+	}
+	return true;
+}

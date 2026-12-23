@@ -102,8 +102,10 @@ void specKey(unsigned key);
 
 // The tape in the recorder (spec owns it from then on; NULL to take it out)
 void specInsertTape(struct ArqTape* tape);
-// Types what loads a tape, once the machine has started: LOAD "", or the 128's Tape Loader
-void specLoadTape(void);
+// Types what loads a tape, once the machine has started: LOAD "", or the 128's Tape Loader. in48: a 128 starts in its
+// 48 BASIC with its memory still there to page, as USR 0 leaves it. The 128's own BASIC keeps its workspace at
+// 5B00, which a 48K's games write over.
+void specLoadTape(bool in48);
 void specPlayTape(bool play);
 void specRewindTape(void);
 
@@ -114,6 +116,8 @@ bool specSnapshot(const uint8_t* data, size_t size);
 
 // The model a tape is best played on, by its name (NULL if it has none) and what is on it
 unsigned specTapeModel(const struct ArqTape* tape, const char* name);
+// Whether a tape should load from a 128's 48 BASIC (specLoadTape): a game for a 48K that plays its music on a 128.
+bool specTapeIn48(const struct ArqTape* tape, const char* name);
 
 // After spec.m is put back from a save state: checked, and what follows from it worked out again. False, with
 // nothing usable in spec.m, when it's another machine's.

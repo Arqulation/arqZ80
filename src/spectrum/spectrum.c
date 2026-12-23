@@ -313,9 +313,10 @@ static void tapeTo(uint32_t clock) {
 		if (spec.tapeSound) {
 			soundTo(M.tapeEdge < M.soundClock ? M.soundClock : M.tapeEdge);
 		}
-		if (arqTapeNext(spec.tapeFile, &M.tape, !has128, &length, &level) == ARQ_TAPE_PULSE) {
+		enum ArqTapeEvent const event = arqTapeNext(spec.tapeFile, &M.tape, !has128, &length, &level);
+		M.tapeLevel = level;
+		if (event == ARQ_TAPE_PULSE) {
 			M.tapeEdge += length;
-			M.tapeLevel = level;
 		} else {
 			specPlayTape(false);
 		}
@@ -602,10 +603,19 @@ static const uint8_t typed48[][2] = {
 };
 static const uint8_t typed128[][2] = { { SPEC_ENTER, NO_KEY } };
 
-void specLoadTape(void) {
+// Whether the 128's menu is what the keys are typed at
+static bool atMenu(void) {
+	return has128 && !(M.paging & 0x10);
+}
+
+void specLoadTape(bool in48) {
+	if (has128 && in48) {
+		M.paging = 0x10;
+		map();
+	}
 	M.typing = 1;
 	// The RAM test and the start of BASIC take about a second and a half
-	M.typingFrames = has128 ? 130 : 100;
+	M.typingFrames = atMenu() ? 130 : 100;
 }
 
 void specKey(unsigned key) {
@@ -621,8 +631,8 @@ static void type(void) {
 		return;
 	}
 	// Held for some frames, then let go for as many
-	unsigned const count = has128 ? 1 : 4;
-	const uint8_t* const keys = has128 ? typed128[0] : typed48[(M.typing - 1u) & 3];
+	unsigned const count = atMenu() ? 1 : 4;
+	const uint8_t* const keys = atMenu() ? typed128[0] : typed48[(M.typing - 1u) & 3];
 	if (M.typingFrames) {
 		specKey(keys[0]);
 		if (keys[1] != NO_KEY) {

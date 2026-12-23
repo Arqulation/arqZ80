@@ -326,7 +326,7 @@ static void tapeTo(uint32_t clock) {
 // register. A loop that waits for a key reads as often, but counts nothing. So: this many reads that close, a
 // register pair changed at each, start the tape. The ROM's loop gives up after 100 without an edge and starts again
 // some 400 T-states later, so a gap that short keeps the count; it takes about 6 ms.
-enum { POLL_GAP = 160, ROUND_GAP = 1000, POLLS = 256, IDLE_FRAMES = 25 };
+enum { POLL_GAP = 160, ROUND_GAP = 1000, POLLS = 256, IDLE_FRAMES = 100 };
 
 static void tapePolled(uint32_t clock) {
 	uint32_t const hash = (uint32_t) M.cpu.bc.word << 16 ^ (uint32_t) M.cpu.de.word << 8 ^ M.cpu.hl.word;
@@ -342,7 +342,7 @@ static void tapePolled(uint32_t clock) {
 	}
 }
 
-// Once a frame: a tape no loader has read for half a second stops. If it hadn't come to a block's bytes, it goes
+// Once a frame: a tape no loader has read for two seconds stops (the ROM's leaves it for one after the first edge). If it hadn't come to a block's bytes, it goes
 // back to the block's start, so that a tape started by mistake loses nothing.
 static void tapeWatch(void) {
 	if (!M.tapePlaying || M.tapeByHand || M.tapeIdle++ < IDLE_FRAMES) {

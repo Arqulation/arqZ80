@@ -400,6 +400,23 @@ static uint8_t keyboard(uint8_t high) {
 	return (uint8_t) ~held & 0x1F;
 }
 
+void specPage(uint8_t value) {
+	if (has128) {
+		M.paging = value;
+	}
+	map();
+}
+
+static void pagingWrite(uint8_t value, uint32_t clock) {
+	if (M.paging & 0x20) {
+		return;
+	}
+	if ((M.paging ^ value) & 8) {
+		videoTo(clock);
+	}
+	specPage(value);
+}
+
 static uint8_t portRead(uint16_t port, uint32_t clock) {
 	if (!(port & 1)) {
 		uint8_t ear;
@@ -422,20 +439,20 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 		return specAyLoad(&M.ay, M.ay.address);
 	}
 	if (plus3) {
+		if ((port & 0xC002) == 0x8000) {
+			return specAyLoad(&M.ay, M.ay.address); // the gate array answers here too
+		}
 		if (M.model == SPEC_PLUS3 && (port & 0xE002) == 0x2000) {
 			diskTo(clock);
 			return port & 0x1000 ? upd765Read(&M.disk) : upd765Status(&M.disk);
 		}
 		return 0xFF;
 	}
-	return floatingBus(clock);
-}
-
-void specPage(uint8_t value) {
-	if (has128) {
-		M.paging = value;
+	uint8_t const value = floatingBus(clock);
+	if (has128 && !(port & 0x8002)) {
+		pagingWrite(value, clock); // the 128's paging latch doesn't look at which way the CPU is going
 	}
-	map();
+	return value;
 }
 
 void specPage3(uint8_t value) {
@@ -469,11 +486,8 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 		diskTo(clock);
 		upd765Write(&M.disk, &spec.drives, value);
 	}
-	if ((plus3 ? (port & 0xC002) == 0x4000 : !(port & 0x8002)) && !(M.paging & 0x20)) {
-		if ((M.paging ^ value) & 8) {
-			videoTo(clock);
-		}
-		specPage(value);
+	if (plus3 ? (port & 0xC002) == 0x4000 : !(port & 0x8002)) {
+		pagingWrite(value, clock);
 	}
 	if ((port & 0xC002) == 0xC000) {
 		M.ay.address = value & 15;

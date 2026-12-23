@@ -30,8 +30,10 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] The CPC's tapes (.cdt), its motor worked by the machine; loaders run faster than real time
 - [ ] .tzx's CSW and generalized data blocks
 - [ ] For arqMSX: .cas images and .tsx's Kansas City blocks (Arqulators, `tape/`)
-- [ ] The Spectrum's timing tests, on each model: delays, the refresh address, the floating bus, the border
-- [ ] The CPC's timing tests
+- [x] The Spectrum's timing tests: the 48K suite (72 of 72) and Fuse's on the 48K, 128K, +2, +2A and +3; four Z80 suites
+- [ ] The Spectrum's refresh address in slow memory, and the border: neither suite tests them
+- [x] The CPC's instruction timing, and an interrupt's after each instruction
+- [ ] The CPC's interrupt in mode 0 (a CPC Plus suite expects more time than ours takes), and the 6845 types
 
 ## 4. More machines
 

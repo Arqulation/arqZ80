@@ -72,6 +72,15 @@ int main(int argc, char** argv) {
 	clock_gettime(CLOCK_MONOTONIC, &from);
 	for (int f = 0; f < frames; f++) {
 		memset(cpc.keys, 0, sizeof(cpc.keys));
+		// CPCRUN_KEYS: digits to press, one every CPCRUN_KEY_GAP frames, the first at CPCRUN_KEY_AT
+		static const uint8_t digits[10] = { 32, 64, 65, 57, 56, 49, 48, 41, 40, 33 };
+		const char* const typed = getenv("CPCRUN_KEYS");
+		int const gap = number("CPCRUN_KEY_GAP", 100), since = f - number("CPCRUN_KEY_AT", 500);
+		if (typed && since >= 0 && since / gap < (int) strlen(typed) && since % gap < 5) {
+			char const c = typed[since / gap];
+			unsigned const key = c >= '0' && c <= '9' ? digits[c - '0'] : 47; // anything else: space
+			cpc.keys[key / 8] = (uint8_t) (1u << key % 8);
+		}
 		cpcRunFrame();
 		sound = hash(sound, cpc.samples, (size_t) cpc.soundFrames * 4);
 		samples += cpc.soundFrames;

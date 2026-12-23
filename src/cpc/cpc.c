@@ -384,6 +384,12 @@ static inline void turn(unsigned clocks, unsigned phase) {
 	M.clock += (phase - (M.clock - clocks)) & 3;
 }
 
+// An interrupt's acknowledge has two T-states of its own before the CPU looks at WAIT, so one that follows an
+// instruction ending two into a microsecond starts there, and any other waits for that point.
+static inline void acknowledge(unsigned clocks) {
+	M.clock += ((2 - M.clock) & 3) + clocks;
+}
+
 static inline uint8_t memoryRead(uint16_t address, unsigned clocks) {
 	turn(clocks, 0);
 	return readable[address >> 14][address & 0x3FFF];
@@ -411,6 +417,7 @@ static void portOut(uint16_t port, uint8_t value) {
 
 #define z80 M.cpu
 #define Z80_STEP(n) (M.clock += (n))
+#define Z80_ACKNOWLEDGE(n) acknowledge((n))
 #define Z80_READ(address) memoryRead((address), 3)
 #define Z80_FETCH(address) memoryRead((address), 4)
 #define Z80_WRITE(address, data) memoryWrite((address), (data))

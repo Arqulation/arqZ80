@@ -24,6 +24,24 @@ static bool says(const char* name, const char* word) {
 	return false;
 }
 
+static bool holds(const char* text, const char* word) {
+	for (; *text; text++) {
+		size_t i = 0;
+		while (word[i] && tolower((unsigned char) text[i]) == word[i]) {
+			i++;
+		}
+		if (!word[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
+int specTimexNamed(const char* path) {
+	return holds(path, "tc2048") ? SPEC_TC2048 : holds(path, "tc2068") ? SPEC_TC2068 :
+		holds(path, "ts2068") || holds(path, "timex") ? SPEC_TS2068 : -1;
+}
+
 unsigned specTapeModel(const struct ArqTape* tape, const char* name) {
 	if (name) {
 		if (says(name, "128K")) {

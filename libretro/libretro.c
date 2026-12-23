@@ -39,7 +39,7 @@ static struct ArqDisk* diskIn; // the disk in the first drive, and the side that
 static unsigned diskSide;
 static uint8_t* gameData;      // the game's file, kept to start it again
 static size_t gameSize;
-static bool gameIsTape, gameIsDisk, gameIsCartridge, gameIn48;
+static bool gameIsTape, gameIsDisk, gameIsCartridge, gameIsDock, gameIn48;
 
 // --- Options ---
 
@@ -118,7 +118,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Auto: the model a game's name or its code asks for, or its snapshot was made on; a disk is for the +3. Each needs its ROMs in the "
 		"system folder. Applies on Restart.",
 		NULL, "system",
-		{ { "auto", "Auto" }, { "16k", "16K" }, { "48k", "48K" }, { "128k", "128K" }, { "plus2", "+2" }, { "plus2a", "+2A" }, { "plus3", "+3" }, { NULL, NULL } }, "auto" },
+		{ { "auto", "Auto" }, { "16k", "16K" }, { "48k", "48K" }, { "128k", "128K" }, { "plus2", "+2" }, { "plus2a", "+2A" }, { "plus3", "+3" }, { "tc2048", "Timex TC2048" }, { "tc2068", "Timex TC2068" }, { "ts2068", "Timex TS2068 (60 Hz)" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_spec_issue2", "Issue 2 Keyboard", NULL,
 		"A few of the earliest games read the keyboard in a way that works only on the first 48K boards. Turn this "
 		"on for a game that acts as if a key is held.",
@@ -181,14 +181,14 @@ static struct retro_core_options_v2 options = { categories, optionDefinitions };
 
 static bool showOptions(void) {
 	bool const channels = optionIs(environ_cb, "arq_z80_channel_selection", "enabled");
-	bool const has128 = !loaded || isCpc || specHas128(model);
+	bool const hasAy = !loaded || isCpc || specHasAy(model), has128 = !loaded || isCpc || specHas128(model);
 	for (const struct retro_core_option_v2_definition* d = optionDefinitions; d->key; d++) {
 		bool show = strncmp(d->key, "arq_z80_channel_", 16) || !strcmp(d->key, "arq_z80_channel_selection") || channels;
 		// Only the machine that's running
 		if (loaded && (isCpc ? strstr(d->key, "_spec_") != NULL : strstr(d->key, "_cpc_") != NULL)) {
 			show = false;
 		}
-		if (!has128 && (!strcmp(d->key, "arq_z80_spec_stereo") || !strcmp(d->key, "arq_z80_channel_spec_a") ||
+		if (!hasAy && (!strcmp(d->key, "arq_z80_spec_stereo") || !strcmp(d->key, "arq_z80_channel_spec_a") ||
 			!strcmp(d->key, "arq_z80_channel_spec_b") || !strcmp(d->key, "arq_z80_channel_spec_c"))) {
 			show = false;
 		}
@@ -323,7 +323,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = "tap|tzx|cdt|z80|sna|dsk|ipf|m3u|rom";
+	info->valid_extensions = "tap|tzx|cdt|z80|sna|dsk|ipf|m3u|rom|dck";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -542,6 +542,7 @@ static void readInput(void) {
 	memset(spec.keys, 0, sizeof(spec.keys));
 	memset(cpc.keys, 0, sizeof(cpc.keys));
 	spec.kempston = 0;
+	memset(spec.sticks, 0, sizeof(spec.sticks));
 	keysRead(input_state_cb, isCpc ? cpcHeldKeys : heldKeys, pressKey);
 	if (oskHas()) {
 		unsigned buttons = button(0, RETRO_DEVICE_ID_JOYPAD_SELECT) ? OSK_TOGGLE | OSK_HOLDING : 0u;
@@ -561,6 +562,7 @@ static void readInput(void) {
 			pressCpcStick(0, stickBits(0));
 		} else {
 			pressStick(joystick[0], stickBits(0));
+			spec.sticks[0] = (uint8_t) stickBits(0);
 		}
 		for (int i = 0; i < KEY_BUTTONS; i++) {
 			if (buttonKey[i] >= 0 && button(0, keyButtons[i].id)) {
@@ -572,6 +574,7 @@ static void readInput(void) {
 		pressCpcStick(1, stickBits(1));
 	} else {
 		pressStick(joystick[1], stickBits(1));
+		spec.sticks[1] = (uint8_t) stickBits(1);
 	}
 }
 
@@ -625,6 +628,12 @@ void retro_run(void) {
 		video_cb(NULL, width, height, pitch);
 		return;
 	}
+	if (spec.isWide) {
+		uint16_t* const dots = &spec.wide[((SPEC_BORDER - borderRows()) * SPEC_WIDTH + SPEC_BORDER - borderShown) * 2];
+		oskDraw(dots, SPEC_WIDTH * 2, width * 2, height);
+		video_cb(dots, width * 2, height, pitch * 2);
+		return;
+	}
 	uint16_t* const shown = &spec.picture[(SPEC_BORDER - borderRows()) * SPEC_WIDTH + SPEC_BORDER - borderShown];
 	oskDraw(shown, SPEC_WIDTH, width, height);
 	video_cb(shown, width, height, pitch);
@@ -637,7 +646,7 @@ static uint32_t crc(const uint8_t* data, size_t size) {
 }
 
 // A ROM by its CRC-32 from the system folder: under the names it usually has, then any file there of its size
-static bool findRom(uint32_t wanted, uint8_t* out) {
+static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 	static const struct {
 		uint32_t crc;
 		const char* names[4];
@@ -647,14 +656,15 @@ static bool findRom(uint32_t wanted, uint8_t* out) {
 		{ 0x98B1320B, { "plus2-1.rom", "zxp2_1.rom", NULL } }, { 0x17373DA2, { "plus3-0.rom", NULL } },
 		{ 0xF1D1D99E, { "plus3-1.rom", NULL } }, { 0x3DBF351D, { "plus3-2.rom", NULL } }, { 0x04448EAA, { "plus3-3.rom", NULL } },
 		{ 0x1FE22ECD, { "cpc_amsdos.rom", NULL } },
+		{ 0xF1B5FA67, { "tc2048.rom", NULL } }, { 0xBF44EC3F, { "tc2068-0.rom", NULL } }, { 0xAE16233A, { "tc2068-1.rom", NULL } },
 	};
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
 		for (int n = 0; known[i].crc == wanted && known[i].names[n]; n++) {
 			size_t size = 0;
 			uint8_t* const data = arqSystemFile(environ_cb, known[i].names[n], &size);
-			bool const good = data && size == 0x4000 && crc(data, size) == wanted;
+			bool const good = data && size == length && crc(data, size) == wanted;
 			if (good) {
-				memcpy(out, data, 0x4000);
+				memcpy(out, data, length);
 			}
 			free(data);
 			if (good) {
@@ -672,15 +682,15 @@ static bool findRom(uint32_t wanted, uint8_t* out) {
 		char path[4096];
 		struct stat s;
 		int const n = snprintf(path, sizeof(path), "%s/%s", system, entry->d_name);
-		if (n < 0 || (size_t) n >= sizeof(path) || stat(path, &s) || !S_ISREG(s.st_mode) || (s.st_size != 0x4000 && s.st_size != 0x8000 && s.st_size != 0x10000)) {
+		if (n < 0 || (size_t) n >= sizeof(path) || stat(path, &s) || !S_ISREG(s.st_mode) || (s.st_size != (off_t) length && s.st_size != 0x4000 && s.st_size != 0x6000 && s.st_size != 0x8000 && s.st_size != 0x10000)) {
 			continue;
 		}
 		size_t size = 0;
 		uint8_t* const data = arqReadFile(path, &size);
 		// A model's ROMs may be one file
-		for (size_t at = 0; data && !found && at + 0x4000 <= size; at += 0x4000) {
-			if (crc(data + at, 0x4000) == wanted) {
-				memcpy(out, data + at, 0x4000);
+		for (size_t at = 0; data && !found && at + length <= size; at += length) {
+			if (crc(data + at, length) == wanted) {
+				memcpy(out, data + at, length);
 				found = true;
 			}
 		}
@@ -697,7 +707,7 @@ static bool findCpcRoms(unsigned wanted) {
 	uint32_t crcs[3];
 	unsigned const count = cpcRoms(wanted, crcs);
 	for (unsigned i = 0; i < count; i++) {
-		if (!findRom(crcs[i], cpc.rom[i])) {
+		if (!findRom(crcs[i], 0x4000, cpc.rom[i])) {
 			arqLoadError(environ_cb, log_cb, "arqZ80", "The Amstrad CPC %s needs %s%s%s in the system folder", names[wanted],
 				i == 2 ? "its disk drive's ROM (cpc_amsdos" : "its ROM (cpc", i == 2 ? "" : names[wanted], ".rom)");
 			return false;
@@ -711,13 +721,13 @@ static bool findRoms(unsigned wanted) {
 		return findCpcRoms(wanted);
 	}
 	static const char* const names[SPEC_MODELS] = { "ZX Spectrum 16K", "ZX Spectrum 48K", "ZX Spectrum 128K", "ZX Spectrum +2",
-		"ZX Spectrum +2A", "ZX Spectrum +3" };
+		"ZX Spectrum +2A", "ZX Spectrum +3", "Timex TC2048", "Timex TC2068", "Timex TS2068" };
 	static const char* const files[SPEC_MODELS] = { "48.rom", "48.rom", "128-0.rom and 128-1.rom", "plus2-0.rom and plus2-1.rom",
-		"plus3-0.rom to plus3-3.rom", "plus3-0.rom to plus3-3.rom" };
+		"plus3-0.rom to plus3-3.rom", "plus3-0.rom to plus3-3.rom", "tc2048.rom", "tc2068-0.rom and tc2068-1.rom", "tc2068-0.rom and tc2068-1.rom" };
 	uint32_t crcs[4];
 	unsigned const count = specRoms(wanted, crcs);
 	for (unsigned i = 0; i < count; i++) {
-		if (!findRom(crcs[i], spec.rom[i])) {
+		if (!findRom(crcs[i], specHasDock(wanted) && i ? 0x2000 : 0x4000, spec.rom[i])) {
 			arqLoadError(environ_cb, log_cb, "arqZ80", "The %s needs its ROM in the system folder (%s)", names[wanted], files[wanted]);
 			return false;
 		}
@@ -747,7 +757,7 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {
-		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|z80|sna|dsk|ipf|rom");
+		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|z80|sna|dsk|ipf|rom|dck");
 		const char* pick = NULL;
 		for (size_t i = 0; list && i < list->size; i++) {
 			const char* const file = list->elems[i].data;
@@ -883,6 +893,9 @@ static bool start(void) {
 	if (!gameData && !gameIsDisk) {
 		return true;
 	}
+	if (gameIsDock) {
+		return true;
+	}
 	if (gameIsCartridge) {
 		memset(spec.rom[0], 0xFF, sizeof(spec.rom[0]));
 		memcpy(spec.rom[0], gameData, gameSize < 0x4000 ? gameSize : 0x4000);
@@ -928,12 +941,13 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	static const struct OptionChoice models[] = {
 		{ "auto", -1 }, { "16k", SPEC_16K }, { "48k", SPEC_48K }, { "128k", SPEC_128K }, { "plus2", SPEC_PLUS2 },
-		{ "plus2a", SPEC_PLUS2A }, { "plus3", SPEC_PLUS3 },
+		{ "plus2a", SPEC_PLUS2A }, { "plus3", SPEC_PLUS3 }, { "tc2048", SPEC_TC2048 }, { "tc2068", SPEC_TC2068 }, { "ts2068", SPEC_TS2068 },
 	};
-	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 7, -1);
+	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 10, -1);
 	int best = SPEC_128K;
 	struct ArqTape* tape = NULL;
-	gameIsTape = gameIsDisk = gameIsCartridge = false;
+	gameIsTape = gameIsDisk = gameIsCartridge = gameIsDock = false;
+	specInsertDock(NULL, 0);
 	spec.drives.heads[0] = 1;
 	spec.drives.cylinders = 42;
 	spec.drives.clock = 4000000;
@@ -957,7 +971,10 @@ bool retro_load_game(const struct retro_game_info* game) {
 			arqLoadError(environ_cb, log_cb, "arqZ80", "The game's file couldn't be read");
 			return false;
 		}
-		if (arqHasExtension(name, "rom")) {
+		if (arqHasExtension(name, "dck")) {
+			gameIsDock = specInsertDock(gameData, gameSize);
+			best = gameIsDock ? SPEC_TS2068 : -1;
+		} else if (arqHasExtension(name, "rom")) {
 			gameIsCartridge = true;
 			best = SPEC_48K;
 		} else if (arqHasExtension(name, "z80") || arqHasExtension(name, "sna")) {
@@ -973,7 +990,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 			// A .cdt is the CPC's own, but the same file as a .tzx
 			isCpc = tape && !optionIs(environ_cb, "arq_z80_computer", "spectrum") && (arqHasExtension(name, "cdt") ||
 				optionIs(environ_cb, "arq_z80_computer", "cpc") || computerOfPath(game->path ? game->path : "") == COMPUTER_CPC);
-			best = !tape ? -1 : with48k ? SPEC_48K : (int) specTapeModel(tape, name);
+			int const timex = specTimexNamed(game->path ? game->path : "");
+			best = !tape ? -1 : with48k ? SPEC_48K : timex >= 0 ? timex : (int) specTapeModel(tape, name);
 		}
 		if (best < 0) {
 			arqLoadError(environ_cb, log_cb, "arqZ80", "This isn't a file for a computer arqZ80 has");
@@ -982,7 +1000,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 		}
 	}
 	// Only a +3 has a disk drive. A snapshot of a 128K's memory doesn't fit in a 48K, nor the other way round
-	model = wanted >= 0 && !gameIsDisk && (gameIsTape || !game || specHas128((unsigned) wanted) == specHas128((unsigned) best)) ? (unsigned) wanted : (unsigned) best;
+	model = wanted >= 0 && !gameIsDisk && (gameIsTape || !game || gameIsDock || specHas128((unsigned) wanted) == specHas128((unsigned) best)) ? (unsigned) wanted : (unsigned) best;
+	model = gameIsDock && !specHasDock(model) ? SPEC_TS2068 : model;
 	static const struct OptionChoice cpcModels[] = { { "464", CPC_464 }, { "664", CPC_664 }, { "6128", CPC_6128 } };
 	if (!game && optionIs(environ_cb, "arq_z80_computer", "cpc")) {
 		isCpc = true;
@@ -1020,13 +1039,14 @@ void retro_unload_game(void) {
 	free(gameData);
 	gameData = NULL;
 	gameSize = 0;
-	gameIsTape = gameIsDisk = gameIsCartridge = false;
+	gameIsTape = gameIsDisk = gameIsCartridge = gameIsDock = false;
+	specInsertDock(NULL, 0);
 	loaded = false;
 	oskUse(NULL, 0);
 }
 
 unsigned retro_get_region(void) {
-	return RETRO_REGION_PAL;
+	return !isCpc && model == SPEC_TS2068 ? RETRO_REGION_NTSC : RETRO_REGION_PAL;
 }
 
 // The machine's own state, at the start of a save state; both have their model in it

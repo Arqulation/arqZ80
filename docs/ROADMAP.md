@@ -37,7 +37,9 @@ under `src/`. Arqulators holds what other emulators can use too.
 
 ## 4. More machines
 
-- [ ] ZX81, ZX80, Timex, CPC Plus and GX4000
+- [x] Timex TC2048, TC2068 and TS2068: their screen modes, cartridges and joysticks
+- [ ] CPC Plus and GX4000
+- [ ] ZX81 and ZX80
 
 ## Open questions about the hardware
 

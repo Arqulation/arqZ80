@@ -17,7 +17,9 @@
 enum { SPEC_WIDTH = 352, SPEC_HEIGHT = 288, SPEC_BORDER = 48, SPEC_SCREEN_WIDTH = 256, SPEC_SCREEN_HEIGHT = 192 };
 enum { SPEC_RATE = 48000, SPEC_SOUND_MOST = 1100 };
 
-enum SpecModel { SPEC_16K, SPEC_48K, SPEC_128K, SPEC_PLUS2, SPEC_PLUS2A, SPEC_PLUS3, SPEC_MODELS };
+// The Timex machines are Spectrums with a video chip (the SCLD) of more modes; the 2068s also have an AY, joystick
+// ports and a dock for cartridges. The TS2068 is the American one, at 60 Hz.
+enum SpecModel { SPEC_16K, SPEC_48K, SPEC_128K, SPEC_PLUS2, SPEC_PLUS2A, SPEC_PLUS3, SPEC_TC2048, SPEC_TC2068, SPEC_TS2068, SPEC_MODELS };
 
 // A key: its half row (the address line that reads it, 0 for A8) times 5, and its bit there.
 enum SpecKey {
@@ -44,6 +46,7 @@ struct SpecState {
 	uint32_t frames;         // since power on (the flash)
 	uint8_t border, ear;     // the last byte's written to port FE: its border colour, and its bits 3 and 4
 	uint8_t paging, paging3; // ports 7FFD and 1FFD
+	uint8_t scld, chunks;    // a Timex's ports FF (its video mode) and F4 (the 8K chunks that aren't its own memory)
 	uint8_t typing;          // the keys specLoadTape types: how far it is (0 for none), and for how long
 	uint16_t typingFrames;
 	// The picture: how far the beam has been drawn, and the screen byte it has fetched
@@ -80,6 +83,9 @@ struct Spec {
 	char program[13];        // what specLoadTape loads from the disk by name; empty when the disk starts by itself
 	uint8_t keys[8];         // the keys held, a byte a half row (bits 0 to 4), 1 held
 	uint8_t kempston;        // the joystick's bits
+	uint8_t sticks[2];       // a 2068's own two joysticks, by the same bits
+	uint8_t dock[8][0x2000]; // the cartridge in its dock, and which 8K chunks it has (a bit each)
+	uint8_t dockHas;
 	bool hasKempston;
 	bool issue2, instantLoad, tapeSound;
 	uint8_t stereo;          // 0 mono, 1 ABC, 2 ACB
@@ -87,6 +93,9 @@ struct Spec {
 	bool skipVideo;          // no picture wanted from this frame
 	uint16_t palette[16];
 	uint16_t picture[SPEC_WIDTH * SPEC_HEIGHT];
+	// A Timex's screen of 512 dots: the last frame's picture is this one, twice as wide, when it had any
+	bool isWide;
+	uint16_t wide[SPEC_WIDTH * 2 * SPEC_HEIGHT];
 	int16_t sound[SPEC_SOUND_MOST * 2];
 	int soundFrames;
 };
@@ -101,6 +110,10 @@ uint32_t specHz(unsigned model);
 uint32_t specFrameClocks(unsigned model);
 bool specHas128(unsigned model);
 bool specHasPlus3(unsigned model);   // the +2A's and +3's memory and ports
+bool specHasAy(unsigned model);
+bool specHasDock(unsigned model);
+// A cartridge for a 2068's dock: a .dck, or its bytes alone. False if it isn't one; NULL takes it out.
+bool specInsertDock(const uint8_t* data, size_t size);
 // The machine at power on, as a model whose ROMs are in spec.rom (a 48K has one)
 void specPower(unsigned model);
 void specReset(void);
@@ -128,6 +141,8 @@ bool specSnapshot(const uint8_t* data, size_t size);
 // The program to load by name from a +3 disk that doesn't start by itself; false for one that does, or has none
 bool specDiskProgram(struct ArqDisk* disk, unsigned side, char name[13]);
 
+// The Timex machine a game's path names, in its folders or the file's own: Timex, TC2048, TC2068 or TS2068. Else -1
+int specTimexNamed(const char* path);
 // The model a tape is best played on, by its name (NULL if it has none) and what is on it
 unsigned specTapeModel(const struct ArqTape* tape, const char* name);
 // Whether a tape should load from a 128's 48 BASIC (specLoadTape): a game for a 48K that plays its music on a 128.

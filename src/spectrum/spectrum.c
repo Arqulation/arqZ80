@@ -26,11 +26,14 @@ static const struct Timing timings[SPEC_MODELS] = {
 	[SPEC_PLUS2] = { 3546900, 228, 311, 14361, 36 },
 	[SPEC_PLUS2A] = { 3546900, 228, 311, 14361, 32 },
 	[SPEC_PLUS3] = { 3546900, 228, 311, 14361, 32 },
+	[SPEC_TC2048] = { 3500000, 224, 312, 14335, 32 },
+	[SPEC_TC2068] = { 3500000, 224, 312, 14335, 32 },
+	[SPEC_TS2068] = { 3528000, 224, 262, 9168, 32 },
 };
 
 static struct Timing t;
 static uint32_t frameClocks;
-static bool has128, plus3;
+static bool has128, plus3, hasAy, hasScld, hasDock;
 
 unsigned specRoms(unsigned model, uint32_t crcs[4]) {
 	static const uint32_t roms[SPEC_MODELS][4] = {
@@ -38,9 +41,10 @@ unsigned specRoms(unsigned model, uint32_t crcs[4]) {
 		[SPEC_PLUS2] = { 0x5D2E8C66, 0x98B1320B },
 		[SPEC_PLUS2A] = { 0x17373DA2, 0xF1D1D99E, 0x3DBF351D, 0x04448EAA },
 		[SPEC_PLUS3] = { 0x17373DA2, 0xF1D1D99E, 0x3DBF351D, 0x04448EAA },
+		[SPEC_TC2048] = { 0xF1B5FA67 }, [SPEC_TC2068] = { 0xBF44EC3F, 0xAE16233A }, [SPEC_TS2068] = { 0xBF44EC3F, 0xAE16233A },
 	};
 	memcpy(crcs, roms[model], sizeof(roms[model]));
-	return specHasPlus3(model) ? 4 : specHas128(model) ? 2 : 1;
+	return specHasPlus3(model) ? 4 : specHas128(model) || specHasDock(model) ? 2 : 1;
 }
 
 uint32_t specHz(unsigned model) {
@@ -52,11 +56,19 @@ uint32_t specFrameClocks(unsigned model) {
 }
 
 bool specHas128(unsigned model) {
-	return model >= SPEC_128K;
+	return model >= SPEC_128K && model <= SPEC_PLUS3;
 }
 
 bool specHasPlus3(unsigned model) {
-	return model >= SPEC_PLUS2A;
+	return model == SPEC_PLUS2A || model == SPEC_PLUS3;
+}
+
+bool specHasDock(unsigned model) {
+	return model == SPEC_TC2068 || model == SPEC_TS2068;
+}
+
+bool specHasAy(unsigned model) {
+	return specHas128(model) || specHasDock(model);
 }
 
 // --- Memory ---
@@ -65,12 +77,13 @@ bool specHasPlus3(unsigned model) {
 enum { OVERRUN = 512, FRAME_MOST = 228 * 312 };
 
 static uint8_t delays[FRAME_MOST + OVERRUN];  // how long the ULA holds an access that starts at each T-state
-static uint8_t* readable[4];
-static uint8_t* writable[4];
-static bool delayed[4];
+static uint8_t* readable[8];     // by 8K, as the Timex 2068s page it
+static uint8_t* writable[8];
+static bool delayed[8];
 static const uint8_t* screen;     // the bank on show
-static uint8_t* screenAt[4];      // where that bank is written, by 16K page (NULL if it isn't there)
-static uint8_t nowhere[0x4000];   // takes what is written to ROM
+static bool screenAt[8];          // where that bank is written
+static uint8_t nowhere[0x2000];   // takes what is written to ROM
+static uint8_t nothing[0x2000];   // what's read where there's no memory
 
 static void map(void) {
 	unsigned const top = has128 ? M.paging & 7 : 0;
@@ -84,15 +97,56 @@ static void map(void) {
 		}
 	}
 	for (unsigned i = 0; i < 4; i++) {
-		readable[i] = banks[i];
-		writable[i] = i || allRam ? banks[i] : nowhere;
+		bool const isRam = i || allRam;
+		readable[i * 2] = banks[i], readable[i * 2 + 1] = banks[i] + 0x2000;
+		writable[i * 2] = isRam ? banks[i] : nowhere, writable[i * 2 + 1] = isRam ? banks[i] + 0x2000 : nowhere;
 		// The ULA shares the 48K's lower 16K and the 128K's odd banks with the CPU, the +3's gate array its upper four
-		delayed[i] = plus3 ? banks[i] >= M.ram[4] && banks[i] <= M.ram[7] : i == 1 || (i == 3 && has128 && (top & 1));
+		delayed[i * 2] = delayed[i * 2 + 1] = plus3 ? banks[i] >= M.ram[4] && banks[i] <= M.ram[7] : i == 1 || (i == 3 && has128 && (top & 1));
 	}
 	screen = M.ram[has128 && (M.paging & 8) ? 7 : 5];
 	for (unsigned i = 0; i < 4; i++) {
-		screenAt[i] = i && banks[i] == screen ? banks[i] : NULL;
+		screenAt[i * 2] = i && banks[i] == screen;
+		screenAt[i * 2 + 1] = screenAt[i * 2] && hasScld;
 	}
+	for (unsigned i = 0; i < 8 && hasDock; i++) {
+		if (M.chunks >> i & 1) {
+			// The ROM that loads tapes, in every chunk, or the cartridge
+			readable[i] = M.scld & 0x80 ? spec.rom[1] : spec.dockHas >> i & 1 ? spec.dock[i] : nothing;
+			writable[i] = nowhere;
+			delayed[i] = screenAt[i] = false;
+		}
+	}
+}
+
+bool specInsertDock(const uint8_t* data, size_t size) {
+	spec.dockHas = 0;
+	if (!data) {
+		return true;
+	}
+	// A .dck: which bank it is (0 the dock), what each chunk has (bit 1: bytes in the file), and those bytes
+	size_t bytes = 0;
+	for (unsigned i = 1; i < 9 && size > 9; i++) {
+		bytes += data[i] & 2 ? 0x2000 : 0;
+	}
+	if (size % 0x2000 == 9 && !data[0] && bytes == size - 9) {
+		const uint8_t* from = data + 9;
+		for (unsigned i = 0; i < 8; i++) {
+			if (data[i + 1] & 2) {
+				memcpy(spec.dock[i], from, 0x2000);
+				spec.dockHas |= (uint8_t) (1u << i);
+				from += 0x2000;
+			}
+		}
+		return true;
+	}
+	if (!size || size % 0x2000 || size > sizeof(spec.dock)) {
+		return false;
+	}
+	// The bytes alone: one for BASIC says so in its second byte, and goes in the upper half
+	unsigned const first = data[1] == 2 && size <= 0x8000 ? 4 : 0, count = (unsigned) (size / 0x2000);
+	memcpy(spec.dock[first], data, size);
+	spec.dockHas = (uint8_t) (((1u << count) - 1) << first);
+	return true;
 }
 
 // A 16K has nothing above 7FFF: its bus reads FF there
@@ -119,8 +173,56 @@ static void drawCell(unsigned line, unsigned column, uint8_t bits, uint8_t attri
 	memcpy(&spec.picture[(SPEC_BORDER + line) * SPEC_WIDTH + SPEC_BORDER + column * 8], pixels, sizeof(pixels));
 }
 
+// Where a cell's two bytes are, from the screen's start. A Timex has a second screen 8K on (mode 1), colours for each
+// line of a cell there (2), or both as 512 dots a line (6): its second byte is then the next 8 dots.
 static unsigned bitmapAddress(unsigned line, unsigned column) {
-	return (line & 0xC0) << 5 | (line & 7) << 8 | (line & 0x38) << 2 | column;
+	return (M.scld & 7) == 1 ? 0x2000 | (line & 0xC0) << 5 | (line & 7) << 8 | (line & 0x38) << 2 | column
+		: (line & 0xC0) << 5 | (line & 7) << 8 | (line & 0x38) << 2 | column;
+}
+
+static unsigned colourAddress(unsigned line, unsigned column) {
+	return M.scld & 2 ? 0x2000 | bitmapAddress(line, column) : (M.scld & 1 ? 0x3800 : 0x1800) + (line >> 3) * 32 + column;
+}
+
+static uint8_t wideCells[SPEC_SCREEN_HEIGHT][SPEC_SCREEN_WIDTH / 8];  // the cells of 512 dots this frame, 1 each
+
+// The one ink of a screen of 512 dots; its paper, and the border, are the other colour
+static unsigned wideInk(void) {
+	return 8 | (M.scld >> 3 & 7);
+}
+
+static void drawWide(unsigned line, unsigned column, unsigned bits) {
+	uint16_t const ink = spec.palette[wideInk()], paper = spec.palette[wideInk() ^ 7];
+	uint16_t* const to = &spec.wide[((SPEC_BORDER + line) * SPEC_WIDTH + SPEC_BORDER + column * 8) * 2];
+	for (unsigned i = 0; i < 16; i++) {
+		to[i] = bits << i & 0x8000 ? ink : paper;
+	}
+	wideCells[line][column] = 1;
+	spec.isWide = true;
+}
+
+// The rest of a picture with cells of 512 dots: the ones of 256, each dot twice
+static void widen(void) {
+	for (unsigned y = 0; y < SPEC_HEIGHT; y++) {
+		for (unsigned x = 0; x < SPEC_WIDTH / 8; x++) {
+			unsigned const line = y - SPEC_BORDER, column = x - SPEC_BORDER / 8;
+			if (line < SPEC_SCREEN_HEIGHT && column < SPEC_SCREEN_WIDTH / 8 && wideCells[line][column]) {
+				continue;
+			}
+			for (unsigned i = x * 8; i < x * 8 + 8; i++) {
+				spec.wide[(y * SPEC_WIDTH + i) * 2] = spec.wide[(y * SPEC_WIDTH + i) * 2 + 1] = spec.picture[y * SPEC_WIDTH + i];
+			}
+		}
+	}
+	memset(wideCells, 0, sizeof(wideCells));
+}
+
+static void drawBytes(unsigned line, unsigned column, uint8_t bits, uint8_t second) {
+	if (M.scld & 4) {
+		drawWide(line, column, (unsigned) bits << 8 | second);
+	} else {
+		drawCell(line, column, bits, second);
+	}
 }
 
 // Everything fetched before a clock, drawn
@@ -146,12 +248,12 @@ static void videoTo(uint32_t clock) {
 	}
 	if (step & 1) {
 		unsigned const line = step / STEPS, column = step % STEPS / 2;
-		drawCell(line, column, M.bitmap, screen[0x1800 + (line >> 3) * 32 + column]);
+		drawBytes(line, column, M.bitmap, screen[colourAddress(line, column)]);
 		step++;
 	}
 	for (; step + 2 <= target; step += 2) {
 		unsigned const line = step / STEPS, column = step % STEPS / 2;
-		drawCell(line, column, screen[bitmapAddress(line, column)], screen[0x1800 + (line >> 3) * 32 + column]);
+		drawBytes(line, column, screen[bitmapAddress(line, column)], screen[colourAddress(line, column)]);
 	}
 	if (step < target) {
 		M.bitmap = screen[bitmapAddress(step / STEPS, step % STEPS / 2)];
@@ -162,10 +264,11 @@ static void videoTo(uint32_t clock) {
 enum { CELLS = SPEC_WIDTH / 8 };
 
 static void borderTo(uint32_t clock) {
-	uint32_t const first = t.delays + 1 - SPEC_BORDER * t.line - SPEC_BORDER / 2;
+	// (Before the interrupt, for a 60 Hz picture)
+	int32_t const first = (int32_t) (t.delays + 1) - SPEC_BORDER * (int32_t) t.line - SPEC_BORDER / 2;
 	uint32_t target = 0;
-	if (clock > first) {
-		uint32_t const since = clock - first, line = since / t.line, cell = (since % t.line + 3) / 4;
+	if ((int32_t) clock > first) {
+		uint32_t const since = (uint32_t) ((int32_t) clock - first), line = since / t.line, cell = (since % t.line + 3) / 4;
 		target = line >= SPEC_HEIGHT ? SPEC_HEIGHT * CELLS : line * CELLS + (cell < CELLS ? cell : CELLS);
 	}
 	uint32_t cell = M.borderCell;
@@ -176,7 +279,7 @@ static void borderTo(uint32_t clock) {
 	if (spec.skipVideo) {
 		return;
 	}
-	uint64_t const colour = spec.palette[M.border] * 0x0001000100010001ull;
+	uint64_t const colour = spec.palette[M.scld & 4 ? wideInk() ^ 7 : M.border] * 0x0001000100010001ull;
 	while (cell < target) {
 		unsigned const line = cell / CELLS, x = cell % CELLS;
 		if (x == SPEC_BORDER / 8 && line >= SPEC_BORDER && line < SPEC_BORDER + SPEC_SCREEN_HEIGHT) {
@@ -200,7 +303,7 @@ static uint8_t floatingBus(uint32_t clock) {
 		return 0xFF;
 	}
 	unsigned const column = (in >> 3) * 2 + (in >> 1 & 1);
-	return screen[in & 1 ? 0x1800 + (line >> 3) * 32 + column : bitmapAddress(line, column)];
+	return screen[in & 1 ? colourAddress(line, column) : bitmapAddress(line, column)];
 }
 
 // --- The sound ---
@@ -244,7 +347,7 @@ static void makeFilter(void) {
 
 static void slotDone(int beeper) {
 	int left = spec.muted & 8 ? 0 : beeper, right = left;
-	if (has128) {
+	if (hasAy) {
 		uint8_t level[3];
 		specAyStep(&M.ay, level);
 		int const a = spec.muted & 1 ? 0 : ayLevels[level[0]], b = spec.muted & 2 ? 0 : ayLevels[level[1]],
@@ -417,7 +520,36 @@ static void pagingWrite(uint8_t value, uint32_t clock) {
 	specPage(value);
 }
 
+// A 2068's own ports, which it knows by the whole low byte
+static bool dockRead(uint8_t port, uint8_t high, uint8_t* value) {
+	if (port == 0xF4) {
+		*value = M.chunks;
+		return true;
+	}
+	if (port != 0xF5 && port != 0xF6) {
+		return false;
+	}
+	*value = specAyLoad(&M.ay, M.ay.address);
+	if (M.ay.address == 14 && !(specAyLoad(&M.ay, 7) & 0x40)) {
+		// The joysticks are on the AY's port, each asked for by a bit of the address: up, down, left, right and fire, low
+		*value = 0xFF;
+		for (unsigned i = 0; i < 2; i++) {
+			uint8_t const k = high >> i & 1 ? spec.sticks[i] : 0;
+			*value &= (uint8_t) ~((k & SPEC_KEMPSTON_UP ? 1 : 0) | (k & SPEC_KEMPSTON_DOWN ? 2 : 0) | (k & SPEC_KEMPSTON_LEFT ? 4 : 0) |
+				(k & SPEC_KEMPSTON_RIGHT ? 8 : 0) | (k & SPEC_KEMPSTON_FIRE ? 0x80 : 0));
+		}
+	}
+	return true;
+}
+
 static uint8_t portRead(uint16_t port, uint32_t clock) {
+	uint8_t own;
+	if (hasDock && dockRead((uint8_t) port, (uint8_t) (port >> 8), &own)) {
+		return own;
+	}
+	if (hasScld && (port & 0xFF) == 0xFF) {
+		return M.scld;
+	}
 	if (!(port & 1)) {
 		uint8_t ear;
 		if (spec.tapeFile) {
@@ -448,6 +580,9 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 		}
 		return 0xFF;
 	}
+	if (hasScld) {
+		return 0xFF;
+	}
 	uint8_t const value = floatingBus(clock);
 	if (has128 && !(port & 0x8002)) {
 		pagingWrite(value, clock); // the 128's paging latch doesn't look at which way the CPU is going
@@ -464,6 +599,25 @@ void specPage3(uint8_t value) {
 }
 
 static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
+	if (hasScld && (port & 0xFF) == 0xFF) {
+		videoTo(clock);
+		borderTo(clock);
+		M.scld = value;
+		map();
+		return;
+	}
+	if (hasDock && (port & 0xFF) >= 0xF4 && (port & 0xFF) <= 0xF6) {
+		if ((port & 0xFF) == 0xF4) {
+			M.chunks = value;
+			map();
+		} else if ((port & 0xFF) == 0xF5) {
+			M.ay.address = value & 15;
+		} else {
+			soundTo(clock);
+			specAyStore(&M.ay, M.ay.address, value);
+		}
+		return;
+	}
 	if (!(port & 1)) {
 		if (M.border != (value & 7)) {
 			borderTo(clock);
@@ -502,15 +656,15 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 // Z80_STEP has already counted an access's clocks when its macro runs, so a delay is looked up for the
 // T-state it started at and added after.
 static inline uint8_t memoryRead(uint16_t address, unsigned clocks) {
-	unsigned const page = address >> 14;
+	unsigned const page = address >> 13;
 	if (delayed[page]) {
 		M.clock += delays[M.clock - clocks];
 	}
-	return absent(address) ? 0xFF : readable[page][address & 0x3FFF];
+	return absent(address) ? 0xFF : readable[page][address & 0x1FFF];
 }
 
 static inline void memoryWrite(uint16_t address, uint8_t value) {
-	unsigned const page = address >> 14, in = address & 0x3FFF;
+	unsigned const page = address >> 13, in = address & 0x1FFF;
 	if (delayed[page]) {
 		M.clock += delays[M.clock - 3];
 	}
@@ -523,7 +677,7 @@ static inline void memoryWrite(uint16_t address, uint8_t value) {
 }
 
 static inline void internal(unsigned clocks, uint16_t address) {
-	if (delayed[address >> 14] && !plus3) {
+	if (delayed[address >> 13] && !plus3) {
 		while (clocks--) {
 			M.clock += delays[M.clock] + 1u;
 		}
@@ -536,7 +690,7 @@ static inline void internal(unsigned clocks, uint16_t address) {
 // the last three. The write is made after the first of them, the read before the last ends.
 static inline uint32_t portStart(uint16_t port) {
 	M.clock -= 4;
-	if (delayed[port >> 14] && !plus3) {
+	if (delayed[port >> 13] && !plus3) {
 		M.clock += delays[M.clock];
 	}
 	return ++M.clock;
@@ -545,9 +699,9 @@ static inline uint32_t portStart(uint16_t port) {
 static inline void portEnd(uint16_t port) {
 	if (plus3) {
 		M.clock += 3;
-	} else if (!(port & 1)) {
+	} else if (hasDock ? (port & 0xFF) == 0xFE : !(port & 1)) {
 		M.clock += delays[M.clock] + 3u;
-	} else if (delayed[port >> 14]) {
+	} else if (delayed[port >> 13]) {
 		for (int i = 0; i < 3; i++) {
 			M.clock += delays[M.clock] + 1u;
 		}
@@ -587,25 +741,30 @@ static void portOut(uint16_t port, uint8_t value) {
 // The ROM's LD-BYTES has the byte that says header or data in A', whether to load or verify in F''s carry, the
 // address in IX and the length in DE by the time it looks for the first edge, at 056C. From there on this does
 // its work with the tape's next block, and returns as it would.
-enum { LD_START = 0x056C };
+// The 2068s have the same code in their second ROM, at 0112.
+enum { LD_START = 0x056C, LD_START_2068 = 0x0112 };
+
+static bool atLoader(void) {
+	return hasDock ? M.cpu.pc == LD_START_2068 && readable[0] == spec.rom[1] : M.cpu.pc == LD_START;
+}
 
 static void poke(uint16_t address, uint8_t value) {
-	unsigned const page = address >> 14;
-	if (screenAt[page] && (address & 0x3FFF) < 0x1B00) {
+	unsigned const page = address >> 13;
+	if (screenAt[page] && (address & 0x1FFF) < 0x1B00) {
 		videoTo(M.clock);
 	}
 	if (!absent(address)) {
-		writable[page][address & 0x3FFF] = value;
+		writable[page][address & 0x1FFF] = value;
 	}
 }
 
 static uint8_t peek(uint16_t address) {
-	return absent(address) ? 0xFF : readable[address >> 14][address & 0x3FFF];
+	return absent(address) ? 0xFF : readable[address >> 13][address & 0x1FFF];
 }
 
 static bool loadBlock(void) {
 	const struct ArqTape* const file = spec.tapeFile;
-	if (M.tapePlaying || !file || (has128 && !(M.paging & 0x10)) || (plus3 && (M.paging3 & 5) != 4) || readable[0][LD_START] != 0xCD) {
+	if (M.tapePlaying || !file || (has128 && !(M.paging & 0x10)) || (plus3 && (M.paging3 & 5) != 4) || readable[0][M.cpu.pc] != 0xCD) {
 		return false;
 	}
 	uint32_t const block = arqTapePlays(file, M.tape.block);
@@ -659,6 +818,11 @@ static bool loadBlock(void) {
 	M.cpu.cf = good, M.cpu.zf = 0, M.cpu.nf = 1, M.cpu.pf = 0, M.cpu.sf = 0, M.cpu.hf = 0;
 	M.cpu.pc = (uint16_t) (peek(M.cpu.sp) | peek((uint16_t) (M.cpu.sp + 1)) << 8);
 	M.cpu.sp = (uint16_t) (M.cpu.sp + 2);
+	if (hasDock && M.clock < frameClocks) {
+		// Going back to BASIC, a 2068's ROM has the empty dock at 0038 for a moment with interrupts on. One there is a
+		// crash, and with no time taken by the tape they'd meet far more often: it goes back at a frame's start.
+		M.clock = frameClocks;
+	}
 	return true;
 }
 
@@ -725,7 +889,8 @@ void specLoadTape(bool in48) {
 	}
 	M.typing = 1;
 	// The RAM test and the start of BASIC take about a second and a half, and the +3 looks for its drives after that
-	M.typingFrames = !atMenu() ? 100 : plus3 ? 300 : 130;
+	// (the 2068s look for a cartridge first, and the 60 Hz one has shorter frames)
+	M.typingFrames = hasDock ? 160 : !atMenu() ? 100 : plus3 ? 300 : 130;
 }
 
 void specKey(unsigned key) {
@@ -764,6 +929,10 @@ static void setUp(unsigned model) {
 	frameClocks = t.line * t.lines;
 	has128 = specHas128(model);
 	plus3 = specHasPlus3(model);
+	hasAy = specHasAy(model);
+	hasScld = model >= SPEC_TC2048;
+	hasDock = specHasDock(model);
+	memset(nothing, 0xFF, sizeof(nothing));
 	static const uint8_t patterns[2][8] = { { 6, 5, 4, 3, 2, 1, 0, 0 }, { 1, 0, 7, 6, 5, 4, 3, 2 } };
 	const uint8_t* const pattern = patterns[plus3];
 	memset(delays, 0, sizeof(delays));
@@ -804,6 +973,7 @@ void specReset(void) {
 	z80Reset();
 	M.paging = 0;
 	M.paging3 = 0;
+	M.scld = M.chunks = 0;
 	upd765Motor(&M.disk, false);
 	upd765Reset(&M.disk);
 	M.typing = 0;
@@ -815,19 +985,20 @@ void specReset(void) {
 }
 
 void specRunFrame(void) {
+	spec.isWide = false;
 	spec.soundFrames = 0;
 	type();
 	while (M.clock < frameClocks) {
-		if (M.clock < t.interrupt) {
+		if (M.clock < t.interrupt && !(M.scld & 0x40)) {
 			z80Irq(0xFF);
 		}
-		if (M.cpu.pc == LD_START && spec.instantLoad && loadBlock()) {
+		if (atLoader() && spec.instantLoad && loadBlock()) {
 			continue;
 		}
 		z80Instruction();
 	}
 	videoTo(frameClocks);
-	borderTo(frameClocks);
+	borderTo(frameClocks + SPEC_BORDER * t.line);  // (a 60 Hz picture has fewer lines of it)
 	tapeTo(frameClocks);
 	soundTo(frameClocks);
 	tapeWatch();
@@ -839,6 +1010,9 @@ void specRunFrame(void) {
 	M.pollClock -= frameClocks;
 	M.diskClock -= frameClocks;
 	M.tapeEdge = M.tapePlaying ? M.tapeEdge - frameClocks : 0;
+	if (spec.isWide && !spec.skipVideo) {
+		widen();
+	}
 	M.frames++;
 	startFrame();
 }

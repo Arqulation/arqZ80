@@ -1,13 +1,13 @@
 # arqZ80
 
 An emulator of home computers built on the Z80, for ARM and x86 handhelds, as a libretro core and an app of its own.
-It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, and the Amstrad CPC 464, 664 and 6128; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
+It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex relatives the TC2048, TC2068 and TS2068, and the Amstrad CPC 464, 664 and 6128; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
 
 ## Games
 
-`.tap`, `.tzx` and `.cdt` tapes, `.dsk` and `.ipf` disks (and `.m3u` lists of them), `.z80` and `.sna` snapshots and 16K `.rom` cartridges, also in a `.zip` or `.7z`. A tape
+`.tap`, `.tzx` and `.cdt` tapes, `.dsk` and `.ipf` disks (and `.m3u` lists of them), `.z80` and `.sna` snapshots, 16K `.rom` cartridges and the Timex 2068s' `.dck` ones, also in a `.zip` or `.7z`. A tape
 starts by itself, on the model its name or its code asks for. A disk starts on the +3 or the CPC, whichever its folder's
-name or its contents say it's for, and a `.cdt` on the CPC; Computer in the options settles it by hand.
+name or its contents say it's for, and a `.cdt` on the CPC; a folder or a name with Timex, TC2048, TC2068 or TS2068 in it picks that machine; Computer in the options settles it by hand.
 
 ## System ROMs
 
@@ -19,13 +19,15 @@ They go in the system folder, and are known by their contents, whatever they're 
 | 128K | `128-0.rom`, `128-1.rom` |
 | +2 | `plus2-0.rom`, `plus2-1.rom` |
 | +2A, +3 | `plus3-0.rom` to `plus3-3.rom` |
+| Timex TC2048 | `tc2048.rom` |
+| Timex TC2068, TS2068 | `tc2068-0.rom`, `tc2068-1.rom` |
 | CPC 464 | `cpc464.rom` |
 | CPC 664 | `cpc664.rom`, `cpc_amsdos.rom` |
 | CPC 6128 | `cpc6128.rom`, `cpc_amsdos.rom` |
 
 ## Controls
 
-Pad 1 is a Kempston joystick on the Spectrum and the first joystick on the CPC: the D-pad and B. Its other buttons press keys, which the options change. Select opens the
+Pad 1 is a Kempston joystick on the Spectrum, the first of its own two on a Timex 2068, and the first joystick on the CPC: the D-pad and B. Its other buttons press keys, which the options change. Select opens the
 on-screen keyboard: B presses a key, Y holds it down, and L and R turn to its other page (the tape's buttons, or the CPC's number pad and cursor keys).
 
 ## Building

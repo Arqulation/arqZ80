@@ -43,7 +43,7 @@ static uint32_t hash(uint32_t h, const void* data, size_t size) {
 }
 
 static uint32_t pictureHash(void) {
-	return hash(2166136261u, spec.picture, sizeof(spec.picture));
+	return spec.isWide ? hash(2166136261u, spec.wide, sizeof(spec.wide)) : hash(2166136261u, spec.picture, sizeof(spec.picture));
 }
 
 static void shot(const char* folder, const char* name) {
@@ -53,9 +53,10 @@ static void shot(const char* folder, const char* name) {
 	if (!f) {
 		return;
 	}
-	fprintf(f, "P6 %d %d 255\n", SPEC_WIDTH, SPEC_HEIGHT);
-	for (int i = 0; i < SPEC_WIDTH * SPEC_HEIGHT; i++) {
-		unsigned const p = spec.picture[i];
+	int const width = SPEC_WIDTH * (spec.isWide ? 2 : 1);
+	fprintf(f, "P6 %d %d 255\n", width, SPEC_HEIGHT);
+	for (int i = 0; i < width * SPEC_HEIGHT; i++) {
+		unsigned const p = spec.isWide ? spec.wide[i] : spec.picture[i];
 		uint8_t const rgb[3] = { (uint8_t) (p >> 11 << 3), (uint8_t) (p >> 5 << 2), (uint8_t) (p << 3) };
 		fwrite(rgb, 1, 3, f);
 	}
@@ -66,17 +67,18 @@ static bool roms(const char* folder, unsigned model) {
 	static const char* const names[SPEC_MODELS][4] = {
 		{ "48.rom", NULL }, { "48.rom", NULL }, { "128-0.rom", "128-1.rom" }, { "plus2-0.rom", "plus2-1.rom" },
 		{ "plus3-0.rom", "plus3-1.rom", "plus3-2.rom", "plus3-3.rom" }, { "plus3-0.rom", "plus3-1.rom", "plus3-2.rom", "plus3-3.rom" },
+		{ "tc2048.rom", NULL }, { "tc2068-0.rom", "tc2068-1.rom" }, { "tc2068-0.rom", "tc2068-1.rom" },
 	};
 	for (int i = 0; i < 4 && names[model][i]; i++) {
 		char path[4096];
 		size_t size = 0;
 		snprintf(path, sizeof(path), "%s/%s", folder, names[model][i]);
 		uint8_t* const rom = readFile(path, &size);
-		if (!rom || size != 0x4000) {
+		if (!rom || (size != 0x4000 && size != 0x2000)) {
 			fprintf(stderr, "no %s\n", path);
 			return false;
 		}
-		memcpy(spec.rom[i], rom, 0x4000);
+		memcpy(spec.rom[i], rom, size);
 		free(rom);
 	}
 	return true;
@@ -124,7 +126,9 @@ int main(int argc, char** argv) {
 		struct ArqTape* const tape = isTape ? arqTapeOpen(data, size) : NULL;
 		bool const isDisk = data && dot && (!strcasecmp(dot, ".dsk") || !strcasecmp(dot, ".ipf"));
 		struct ArqDisk* const disk = isDisk ? arqDiskOpen(data, size) : NULL;
-		int model = isDisk ? (disk ? SPEC_PLUS3 : -1) : tape ? (int) specTapeModel(tape, slash ? slash + 1 : path) : data && !isTape ? specSnapshotModel(data, size) : -1;
+		bool const isDock = data && dot && (!strcasecmp(dot, ".dck") || !strcasecmp(dot, ".bin"));
+		specInsertDock(NULL, 0);
+		int model = isDock ? (specInsertDock(data, size) ? SPEC_TS2068 : -1) : isDisk ? (disk ? SPEC_PLUS3 : -1) : tape ? (int) specTapeModel(tape, slash ? slash + 1 : path) : data && !isTape ? specSnapshotModel(data, size) : -1;
 		if (model < 0) {
 			printf("%d\tBAD\t%s\n", n, path);
 			free(data);
@@ -146,7 +150,7 @@ int main(int argc, char** argv) {
 		if (tape || disk) {
 			int const in48 = number("SPECRUN_USR0", -1);
 			specLoadTape(in48 < 0 ? tape && specTapeIn48(tape, slash ? slash + 1 : path) : in48 != 0);
-		} else if (!specSnapshot(data, size)) {
+		} else if (!isDock && !specSnapshot(data, size)) {
 			printf("%d\tBAD\t%s\n", n, path);
 			free(data);
 			failures++;
@@ -224,7 +228,7 @@ int main(int argc, char** argv) {
 			snprintf(name, sizeof(name), "%d-keys", n);
 			shot(shots, name);
 		}
-		static const char* const models[SPEC_MODELS] = { "16K", "48K", "128K", "+2", "+2A", "+3" };
+		static const char* const models[SPEC_MODELS] = { "16K", "48K", "128K", "+2", "+2A", "+3", "TC2048", "TC2068", "TS2068" };
 		printf("%d\t%s\t%08x\t%08x\tmoved=%d\t%s\ttape=%u/%u\tfps=%.0f\t%s%s\n", n, models[model], end, soundHash, moved,
 			pressed != alone[0] ? "answers" : "deaf", tapeAt, tape ? tape->count : 0, frames / seconds,
 			!checking ? "" : again[0] == alone[0] && again[1] == alone[1] ? "same " : "STATE DIFFERS ", slash ? slash + 1 : path);

@@ -6,6 +6,7 @@
 #include "z80.h"
 #include "ay8910.h"
 #include "tape.h"
+#include "upd765.h"
 
 // The Sinclair ZX Spectrum. Written from its service manuals and the hardware measurements on
 // worldofspectrum.org/faq/reference (48kreference.htm, 128kreference.htm).
@@ -16,7 +17,7 @@
 enum { SPEC_WIDTH = 352, SPEC_HEIGHT = 288, SPEC_BORDER = 48, SPEC_SCREEN_WIDTH = 256, SPEC_SCREEN_HEIGHT = 192 };
 enum { SPEC_RATE = 48000, SPEC_SOUND_MOST = 1100 };
 
-enum SpecModel { SPEC_16K, SPEC_48K, SPEC_128K, SPEC_PLUS2, SPEC_MODELS };
+enum SpecModel { SPEC_16K, SPEC_48K, SPEC_128K, SPEC_PLUS2, SPEC_PLUS2A, SPEC_PLUS3, SPEC_MODELS };
 
 // A key: its half row (the address line that reads it, 0 for A8) times 5, and its bit there.
 enum SpecKey {
@@ -42,7 +43,7 @@ struct SpecState {
 	uint32_t clock;          // T-states since the interrupt
 	uint32_t frames;         // since power on (the flash)
 	uint8_t border, ear;     // the last byte's written to port FE: its border colour, and its bits 3 and 4
-	uint8_t paging;          // port 7FFD
+	uint8_t paging, paging3; // ports 7FFD and 1FFD
 	uint8_t typing;          // the keys specLoadTape types: how far it is (0 for none), and for how long
 	uint16_t typingFrames;
 	// The picture: how far the beam has been drawn, and the screen byte it has fetched
@@ -64,14 +65,18 @@ struct SpecState {
 	uint8_t tapeIdle;        // frames since a loader last read it
 	uint32_t tapeStarted;    // the block it started from
 	uint32_t pollClock, polls, polledHash;
+	// The +3's disk controller, run up to diskClock and a part of a T-state
+	struct Upd765 disk;
+	uint32_t diskClock, diskRest;
 	uint8_t ram[8][0x4000];
 };
 
 struct Spec {
 	struct SpecState m;
 	// What isn't the machine's own state
-	uint8_t rom[2][0x4000];
+	uint8_t rom[4][0x4000];
 	struct ArqTape* tapeFile;
+	struct Upd765Drives drives;
 	uint8_t keys[8];         // the keys held, a byte a half row (bits 0 to 4), 1 held
 	uint8_t kempston;        // the joystick's bits
 	bool hasKempston;
@@ -87,13 +92,14 @@ struct Spec {
 
 extern struct Spec spec;
 
-// The ROMs a model needs, 1 or 2, in spec.rom in this order; their CRC-32s
-unsigned specRoms(unsigned model, uint32_t crcs[2]);
+// The ROMs a model needs, 1 to 4, in spec.rom in this order; their CRC-32s
+unsigned specRoms(unsigned model, uint32_t crcs[4]);
 
 // The CPU's clock in Hz, and the T-states in a frame
 uint32_t specHz(unsigned model);
 uint32_t specFrameClocks(unsigned model);
 bool specHas128(unsigned model);
+bool specHasPlus3(unsigned model);   // the +2A's and +3's memory and ports
 // The machine at power on, as a model whose ROMs are in spec.rom (a 48K has one)
 void specPower(unsigned model);
 void specReset(void);
@@ -102,7 +108,10 @@ void specKey(unsigned key);
 
 // The tape in the recorder (spec owns it from then on; NULL to take it out)
 void specInsertTape(struct ArqTape* tape);
-// Types what loads a tape, once the machine has started: LOAD "", or the 128's Tape Loader. in48: a 128 starts in its
+// A disk in the +3's drive 0 or 1, with the side that's up (spec owns it from then on; NULL to take it out)
+void specInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side);
+// Types what loads a tape, once the machine has started: LOAD "", or the 128's Tape Loader
+// (the +3's Loader, which tries its disk first). in48: a 128 starts in its
 // 48 BASIC with its memory still there to page, as USR 0 leaves it. The 128's own BASIC keeps its workspace at
 // 5B00, which a 48K's games write over.
 void specLoadTape(bool in48);
@@ -125,4 +134,5 @@ bool specLoaded(unsigned model);
 
 // For specSnapshot: port 7FFD written, whether or not paging is locked
 void specPage(uint8_t value);
+void specPage3(uint8_t value);       // and port 1FFD
 void specAyWrite(unsigned reg, uint8_t value);

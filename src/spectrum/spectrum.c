@@ -16,26 +16,31 @@ struct Spec spec;
 struct Timing {
 	uint32_t hz, line, lines, delays, interrupt;
 };
+// The +2A and +3's gate array delays the CPU to a pattern of its own, 4 T-states on from the 128's (delays is where
+// its picture is counted from), and only when it uses memory.
 
 static const struct Timing timings[SPEC_MODELS] = {
 	[SPEC_16K] = { 3500000, 224, 312, 14335, 32 },
 	[SPEC_48K] = { 3500000, 224, 312, 14335, 32 },
 	[SPEC_128K] = { 3546900, 228, 311, 14361, 36 },
 	[SPEC_PLUS2] = { 3546900, 228, 311, 14361, 36 },
+	[SPEC_PLUS2A] = { 3546900, 228, 311, 14361, 32 },
+	[SPEC_PLUS3] = { 3546900, 228, 311, 14361, 32 },
 };
 
 static struct Timing t;
 static uint32_t frameClocks;
-static bool has128;
+static bool has128, plus3;
 
-unsigned specRoms(unsigned model, uint32_t crcs[2]) {
-	static const uint32_t roms[SPEC_MODELS][2] = {
+unsigned specRoms(unsigned model, uint32_t crcs[4]) {
+	static const uint32_t roms[SPEC_MODELS][4] = {
 		[SPEC_16K] = { 0xDDEE531F }, [SPEC_48K] = { 0xDDEE531F }, [SPEC_128K] = { 0xE76799D2, 0xB96A36BE },
 		[SPEC_PLUS2] = { 0x5D2E8C66, 0x98B1320B },
+		[SPEC_PLUS2A] = { 0x17373DA2, 0xF1D1D99E, 0x3DBF351D, 0x04448EAA },
+		[SPEC_PLUS3] = { 0x17373DA2, 0xF1D1D99E, 0x3DBF351D, 0x04448EAA },
 	};
-	crcs[0] = roms[model][0];
-	crcs[1] = roms[model][1];
-	return specHas128(model) ? 2 : 1;
+	memcpy(crcs, roms[model], sizeof(roms[model]));
+	return specHasPlus3(model) ? 4 : specHas128(model) ? 2 : 1;
 }
 
 uint32_t specHz(unsigned model) {
@@ -48,6 +53,10 @@ uint32_t specFrameClocks(unsigned model) {
 
 bool specHas128(unsigned model) {
 	return model >= SPEC_128K;
+}
+
+bool specHasPlus3(unsigned model) {
+	return model >= SPEC_PLUS2A;
 }
 
 // --- Memory ---
@@ -65,12 +74,20 @@ static uint8_t nowhere[0x4000];   // takes what is written to ROM
 
 static void map(void) {
 	unsigned const top = has128 ? M.paging & 7 : 0;
-	uint8_t* const banks[4] = { spec.rom[has128 ? M.paging >> 4 & 1 : 0], M.ram[5], M.ram[2], M.ram[top] };
+	uint8_t* banks[4] = { spec.rom[has128 ? (M.paging >> 4 & 1) | (plus3 ? M.paging3 >> 1 & 2 : 0) : 0], M.ram[5], M.ram[2], M.ram[top] };
+	bool const allRam = plus3 && (M.paging3 & 1);
+	if (allRam) {
+		// Memory everywhere, for CP/M
+		static const uint8_t sets[4][4] = { { 0, 1, 2, 3 }, { 4, 5, 6, 7 }, { 4, 5, 6, 3 }, { 4, 7, 6, 3 } };
+		for (unsigned i = 0; i < 4; i++) {
+			banks[i] = M.ram[sets[M.paging3 >> 1 & 3][i]];
+		}
+	}
 	for (unsigned i = 0; i < 4; i++) {
 		readable[i] = banks[i];
-		writable[i] = i ? banks[i] : nowhere;
-		// The ULA shares the 48K's lower 16K and the 128K's odd banks with the CPU
-		delayed[i] = i == 1 || (i == 3 && has128 && (top & 1));
+		writable[i] = i || allRam ? banks[i] : nowhere;
+		// The ULA shares the 48K's lower 16K and the 128K's odd banks with the CPU, the +3's gate array its upper four
+		delayed[i] = plus3 ? banks[i] >= M.ram[4] && banks[i] <= M.ram[7] : i == 1 || (i == 3 && has128 && (top & 1));
 	}
 	screen = M.ram[has128 && (M.paging & 8) ? 7 : 5];
 	for (unsigned i = 0; i < 4; i++) {
@@ -324,15 +341,15 @@ static void tapeTo(uint32_t clock) {
 }
 
 // A loader waits for the tape's edges in a loop that reads port FE every few dozen T-states and counts in a
-// register. A loop that waits for a key reads as often, but counts nothing. So: this many reads that close, a
-// register pair changed at each, start the tape. The ROM's loop gives up after 100 without an edge and starts again
-// some 400 T-states later, so a gap that short keeps the count; it takes about 6 ms.
-enum { POLL_GAP = 160, ROUND_GAP = 1000, POLLS = 256, IDLE_FRAMES = 100 };
+// register, with interrupts off, since one would spoil its timing. A loop that waits for a key reads as often, but
+// counts nothing or leaves them on. So: this many reads that close, a register pair changed at each, start the tape. The ROM's loop gives up after 100 without an edge and starts again
+// some 400 T-states later, so a gap that short keeps the count. Speedlock's gives up after 256 and waits longer.
+enum { POLL_GAP = 160, ROUND_GAP = 1000, POLLS = 200, IDLE_FRAMES = 100 };
 
 static void tapePolled(uint32_t clock) {
 	uint32_t const hash = (uint32_t) M.cpu.bc.word << 16 ^ (uint32_t) M.cpu.de.word << 8 ^ M.cpu.hl.word;
 	uint32_t const gap = clock - M.pollClock;
-	bool const counting = hash != M.polledHash;
+	bool const counting = hash != M.polledHash && !M.cpu.iff1;
 	M.pollClock = clock;
 	M.polledHash = hash;
 	M.polls = !counting || gap >= ROUND_GAP ? 0 : M.polls + (gap < POLL_GAP);
@@ -352,6 +369,28 @@ static void tapeWatch(void) {
 	bool const before = !M.tape.byte && M.tape.block < spec.tapeFile->count;
 	specPlayTape(false);
 	arqTapeSeek(&M.tape, before ? M.tape.block : M.tape.block + 1);
+}
+
+// --- The disk ---
+
+static void diskTo(uint32_t clock) {
+	if (clock <= M.diskClock) {
+		return;
+	}
+	uint64_t const time = (uint64_t) (clock - M.diskClock) * 1000000000 + M.diskRest;
+	M.diskClock = clock;
+	M.diskRest = (uint32_t) (time % t.hz);
+	upd765Run(&M.disk, &spec.drives, (uint32_t) (time / t.hz));
+}
+
+void specInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side) {
+	drive &= 1;
+	if (spec.drives.disk[drive] != disk) {
+		arqDiskClose(spec.drives.disk[drive]);
+	}
+	spec.drives.disk[drive] = disk;
+	spec.drives.side[drive] = side & 1;
+	upd765Changed(&M.disk, &spec.drives);
 }
 
 // --- Ports ---
@@ -375,7 +414,7 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 			ear = M.tapeLevel;
 		} else {
 			// With no signal in, the output leaks back: the speaker's bit, and the tape's too on an issue 2
-			ear = M.ear & 2 || (spec.issue2 && !has128 && (M.ear & 1));
+			ear = !plus3 && (M.ear & 2 || (spec.issue2 && !has128 && (M.ear & 1)));
 		}
 		return (uint8_t) (0xA0 | keyboard(port >> 8) | ear << 6);
 	}
@@ -385,12 +424,27 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 	if (has128 && (port & 0xC002) == 0xC000) {
 		return specAyLoad(&M.ay, M.ay.address);
 	}
+	if (plus3) {
+		if (M.model == SPEC_PLUS3 && (port & 0xE002) == 0x2000) {
+			diskTo(clock);
+			return port & 0x1000 ? upd765Read(&M.disk) : upd765Status(&M.disk);
+		}
+		return 0xFF;
+	}
 	return floatingBus(clock);
 }
 
 void specPage(uint8_t value) {
 	if (has128) {
 		M.paging = value;
+	}
+	map();
+}
+
+void specPage3(uint8_t value) {
+	if (plus3) {
+		M.paging3 = value;
+		upd765Motor(&M.disk, value & 8);
 	}
 	map();
 }
@@ -410,7 +464,15 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 	if (!has128) {
 		return;
 	}
-	if (!(port & 0x8002) && !(M.paging & 0x20)) {
+	if (plus3 && (port & 0xF002) == 0x1000) {
+		// Bit 3, the motor, isn't locked with the rest
+		diskTo(clock);
+		specPage3(M.paging & 0x20 ? (uint8_t) ((M.paging3 & ~8) | (value & 8)) : value);
+	} else if (plus3 && (port & 0xF002) == 0x3000 && M.model == SPEC_PLUS3) {
+		diskTo(clock);
+		upd765Write(&M.disk, &spec.drives, value);
+	}
+	if ((plus3 ? (port & 0xC002) == 0x4000 : !(port & 0x8002)) && !(M.paging & 0x20)) {
 		if ((M.paging ^ value) & 8) {
 			videoTo(clock);
 		}
@@ -450,7 +512,7 @@ static inline void memoryWrite(uint16_t address, uint8_t value) {
 }
 
 static inline void internal(unsigned clocks, uint16_t address) {
-	if (delayed[address >> 14]) {
+	if (delayed[address >> 14] && !plus3) {
 		while (clocks--) {
 			M.clock += delays[M.clock] + 1u;
 		}
@@ -463,14 +525,16 @@ static inline void internal(unsigned clocks, uint16_t address) {
 // the last three. The write is made after the first of them, the read before the last ends.
 static inline uint32_t portStart(uint16_t port) {
 	M.clock -= 4;
-	if (delayed[port >> 14]) {
+	if (delayed[port >> 14] && !plus3) {
 		M.clock += delays[M.clock];
 	}
 	return ++M.clock;
 }
 
 static inline void portEnd(uint16_t port) {
-	if (!(port & 1)) {
+	if (plus3) {
+		M.clock += 3;
+	} else if (!(port & 1)) {
 		M.clock += delays[M.clock] + 3u;
 	} else if (delayed[port >> 14]) {
 		for (int i = 0; i < 3; i++) {
@@ -530,7 +594,7 @@ static uint8_t peek(uint16_t address) {
 
 static bool loadBlock(void) {
 	const struct ArqTape* const file = spec.tapeFile;
-	if (M.tapePlaying || !file || (has128 && !(M.paging & 0x10)) || readable[0][LD_START] != 0xCD) {
+	if (M.tapePlaying || !file || (has128 && !(M.paging & 0x10)) || (plus3 && (M.paging3 & 5) != 4) || readable[0][LD_START] != 0xCD) {
 		return false;
 	}
 	uint32_t const block = arqTapePlays(file, M.tape.block);
@@ -611,6 +675,7 @@ static bool atMenu(void) {
 void specLoadTape(bool in48) {
 	if (has128 && in48) {
 		M.paging = 0x10;
+		M.paging3 = 4;
 		map();
 	}
 	M.typing = 1;
@@ -652,11 +717,13 @@ static void setUp(unsigned model) {
 	t = timings[model];
 	frameClocks = t.line * t.lines;
 	has128 = specHas128(model);
-	static const uint8_t pattern[8] = { 6, 5, 4, 3, 2, 1, 0, 0 };
+	plus3 = specHasPlus3(model);
+	static const uint8_t patterns[2][8] = { { 6, 5, 4, 3, 2, 1, 0, 0 }, { 1, 0, 7, 6, 5, 4, 3, 2 } };
+	const uint8_t* const pattern = patterns[plus3];
 	memset(delays, 0, sizeof(delays));
 	for (unsigned line = 0; line < SPEC_SCREEN_HEIGHT; line++) {
 		for (unsigned i = 0; i < 128; i++) {
-			delays[t.delays + line * t.line + i] = pattern[i & 7];
+			delays[t.delays + (plus3 ? 4 : 0) + line * t.line + i] = pattern[i & 7];
 		}
 	}
 	for (unsigned byte = 0; byte < 256; byte++) {
@@ -683,12 +750,16 @@ void specPower(unsigned model) {
 	setUp(model);
 	z80Power(MOSFET_NMOS);
 	specAyPower(&M.ay);
+	upd765Reset(&M.disk);
 	startFrame();
 }
 
 void specReset(void) {
 	z80Reset();
 	M.paging = 0;
+	M.paging3 = 0;
+	upd765Motor(&M.disk, false);
+	upd765Reset(&M.disk);
 	M.typing = 0;
 	M.polls = 0;
 	specPlayTape(false);
@@ -714,11 +785,13 @@ void specRunFrame(void) {
 	tapeTo(frameClocks);
 	soundTo(frameClocks);
 	tapeWatch();
+	diskTo(M.clock);
 	// The next frame's clock starts from its interrupt
 	M.clock -= frameClocks;
 	M.soundClock -= frameClocks;
 	M.slotEnd -= frameClocks;
 	M.pollClock -= frameClocks;
+	M.diskClock -= frameClocks;
 	M.tapeEdge = M.tapePlaying ? M.tapeEdge - frameClocks : 0;
 	M.frames++;
 	startFrame();
@@ -743,6 +816,9 @@ bool specLoaded(unsigned model) {
 		M.soundClock = M.clock;
 		M.slotEnd = M.clock + SLOT;
 	}
+	M.diskClock = M.diskClock > M.clock ? M.clock : M.diskClock;
+	M.diskRest %= t.hz;
+	upd765Loaded(&M.disk, &spec.drives);
 	arqTapeLoaded(spec.tapeFile, &M.tape);
 	M.tapeLevel &= 1;
 	M.tapePlaying = M.tapePlaying && spec.tapeFile;

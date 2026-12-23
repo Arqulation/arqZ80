@@ -15,6 +15,7 @@
 //   SPECRUN_MODEL=n      spectrum.h's SpecModel in place of the one chosen
 //   SPECRUN_SHOTS=dir    the picture at the end, and after the keys, as dir/N.ppm and dir/N-keys.ppm
 //   SPECRUN_USR0=0 or 1  whether tapes load from a 128's 48 BASIC, in place of what specTapeIn48 says
+//   SPECRUN_TAPE=1       a line whenever the tape starts, stops or comes to another block
 //   SPECRUN_EVERY=n      with one file: a picture every n frames too, as dir/fN.ppm
 //   SPECRUN_REAL=1       the tape's pulses, not its bytes at once
 //   SPECRUN_CHECK=1      a state saved and loaded halfway must play the same
@@ -61,10 +62,11 @@ static void shot(const char* folder, const char* name) {
 }
 
 static bool roms(const char* folder, unsigned model) {
-	static const char* const names[SPEC_MODELS][2] = {
+	static const char* const names[SPEC_MODELS][4] = {
 		{ "48.rom", NULL }, { "48.rom", NULL }, { "128-0.rom", "128-1.rom" }, { "plus2-0.rom", "plus2-1.rom" },
+		{ "plus3-0.rom", "plus3-1.rom", "plus3-2.rom", "plus3-3.rom" }, { "plus3-0.rom", "plus3-1.rom", "plus3-2.rom", "plus3-3.rom" },
 	};
-	for (int i = 0; i < 2 && names[model][i]; i++) {
+	for (int i = 0; i < 4 && names[model][i]; i++) {
 		char path[4096];
 		size_t size = 0;
 		snprintf(path, sizeof(path), "%s/%s", folder, names[model][i]);
@@ -106,6 +108,7 @@ int main(int argc, char** argv) {
 		unsigned const v = i & 8 ? 0xFF : 0xD7;
 		spec.palette[i] = (uint16_t) ((i & 2 ? v >> 3 << 11 : 0) | (i & 4 ? v >> 2 << 5 : 0) | (i & 1 ? v >> 3 : 0));
 	}
+	bool const tracing = getenv("SPECRUN_TAPE") != NULL;
 	spec.hasKempston = true;
 	spec.instantLoad = !getenv("SPECRUN_REAL");
 	static struct SpecState saved;
@@ -118,7 +121,9 @@ int main(int argc, char** argv) {
 		const char* const dot = strrchr(path, '.');
 		bool const isTape = data && dot && (!strcasecmp(dot, ".tap") || !strcasecmp(dot, ".tzx"));
 		struct ArqTape* const tape = isTape ? arqTapeOpen(data, size) : NULL;
-		int model = tape ? (int) specTapeModel(tape, slash ? slash + 1 : path) : data && !isTape ? specSnapshotModel(data, size) : -1;
+		bool const isDisk = data && dot && (!strcasecmp(dot, ".dsk") || !strcasecmp(dot, ".ipf"));
+		struct ArqDisk* const disk = isDisk ? arqDiskOpen(data, size) : NULL;
+		int model = isDisk ? (disk ? SPEC_PLUS3 : -1) : tape ? (int) specTapeModel(tape, slash ? slash + 1 : path) : data && !isTape ? specSnapshotModel(data, size) : -1;
 		if (model < 0) {
 			printf("%d\tBAD\t%s\n", n, path);
 			free(data);
@@ -131,11 +136,13 @@ int main(int argc, char** argv) {
 		}
 		specPower((unsigned) model);
 		specInsertTape(tape);
+		spec.drives = (struct Upd765Drives) { .heads = { 1, 0 }, .cylinders = 42, .clock = 4000000, .disk = { spec.drives.disk[0] } };
+		specInsertDisk(0, disk, 0);
 		memset(spec.keys, 0, sizeof(spec.keys));
 		spec.kempston = 0;
-		if (tape) {
+		if (tape || disk) {
 			int const in48 = number("SPECRUN_USR0", -1);
-			specLoadTape(in48 < 0 ? specTapeIn48(tape, slash ? slash + 1 : path) : in48 != 0);
+			specLoadTape(in48 < 0 ? tape && specTapeIn48(tape, slash ? slash + 1 : path) : in48 != 0);
 		} else if (!specSnapshot(data, size)) {
 			printf("%d\tBAD\t%s\n", n, path);
 			free(data);
@@ -151,6 +158,15 @@ int main(int argc, char** argv) {
 		for (int f = 0; f < frames; f++) {
 			memset(spec.keys, 0, sizeof(spec.keys));
 			specRunFrame();
+			if (tracing) {
+				static uint32_t block, playing;
+				if (spec.m.tape.block != block || spec.m.tapePlaying != playing) {
+					printf("frame %d: tape %s, block %u of %u byte %u stage %u, PC %04X SP %04X IX %04X DE %04X\n", f,
+						spec.m.tapePlaying ? "plays" : "stopped", spec.m.tape.block, spec.tapeFile ? spec.tapeFile->count : 0, spec.m.tape.byte,
+						spec.m.tape.stage, spec.m.cpu.pc, spec.m.cpu.sp, spec.m.cpu.ix.word, spec.m.cpu.de.word);
+				}
+				block = spec.m.tape.block, playing = spec.m.tapePlaying;
+			}
 			soundHash = hash(soundHash, spec.sound, (size_t) spec.soundFrames * 4);
 			if (f >= frames - 200) {
 				uint32_t const h = pictureHash();
@@ -200,7 +216,7 @@ int main(int argc, char** argv) {
 			snprintf(name, sizeof(name), "%d-keys", n);
 			shot(shots, name);
 		}
-		static const char* const models[SPEC_MODELS] = { "16K", "48K", "128K", "+2" };
+		static const char* const models[SPEC_MODELS] = { "16K", "48K", "128K", "+2", "+2A", "+3" };
 		printf("%d\t%s\t%08x\t%08x\tmoved=%d\t%s\ttape=%u/%u\tfps=%.0f\t%s%s\n", n, models[model], end, soundHash, moved,
 			pressed != alone[0] ? "answers" : "deaf", tapeAt, tape ? tape->count : 0, frames / seconds,
 			!checking ? "" : again[0] == alone[0] && again[1] == alone[1] ? "same " : "STATE DIFFERS ", slash ? slash + 1 : path);

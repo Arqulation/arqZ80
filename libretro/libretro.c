@@ -536,7 +536,7 @@ static bool findRom(uint32_t wanted, uint8_t* out) {
 static bool findRoms(unsigned wanted) {
 	static const char* const names[SPEC_MODELS] = { "ZX Spectrum 16K", "ZX Spectrum 48K", "ZX Spectrum 128K", "ZX Spectrum +2" };
 	static const char* const files[SPEC_MODELS] = { "48.rom", "48.rom", "128-0.rom and 128-1.rom", "plus2-0.rom and plus2-1.rom" };
-	uint32_t crcs[2];
+	uint32_t crcs[4];
 	unsigned const count = specRoms(wanted, crcs);
 	for (unsigned i = 0; i < count; i++) {
 		if (!findRom(crcs[i], spec.rom[i])) {

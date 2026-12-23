@@ -39,8 +39,10 @@ int specSnapshotModel(const uint8_t* d, size_t size) {
 	switch (hardware) {
 	case 3: case 4: case 5: case 6: return modified ? SPEC_PLUS2 : SPEC_128K;
 	case 12: return SPEC_PLUS2;
-	// The +3, +2A and Pentagon until they're here: a 128K runs what uses only its memory and sound
-	case 7: case 8: case 9: case 13: return SPEC_128K;
+	case 7: case 8: return modified ? SPEC_PLUS2A : SPEC_PLUS3;
+	case 13: return SPEC_PLUS2A;
+	// The Pentagon isn't here: a 128K runs what uses only its memory and sound
+	case 9: return SPEC_128K;
 	default: return -1;
 	}
 }
@@ -149,6 +151,7 @@ static bool loadZ80(const uint8_t* d, size_t size, bool has128) {
 	c->pc = le16(d + 32);
 	if (has128) {
 		specPage(d[35]);
+		specPage3(more > 54 ? d[86] : 4);
 		for (unsigned r = 0; r < 16; r++) {
 			specAyWrite(r, d[39 + r]);
 		}

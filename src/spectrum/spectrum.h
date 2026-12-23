@@ -109,7 +109,7 @@ void specKey(unsigned key);
 
 // The tape in the recorder (spec owns it from then on; NULL to take it out)
 void specInsertTape(struct ArqTape* tape);
-// A disk in the +3's drive 0 or 1, with the side that's up (spec owns it from then on; NULL to take it out)
+// A disk in the +3's drive 0 or 1, with the side that's up, or NULL for none. It stays the caller's: it must be taken out before it's closed.
 void specInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side);
 // Types what loads a tape, once the machine has started: LOAD "", or the 128's Tape Loader
 // (the +3's Loader, which tries its disk first). in48: a 128 starts in its

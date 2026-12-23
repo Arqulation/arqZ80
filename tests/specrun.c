@@ -137,7 +137,9 @@ int main(int argc, char** argv) {
 		specPower((unsigned) model);
 		specInsertTape(tape);
 		spec.drives = (struct Upd765Drives) { .heads = { 1, 0 }, .cylinders = 42, .clock = 4000000, .disk = { spec.drives.disk[0] } };
+		struct ArqDisk* const before = spec.drives.disk[0];
 		specInsertDisk(0, disk, 0);
+		arqDiskClose(before);
 		memset(spec.keys, 0, sizeof(spec.keys));
 		spec.kempston = 0;
 		if (tape || disk) {

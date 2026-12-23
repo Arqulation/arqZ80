@@ -385,9 +385,6 @@ static void diskTo(uint32_t clock) {
 
 void specInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side) {
 	drive &= 1;
-	if (spec.drives.disk[drive] != disk) {
-		arqDiskClose(spec.drives.disk[drive]);
-	}
 	spec.drives.disk[drive] = disk;
 	spec.drives.side[drive] = side & 1;
 	upd765Changed(&M.disk, &spec.drives);

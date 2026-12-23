@@ -469,6 +469,7 @@ int main(int argc, char** argv) {
 	unsigned diskAt = 0, diskIndex = 0;
 	if (getenv("CORETEST_DISK")) {
 		sscanf(getenv("CORETEST_DISK"), "%u:%u", &diskAt, &diskIndex);
+		printf("DISKS %u\n", disk.get_num_images ? disk.get_num_images() : 0);
 	}
 	for (frame = 0; frame < start; frame++) {
 		if (diskAt && disk.set_eject_state && frame == diskAt) {

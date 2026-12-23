@@ -16,7 +16,7 @@ set(APP_MIME application/zip)
 # The console's screen: the window is a multiple of it before a game says its own.
 set(APP_WINDOW 320 240)
 # The game list's files (archives too), and what's looked for inside an archive.
-set(APP_EXTENSIONS tap tzx z80 sna dsk ipf rom zip 7z)
+set(APP_EXTENSIONS tap tzx z80 sna dsk ipf m3u rom zip 7z)
 set(APP_ARCHIVED tap tzx z80 sna dsk ipf rom)
 # The systems: each one's key (its folder setting is <key>_folder), name, and the folder names it's
 # found by in the Games folder (its key and these, any case).

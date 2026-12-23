@@ -5,7 +5,7 @@ It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3 so far; [docs/RO
 
 ## Games
 
-`.tap` and `.tzx` tapes, `.dsk` and `.ipf` disks, `.z80` and `.sna` snapshots and 16K `.rom` cartridges, also in a `.zip` or `.7z`. A tape
+`.tap` and `.tzx` tapes, `.dsk` and `.ipf` disks (and `.m3u` lists of them), `.z80` and `.sna` snapshots and 16K `.rom` cartridges, also in a `.zip` or `.7z`. A tape
 starts by itself, on the model its name or its code asks for, and a disk on the +3.
 
 ## System ROMs

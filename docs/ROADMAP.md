@@ -19,7 +19,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] The uPD765 (Arqulators), on the disk images arqAMI makes there (`floppy/`: .dsk, .ipf)
 - [x] The Spectrum +2A and +3: their paging, memory delays and disk drive
 - [x] Disks that don't start by themselves: their program's name is typed
-- [ ] Turning a disk over and changing it, and keeping what a game writes
+- [x] Turning a disk over and changing it, playlists, and keeping what a game writes (Arqulators' `libretro/disks.h`)
 - [ ] The CPC 464, 664 and 6128: the 6845 and its types, the gate array
 - [ ] Which machine a .dsk is for: a table of known disks, the folder it's in, then its sector numbers
 

@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
+#include "disks.h"
 #include "files.h"
 #include "keys.h"
 #include "options.h"
@@ -34,7 +35,6 @@ static unsigned model;
 static uint8_t* gameData;      // the game's file, kept to start it again
 static size_t gameSize;
 static bool gameIsTape, gameIsDisk, gameIsCartridge, gameIn48;
-static size_t diskRoom;        // what the disk's changes can take in a save state
 
 // --- Options ---
 
@@ -263,7 +263,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = "tap|tzx|z80|sna|dsk|ipf|rom";
+	info->valid_extensions = "tap|tzx|z80|sna|dsk|ipf|m3u|rom";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -460,6 +460,7 @@ void retro_run(void) {
 	for (int i = 1; i < FAST_FRAMES && fastTape && spec.m.tapePlaying && !spec.m.tapeByHand; i++) {
 		specRunFrame();
 	}
+	disksFrame(spec.m.disk.motor);
 	if (spec.soundFrames) {
 		audio_batch_cb(spec.sound, (size_t) spec.soundFrames);
 	}
@@ -610,13 +611,62 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	return arqReadFile(path, size);
 }
 
+// --- Disks ---
+
+static void insertDisk(struct ArqDisk* disk, unsigned side) {
+	specInsertDisk(0, disk, side);
+}
+
+// A formatted +3 disk with nothing on it, as a .dsk: 40 tracks of nine sectors, all E5
+enum { BLANK_TRACKS = 40, BLANK_TRACK = 0x100 + 9 * 512, BLANK_SIZE = 0x100 + BLANK_TRACKS * BLANK_TRACK };
+
+static uint8_t* blankDisk(void) {
+	uint8_t* const image = calloc(1, BLANK_SIZE);
+	if (!image) {
+		return NULL;
+	}
+	memcpy(image, "MV - CPCEMU Disk-File\r\nDisk-Info\r\n", 34);
+	image[0x30] = BLANK_TRACKS;
+	image[0x31] = 1;
+	image[0x32] = BLANK_TRACK & 0xFF;
+	image[0x33] = BLANK_TRACK >> 8;
+	for (unsigned t = 0; t < BLANK_TRACKS; t++) {
+		uint8_t* const track = image + 0x100 + t * BLANK_TRACK;
+		memcpy(track, "Track-Info\r\n", 12);
+		track[0x10] = (uint8_t) t;
+		track[0x14] = 2;
+		track[0x15] = 9;
+		track[0x16] = 0x4E;
+		track[0x17] = 0xE5;
+		for (unsigned s = 0; s < 9; s++) {
+			uint8_t* const id = track + 0x18 + 8 * s;
+			id[0] = (uint8_t) t;
+			id[2] = (uint8_t) (s + 1);
+			id[3] = 2;
+		}
+		memset(track + 0x100, 0xE5, 9 * 512);
+	}
+	return image;
+}
+
+static bool openDisks(const struct retro_game_info* game) {
+	uint8_t* const blank = blankDisk();
+	struct DisksGame const how = {
+		.extensions = "dsk|ipf", .cylinders = spec.drives.cylinders, .heads = 1, .turns = true, .insert = insertDisk,
+		.blank = blank, .blankSize = blank ? BLANK_SIZE : 0,
+	};
+	bool const good = disksOpen(environ_cb, log_cb, game, &how);
+	free(blank);
+	return good;
+}
+
 // The machine switched on, and the game in it started
 static bool start(void) {
 	specPower(model);
 	if (spec.tapeFile) {
 		specRewindTape();
 	}
-	if (!gameData) {
+	if (!gameData && !gameIsDisk) {
 		return true;
 	}
 	if (gameIsCartridge) {
@@ -663,9 +713,20 @@ bool retro_load_game(const struct retro_game_info* game) {
 	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 7, -1);
 	int best = SPEC_128K;
 	struct ArqTape* tape = NULL;
-	struct ArqDisk* disk = NULL;
 	gameIsTape = gameIsDisk = gameIsCartridge = false;
-	if (game) {
+	spec.drives.heads[0] = 1;
+	spec.drives.cylinders = 42;
+	spec.drives.clock = 4000000;
+	if (game && arqHasExtension(game->path ? game->path : "", "m3u")) {
+		gameIsDisk = true;
+		gameIn48 = false;
+		best = SPEC_PLUS3;
+		if (!openDisks(game)) {
+			arqLoadError(environ_cb, log_cb, "arqZ80", "The playlist has no disks in it");
+			retro_unload_game();
+			return false;
+		}
+	} else if (game) {
 		char name[1024];
 		bool with48k;
 		gameData = gameFile(game, name, sizeof(name), &with48k, &gameSize);
@@ -679,10 +740,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 		} else if (arqHasExtension(name, "z80") || arqHasExtension(name, "sna")) {
 			best = specSnapshotModel(gameData, gameSize);
 		} else if (arqHasExtension(name, "dsk") || arqHasExtension(name, "ipf")) {
-			disk = arqDiskOpen(gameData, gameSize);
 			gameIsDisk = true;
 			gameIn48 = false;
-			best = disk ? SPEC_PLUS3 : -1;
+			best = openDisks(game) ? SPEC_PLUS3 : -1;
 		} else {
 			tape = arqTapeOpen(gameData, gameSize);
 			gameIsTape = true;
@@ -698,11 +758,6 @@ bool retro_load_game(const struct retro_game_info* game) {
 	// Only a +3 has a disk drive. A snapshot of a 128K's memory doesn't fit in a 48K, nor the other way round
 	model = wanted >= 0 && !gameIsDisk && (gameIsTape || !game || specHas128((unsigned) wanted) == specHas128((unsigned) best)) ? (unsigned) wanted : (unsigned) best;
 	specInsertTape(tape);
-	spec.drives.heads[0] = 1;
-	spec.drives.cylinders = 42;
-	spec.drives.clock = 4000000;
-	specInsertDisk(0, disk, 0);
-	diskRoom = disk ? arqDiskChangesMost(disk, spec.drives.cylinders, arqDiskHeads(disk) > 1 ? 2 : 1) : 0;
 	if (!findRoms(model) || !start()) {
 		retro_unload_game();
 		return false;
@@ -722,8 +777,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 
 void retro_unload_game(void) {
 	specInsertTape(NULL);
-	specInsertDisk(0, NULL, 0);
-	diskRoom = 0;
+	disksClose();
 	free(gameData);
 	gameData = NULL;
 	gameSize = 0;
@@ -737,7 +791,7 @@ unsigned retro_get_region(void) {
 }
 
 size_t retro_serialize_size(void) {
-	return loaded ? sizeof(spec.m) + OSK_STATE_SIZE + diskRoom : 0;
+	return loaded ? sizeof(spec.m) + OSK_STATE_SIZE + disksStateSize() : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
@@ -746,7 +800,7 @@ bool retro_serialize(void* data, size_t size) {
 	}
 	memcpy(data, &spec.m, sizeof(spec.m));
 	oskSave((uint8_t*) data + sizeof(spec.m));
-	return !diskRoom || arqDiskChangesSave(spec.drives.disk[0], (uint8_t*) data + sizeof(spec.m) + OSK_STATE_SIZE, diskRoom);
+	return disksSave((uint8_t*) data + sizeof(spec.m) + OSK_STATE_SIZE);
 }
 
 bool retro_unserialize(const void* data, size_t size) {
@@ -758,7 +812,7 @@ bool retro_unserialize(const void* data, size_t size) {
 	if (from != model) {
 		return false;
 	}
-	if (diskRoom && !arqDiskChangesLoad(spec.drives.disk[0], (const uint8_t*) data + sizeof(spec.m) + OSK_STATE_SIZE, diskRoom)) {
+	if (!disksLoad((const uint8_t*) data + sizeof(spec.m) + OSK_STATE_SIZE, disksStateSize())) {
 		return false;
 	}
 	memcpy(&spec.m, data, sizeof(spec.m));

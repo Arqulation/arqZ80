@@ -10,14 +10,15 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] .tap tapes, loaded at once through the ROM's loader; .z80 and .sna snapshots
 - [x] Kempston, Sinclair and Cursor joysticks, the player's keyboard, an on-screen keyboard, keys on the pad's buttons
 - [x] Games start by themselves, on the model they are for
-- [ ] The whole set: every game starts and answers its input
-- [ ] The real-time tape path on loaders of games' own
+- [ ] The whole set: every game starts and answers its input (a few 128K tapes don't)
+- [x] Tapes in real time, with loaders of games' own
 - [ ] Cheats, and more than one tape for a game
 
 ## 2. Disks, and the Amstrad CPC
 
-- [ ] The uPD765 (Arqulators), on the disk images arqAMI makes there (`floppy/`: .dsk, .ipf)
-- [ ] The Spectrum +2A and +3: their paging and memory delays
+- [x] The uPD765 (Arqulators), on the disk images arqAMI makes there (`floppy/`: .dsk, .ipf)
+- [x] The Spectrum +2A and +3: their paging, memory delays and disk drive
+- [ ] Turning a disk over and changing it, and keeping what a game writes
 - [ ] The CPC 464, 664 and 6128: the 6845 and its types, the gate array
 - [ ] Which machine a .dsk is for: a table of known disks, the folder it's in, then its sector numbers
 

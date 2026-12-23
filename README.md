@@ -1,12 +1,12 @@
 # arqZ80
 
 An emulator of home computers built on the Z80, for ARM and x86 handhelds, as a libretro core and an app of its own.
-It runs the Sinclair ZX Spectrum 16K, 48K, 128K and +2 so far; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
+It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3 so far; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
 
 ## Games
 
-`.tap` and `.tzx` tapes, `.z80` and `.sna` snapshots and 16K `.rom` cartridges, also in a `.zip` or `.7z`. A tape
-starts by itself, on the model its name or its code asks for.
+`.tap` and `.tzx` tapes, `.dsk` and `.ipf` disks, `.z80` and `.sna` snapshots and 16K `.rom` cartridges, also in a `.zip` or `.7z`. A tape
+starts by itself, on the model its name or its code asks for, and a disk on the +3.
 
 ## System ROMs
 
@@ -17,6 +17,7 @@ They go in the system folder, and are known by their contents, whatever they're 
 | 16K, 48K | `48.rom` |
 | 128K | `128-0.rom`, `128-1.rom` |
 | +2 | `plus2-0.rom`, `plus2-1.rom` |
+| +2A, +3 | `plus3-0.rom` to `plus3-3.rom` |
 
 ## Controls
 

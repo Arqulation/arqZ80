@@ -33,7 +33,8 @@ static bool loaded;
 static unsigned model;
 static uint8_t* gameData;      // the game's file, kept to start it again
 static size_t gameSize;
-static bool gameIsTape, gameIsCartridge, gameIn48;
+static bool gameIsTape, gameIsDisk, gameIsCartridge, gameIn48;
+static size_t diskRoom;        // what the disk's changes can take in a save state
 
 // --- Options ---
 
@@ -81,10 +82,10 @@ static const struct OptionChoice joysticks[] = {
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_spec_model", "Spectrum Model", "Model",
-		"Auto: the model a game's name or its code asks for, or its snapshot was made on. Each needs its ROMs in the "
+		"Auto: the model a game's name or its code asks for, or its snapshot was made on; a disk is for the +3. Each needs its ROMs in the "
 		"system folder. Applies on Restart.",
 		NULL, "system",
-		{ { "auto", "Auto" }, { "16k", "16K" }, { "48k", "48K" }, { "128k", "128K" }, { "plus2", "+2" }, { NULL, NULL } }, "auto" },
+		{ { "auto", "Auto" }, { "16k", "16K" }, { "48k", "48K" }, { "128k", "128K" }, { "plus2", "+2" }, { "plus2a", "+2A" }, { "plus3", "+3" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_spec_issue2", "Issue 2 Keyboard", NULL,
 		"A few of the earliest games read the keyboard in a way that works only on the first 48K boards. Turn this "
 		"on for a game that acts as if a key is held.",
@@ -108,8 +109,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	KEY_OPTION("a", "A", "Space"), KEY_OPTION("x", "X", "0"), KEY_OPTION("y", "Y", "S"), KEY_OPTION("start", "Start", "Enter"),
 	KEY_OPTION("l", "L", "1"), KEY_OPTION("r", "R", "2"), KEY_OPTION("l2", "L2", "3"), KEY_OPTION("r2", "R2", "4"),
 	KEY_OPTION("l3", "L3", "5"), KEY_OPTION("r3", "R3", "P"),
-	{ "arq_z80_autostart", "Start Tapes", NULL,
-		"Load a tape as soon as the computer starts. Off: type the command yourself. Applies on Restart.",
+	{ "arq_z80_autostart", "Start Tapes and Disks", NULL,
+		"Load a tape or disk as soon as the computer starts. Off: type the command yourself. Applies on Restart.",
 		NULL, "media", SWITCH, "enabled" },
 	{ "arq_z80_tape_loading", "Tape Loading", NULL,
 		"Fast: blocks for the computer's own loader load at once, and the rest play several times faster. Real Time: as "
@@ -129,7 +130,7 @@ static struct retro_core_option_v2_category categories[] = {
 	{ "audio", "Audio", "Stereo music and the tape's sound." },
 	{ "input", "Input", "The joysticks and the on-screen keyboard." },
 	{ "input_keys", "Input: Keys on the Pad", "The key each of the pad's other buttons presses." },
-	{ "media", "Media and Saves", "How tapes start and load." },
+	{ "media", "Media and Saves", "How tapes and disks start and load." },
 	{ "advanced", "Advanced", "Switches to mute sound channels." },
 	{ NULL, NULL, NULL },
 };
@@ -262,7 +263,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = "tap|tzx|z80|sna|rom";
+	info->valid_extensions = "tap|tzx|z80|sna|dsk|ipf|rom";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -487,7 +488,8 @@ static bool findRom(uint32_t wanted, uint8_t* out) {
 	} known[] = {
 		{ 0xDDEE531F, { "48.rom", "zx48.rom", "spectrum.rom", NULL } }, { 0xE76799D2, { "128-0.rom", "zx128_0.rom", NULL } },
 		{ 0xB96A36BE, { "128-1.rom", "zx128_1.rom", NULL } }, { 0x5D2E8C66, { "plus2-0.rom", "zxp2_0.rom", NULL } },
-		{ 0x98B1320B, { "plus2-1.rom", "zxp2_1.rom", NULL } },
+		{ 0x98B1320B, { "plus2-1.rom", "zxp2_1.rom", NULL } }, { 0x17373DA2, { "plus3-0.rom", NULL } },
+		{ 0xF1D1D99E, { "plus3-1.rom", NULL } }, { 0x3DBF351D, { "plus3-2.rom", NULL } }, { 0x04448EAA, { "plus3-3.rom", NULL } },
 	};
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
 		for (int n = 0; known[i].crc == wanted && known[i].names[n]; n++) {
@@ -513,12 +515,12 @@ static bool findRom(uint32_t wanted, uint8_t* out) {
 		char path[4096];
 		struct stat s;
 		int const n = snprintf(path, sizeof(path), "%s/%s", system, entry->d_name);
-		if (n < 0 || (size_t) n >= sizeof(path) || stat(path, &s) || !S_ISREG(s.st_mode) || (s.st_size != 0x4000 && s.st_size != 0x8000)) {
+		if (n < 0 || (size_t) n >= sizeof(path) || stat(path, &s) || !S_ISREG(s.st_mode) || (s.st_size != 0x4000 && s.st_size != 0x8000 && s.st_size != 0x10000)) {
 			continue;
 		}
 		size_t size = 0;
 		uint8_t* const data = arqReadFile(path, &size);
-		// A 128K's two ROMs may be one file
+		// A model's ROMs may be one file
 		for (size_t at = 0; data && !found && at + 0x4000 <= size; at += 0x4000) {
 			if (crc(data + at, 0x4000) == wanted) {
 				memcpy(out, data + at, 0x4000);
@@ -534,8 +536,10 @@ static bool findRom(uint32_t wanted, uint8_t* out) {
 }
 
 static bool findRoms(unsigned wanted) {
-	static const char* const names[SPEC_MODELS] = { "ZX Spectrum 16K", "ZX Spectrum 48K", "ZX Spectrum 128K", "ZX Spectrum +2" };
-	static const char* const files[SPEC_MODELS] = { "48.rom", "48.rom", "128-0.rom and 128-1.rom", "plus2-0.rom and plus2-1.rom" };
+	static const char* const names[SPEC_MODELS] = { "ZX Spectrum 16K", "ZX Spectrum 48K", "ZX Spectrum 128K", "ZX Spectrum +2",
+		"ZX Spectrum +2A", "ZX Spectrum +3" };
+	static const char* const files[SPEC_MODELS] = { "48.rom", "48.rom", "128-0.rom and 128-1.rom", "plus2-0.rom and plus2-1.rom",
+		"plus3-0.rom to plus3-3.rom", "plus3-0.rom to plus3-3.rom" };
 	uint32_t crcs[4];
 	unsigned const count = specRoms(wanted, crcs);
 	for (unsigned i = 0; i < count; i++) {
@@ -569,7 +573,7 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {
-		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|z80|sna|rom");
+		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|z80|sna|dsk|ipf|rom");
 		const char* pick = NULL;
 		for (size_t i = 0; list && i < list->size; i++) {
 			const char* const file = list->elems[i].data;
@@ -620,7 +624,7 @@ static bool start(void) {
 		memcpy(spec.rom[0], gameData, gameSize < 0x4000 ? gameSize : 0x4000);
 		return true;
 	}
-	if (!gameIsTape) {
+	if (!gameIsTape && !gameIsDisk) {
 		return specSnapshot(gameData, gameSize);
 	}
 	if (!optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
@@ -654,11 +658,13 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	static const struct OptionChoice models[] = {
 		{ "auto", -1 }, { "16k", SPEC_16K }, { "48k", SPEC_48K }, { "128k", SPEC_128K }, { "plus2", SPEC_PLUS2 },
+		{ "plus2a", SPEC_PLUS2A }, { "plus3", SPEC_PLUS3 },
 	};
-	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 5, -1);
+	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 7, -1);
 	int best = SPEC_128K;
 	struct ArqTape* tape = NULL;
-	gameIsTape = gameIsCartridge = false;
+	struct ArqDisk* disk = NULL;
+	gameIsTape = gameIsDisk = gameIsCartridge = false;
 	if (game) {
 		char name[1024];
 		bool with48k;
@@ -672,6 +678,11 @@ bool retro_load_game(const struct retro_game_info* game) {
 			best = SPEC_48K;
 		} else if (arqHasExtension(name, "z80") || arqHasExtension(name, "sna")) {
 			best = specSnapshotModel(gameData, gameSize);
+		} else if (arqHasExtension(name, "dsk") || arqHasExtension(name, "ipf")) {
+			disk = arqDiskOpen(gameData, gameSize);
+			gameIsDisk = true;
+			gameIn48 = false;
+			best = disk ? SPEC_PLUS3 : -1;
 		} else {
 			tape = arqTapeOpen(gameData, gameSize);
 			gameIsTape = true;
@@ -684,9 +695,14 @@ bool retro_load_game(const struct retro_game_info* game) {
 			return false;
 		}
 	}
-	// A snapshot of a 128K's memory doesn't fit in a 48K, nor the other way round
-	model = wanted >= 0 && (gameIsTape || !game || specHas128((unsigned) wanted) == specHas128((unsigned) best)) ? (unsigned) wanted : (unsigned) best;
+	// Only a +3 has a disk drive. A snapshot of a 128K's memory doesn't fit in a 48K, nor the other way round
+	model = wanted >= 0 && !gameIsDisk && (gameIsTape || !game || specHas128((unsigned) wanted) == specHas128((unsigned) best)) ? (unsigned) wanted : (unsigned) best;
 	specInsertTape(tape);
+	spec.drives.heads[0] = 1;
+	spec.drives.cylinders = 42;
+	spec.drives.clock = 4000000;
+	specInsertDisk(0, disk, 0);
+	diskRoom = disk ? arqDiskChangesMost(disk, spec.drives.cylinders, arqDiskHeads(disk) > 1 ? 2 : 1) : 0;
 	if (!findRoms(model) || !start()) {
 		retro_unload_game();
 		return false;
@@ -706,10 +722,12 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 
 void retro_unload_game(void) {
 	specInsertTape(NULL);
+	specInsertDisk(0, NULL, 0);
+	diskRoom = 0;
 	free(gameData);
 	gameData = NULL;
 	gameSize = 0;
-	gameIsTape = gameIsCartridge = false;
+	gameIsTape = gameIsDisk = gameIsCartridge = false;
 	loaded = false;
 	oskUse(NULL, 0);
 }
@@ -719,7 +737,7 @@ unsigned retro_get_region(void) {
 }
 
 size_t retro_serialize_size(void) {
-	return loaded ? sizeof(spec.m) + OSK_STATE_SIZE : 0;
+	return loaded ? sizeof(spec.m) + OSK_STATE_SIZE + diskRoom : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
@@ -728,7 +746,7 @@ bool retro_serialize(void* data, size_t size) {
 	}
 	memcpy(data, &spec.m, sizeof(spec.m));
 	oskSave((uint8_t*) data + sizeof(spec.m));
-	return true;
+	return !diskRoom || arqDiskChangesSave(spec.drives.disk[0], (uint8_t*) data + sizeof(spec.m) + OSK_STATE_SIZE, diskRoom);
 }
 
 bool retro_unserialize(const void* data, size_t size) {
@@ -738,6 +756,9 @@ bool retro_unserialize(const void* data, size_t size) {
 	}
 	memcpy(&from, (const uint8_t*) data + offsetof(struct SpecState, model), sizeof(from));
 	if (from != model) {
+		return false;
+	}
+	if (diskRoom && !arqDiskChangesLoad(spec.drives.disk[0], (const uint8_t*) data + sizeof(spec.m) + OSK_STATE_SIZE, diskRoom)) {
 		return false;
 	}
 	memcpy(&spec.m, data, sizeof(spec.m));

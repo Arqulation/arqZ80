@@ -679,8 +679,8 @@ void specLoadTape(bool in48) {
 		map();
 	}
 	M.typing = 1;
-	// The RAM test and the start of BASIC take about a second and a half
-	M.typingFrames = atMenu() ? 130 : 100;
+	// The RAM test and the start of BASIC take about a second and a half, and the +3 looks for its drives after that
+	M.typingFrames = !atMenu() ? 100 : plus3 ? 300 : 130;
 }
 
 void specKey(unsigned key) {

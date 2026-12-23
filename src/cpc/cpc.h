@@ -9,8 +9,9 @@
 #include "tape.h"
 #include "upd765.h"
 #include "resample.h"
+#include "plus.h"
 
-// The Amstrad CPC 464, 664 and 6128.
+// The Amstrad CPC 464, 664 and 6128, and the Plus ones with the GX4000 console, whose extra parts are plus.h's.
 //
 // One clock counts the CPU's T-states, 4 to a microsecond, from the frame's start. The gate array lets the CPU at
 // the memory once a microsecond, so each access waits for its turn. The 6845 steps once a microsecond, and the
@@ -20,7 +21,7 @@
 enum { CPC_WIDTH = 768, CPC_HEIGHT = 272 };
 enum { CPC_HZ = 4000000, CPC_SOUND_MOST = 1200 };
 
-enum CpcModel { CPC_464, CPC_664, CPC_6128, CPC_MODELS };
+enum CpcModel { CPC_464, CPC_664, CPC_6128, CPC_464PLUS, CPC_6128PLUS, CPC_GX4000, CPC_MODELS };
 
 // A key: its line of the keyboard times 8, and its bit there. Line 9 also has the first joystick.
 enum CpcKey {
@@ -50,7 +51,7 @@ struct CpcState {
 	uint8_t banks, upper;    // the 6128's memory, and the upper ROM's number
 	uint8_t lines;           // horizontal syncs, to 52: the interrupts
 	uint8_t afterSync;       // and those left since the vertical sync began
-	uint8_t interrupt;
+	uint8_t interrupt;       // the ones asked for: IRQ_RASTER, and the Plus's others
 	// The 6845, and where the monitor's beam is
 	struct Mc6845 crtc;
 	uint32_t videoClock;     // microseconds of the frame it has run
@@ -69,6 +70,7 @@ struct CpcState {
 	uint8_t tapeLevel, tapeEnded;
 	uint8_t typing;          // the keys cpcStartMedia types: how far it is (0 for none), and for how long
 	uint16_t typingFrames;
+	struct PlusState plus;
 	uint8_t ram[8][0x4000];
 };
 
@@ -76,14 +78,17 @@ struct Cpc {
 	struct CpcState m;
 	// What isn't the machine's own state
 	uint8_t rom[3][0x4000];  // the firmware, BASIC, and AMSDOS where there's a disk drive
+	uint8_t cartridge[32][0x4000];   // the Plus ones' ROMs are all on it
 	struct Upd765Drives drives;
 	struct ArqTape* tapeFile;
-	char command[24];        // what cpcStartMedia types
+	char command[32];        // what cpcStartMedia types
 	uint8_t keys[10];        // the keys held, a byte a line, 1 held
 	uint8_t stereo;          // 0 mono, 1 the socket's: A left, B in the middle, C right
 	uint8_t muted;           // bits 0 to 2, the AY's channels
 	bool skipVideo;          // no picture wanted from this frame
+	uint8_t analogue[4];     // the Plus's analogue joysticks, 0 to 63: 63 with none there
 	uint16_t palette[32];    // by the gate array's own colour numbers
+	uint16_t shown[32];      // by pen: the 16 inks, the border, and the Plus's sprites' 15
 	uint16_t picture[CPC_WIDTH * CPC_HEIGHT];
 	int16_t samples[CPC_SOUND_MOST * 2];
 	int soundFrames;
@@ -91,9 +96,12 @@ struct Cpc {
 
 extern struct Cpc cpc;
 
-// The ROMs a model needs, 2 or 3, in cpc.rom in this order; their CRC-32s
+// The ROMs a model needs, 2 or 3 (none for a Plus), in cpc.rom in this order; their CRC-32s
 unsigned cpcRoms(unsigned model, uint32_t crcs[3]);
 bool cpcHasDisk(unsigned model);
+bool cpcIsPlus(unsigned model);
+// A Plus one's cartridge, copied: a .cpr or its bare ROM. False when it's neither.
+bool cpcInsertCartridge(const uint8_t* data, size_t size);
 // A colour's red, green and blue, each 0 to 2
 void cpcColour(unsigned colour, uint8_t levels[3]);
 
@@ -113,3 +121,8 @@ void cpcRewindTape(void);
 bool cpcTapeRuns(void);
 // After cpc.m is put back from a save state. False when it's another machine's.
 bool cpcLoaded(unsigned model);
+
+// For plus.c: the RAM where the CPU has it, a DMA list's write to the sound chip, and a character's 16 pens
+uint8_t cpcRam(uint16_t address);
+void cpcDmaSound(unsigned number, uint8_t value);
+void cpcPens(unsigned address, unsigned line, uint8_t pens[16]);

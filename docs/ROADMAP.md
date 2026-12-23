@@ -33,18 +33,23 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] The Spectrum's timing tests: the 48K suite (72 of 72) and Fuse's on the 48K, 128K, +2, +2A and +3; four Z80 suites
 - [ ] The Spectrum's refresh address in slow memory, and the border: neither suite tests them
 - [x] The CPC's instruction timing, and an interrupt's after each instruction
-- [ ] The CPC's interrupt in mode 0 (a CPC Plus suite expects more time than ours takes), and the 6845 types
+- [x] The CPC Plus suite's timing tests on a 6128 Plus, interrupts in mode 0 included
 
 ## 4. More machines
 
 - [x] Timex TC2048, TC2068 and TS2068: their screen modes, cartridges and joysticks
-- [ ] CPC Plus and GX4000
+- [x] CPC Plus and GX4000: cartridges, colours, sprites, soft scroll, split screen, raster interrupt and DMA sound
+- [ ] The Plus's analogue joysticks, the time its DMA takes from the CPU, and a French cartridge's keyboard for a disk's
+      typed start
 - [ ] ZX81 and ZX80
 
 ## Open questions about the hardware
 
 - Whether the refresh address on the bus delays the CPU as any other does. The reference pages leave it out; here it
   does. A hardware test decides.
+- When a CPC Plus's upper ROM first shows after a reset. Two cartridges only both start if it waits for the first write to
+  either ROM register, which is what this does.
+- The Plus's sprites with the wider border on: whether their left edge moves with it. Here it does.
 - The AY's levels: GI's data sheet gives steps of 3 dB, which this uses. Measured chips are said to differ.
 - `EX (SP),HL`: the shared Z80 writes the low byte first. The order can matter only where the two bytes are delayed
   differently.

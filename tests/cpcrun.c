@@ -2,9 +2,11 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 // Runs a CPC with no frontend: cpcrun <464|664|6128> <its ROM> <AMSDOS ROM, or -> <picture.ppm> [disk or tape]
+//   or <464plus|6128plus|gx4000> <cartridge> - <picture.ppm> [disk or tape]
 //   CPCRUN_FRAMES=n   how long (200)
 //   CPCRUN_CRTC=n     the 6845's type (0)
 //   CPCRUN_CRTC_SHOWN=1   its registers at the end
+//   CPCRUN_KEYS=s, CPCRUN_KEY_AT=n, CPCRUN_KEY_GAP=n, CPCRUN_KEY_HOLD=n   keys to press (below), and when
 //   CPCRUN_RELOAD=1   a state is saved and loaded after every frame, which must change nothing
 #include "cpc/cpc.h"
 
@@ -39,8 +41,16 @@ int main(int argc, char** argv) {
 	if (argc < 5) {
 		return 2;
 	}
-	unsigned const model = !strcmp(argv[1], "464") ? CPC_464 : !strcmp(argv[1], "664") ? CPC_664 : CPC_6128;
-	if (readFile(argv[2], cpc.rom[0], 0x8000) != 0x8000 || (cpcHasDisk(model) && readFile(argv[3], cpc.rom[2], 0x4000) != 0x4000)) {
+	unsigned const model = !strcmp(argv[1], "464") ? CPC_464 : !strcmp(argv[1], "664") ? CPC_664 :
+		!strcmp(argv[1], "464plus") ? CPC_464PLUS : !strcmp(argv[1], "6128plus") ? CPC_6128PLUS : !strcmp(argv[1], "gx4000") ? CPC_GX4000 : CPC_6128;
+	static uint8_t file[4 << 20];
+	if (cpcIsPlus(model)) {
+		if (!cpcInsertCartridge(file, readFile(argv[2], file, sizeof(file)))) {
+			printf("no cartridge\n");
+			return 2;
+		}
+		memset(cpc.analogue, 63, sizeof(cpc.analogue));
+	} else if (readFile(argv[2], cpc.rom[0], 0x8000) != 0x8000 || (cpcHasDisk(model) && readFile(argv[3], cpc.rom[2], 0x4000) != 0x4000)) {
 		printf("no ROM\n");
 		return 2;
 	}
@@ -51,7 +61,6 @@ int main(int argc, char** argv) {
 		cpc.palette[i] = (uint16_t) (five[c[0]] << 11 | six[c[1]] << 5 | five[c[2]]);
 	}
 	cpcPower(model, (unsigned) number("CPCRUN_CRTC", 0));
-	static uint8_t file[4 << 20];
 	struct ArqDisk* disk = NULL;
 	if (argc > 5) {
 		disk = arqDiskOpen(file, readFile(argv[5], file, sizeof(file)));
@@ -76,9 +85,10 @@ int main(int argc, char** argv) {
 		static const uint8_t digits[10] = { 32, 64, 65, 57, 56, 49, 48, 41, 40, 33 };
 		const char* const typed = getenv("CPCRUN_KEYS");
 		int const gap = number("CPCRUN_KEY_GAP", 100), since = f - number("CPCRUN_KEY_AT", 500);
-		if (typed && since >= 0 && since / gap < (int) strlen(typed) && since % gap < 5) {
+		if (typed && since >= 0 && since / gap < (int) strlen(typed) && since % gap < number("CPCRUN_KEY_HOLD", 5)) {
 			char const c = typed[since / gap];
-			unsigned const key = c >= '0' && c <= '9' ? digits[c - '0'] : 47; // anything else: space
+			unsigned const key = c >= '0' && c <= '9' ? digits[c - '0'] : c == 'f' ? CPC_JOY_FIRE1 : c == 'g' ? CPC_JOY_FIRE2 : c == 'r' ? CPC_JOY_RIGHT :
+				c == 'a' ? CPC_F1 : c == 'b' ? CPC_F2 : 47; // anything else: space
 			cpc.keys[key / 8] = (uint8_t) (1u << key % 8);
 		}
 		cpcRunFrame();
@@ -102,6 +112,9 @@ int main(int argc, char** argv) {
 			printf("R%d=%d ", i, cpc.m.crtc.regs[i]);
 		}
 		printf("control %02X mode %u\n", cpc.m.control, cpc.m.mode);
+		const struct PlusState* const p = &cpc.m.plus;
+		printf("locked %u rom %02X raster %u split %u to %04X scroll %02X vector %02X dma %u\n", p->locked, p->rom, p->raster, p->split, p->splitTo,
+			p->scroll, p->vector, p->running);
 	}
 	FILE* const out = fopen(argv[4], "wb");
 	if (out) {

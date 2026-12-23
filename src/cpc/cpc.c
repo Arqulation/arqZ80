@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cpc.h"
 
+#include <stdio.h>
 #include <string.h>
 
 struct Cpc cpc;
@@ -14,25 +15,79 @@ unsigned cpcRoms(unsigned model, uint32_t crcs[3]) {
 		[CPC_6128] = { 0x0219BB74, 0xCA6AF63D, 0x1FE22ECD },
 	};
 	memcpy(crcs, roms[model], sizeof(roms[model]));
-	return cpcHasDisk(model) ? 3 : 2;
+	return cpcIsPlus(model) ? 0 : cpcHasDisk(model) ? 3 : 2;
 }
 
 bool cpcHasDisk(unsigned model) {
-	return model != CPC_464;
+	return model != CPC_464 && model != CPC_464PLUS && model != CPC_GX4000;
+}
+
+bool cpcIsPlus(unsigned model) {
+	return model >= CPC_464PLUS;
+}
+
+bool cpcInsertCartridge(const uint8_t* data, size_t size) {
+	enum { PAGE = sizeof(cpc.cartridge[0]), PAGES = 32 };
+	unsigned pages = 0;
+	if (size > 12 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "AMS!", 4)) {
+		// Chunks named cb00 to cb31, each a page or less
+		memset(cpc.cartridge, 0, sizeof(cpc.cartridge));
+		for (size_t at = 12; at + 8 <= size;) {
+			const uint8_t* const c = data + at;
+			size_t const said = c[4] | (size_t) c[5] << 8 | (size_t) c[6] << 16 | (size_t) c[7] << 24, left = size - at - 8;
+			size_t const length = said < left ? said : left;
+			unsigned const page = (c[2] - '0') * 10u + (c[3] - '0');
+			if (c[0] == 'c' && c[1] == 'b' && page < PAGES) {
+				memcpy(cpc.cartridge[page], c + 8, length < PAGE ? length : PAGE);
+				pages = page >= pages ? page + 1 : pages;
+			}
+			at += 8 + length + (length & 1);
+		}
+	} else if (size && size <= sizeof(cpc.cartridge) && !(size % PAGE)) {
+		memcpy(cpc.cartridge, data, size);
+		pages = (unsigned) (size / PAGE);
+	}
+	if (!pages) {
+		return false;
+	}
+	// A smaller one is seen again in the pages past it
+	unsigned whole = 1;
+	while (whole < pages) {
+		whole *= 2;
+	}
+	for (unsigned i = whole; i < PAGES; i++) {
+		memcpy(cpc.cartridge[i], cpc.cartridge[i % whole], PAGE);
+	}
+	return true;
 }
 
 // --- Memory ---
 
 static const uint8_t* readable[4];
 static uint8_t* writable[4];
+static const uint8_t* ramAt[4];   // under the ROMs and registers
 
 static void map(void) {
 	static const uint8_t sets[8][4] = {
 		{ 0, 1, 2, 3 }, { 0, 1, 2, 7 }, { 4, 5, 6, 7 }, { 0, 3, 2, 7 }, { 0, 4, 2, 3 }, { 0, 5, 2, 3 }, { 0, 6, 2, 3 }, { 0, 7, 2, 3 },
 	};
-	const uint8_t* const set = sets[M.model == CPC_6128 ? M.banks & 7 : 0];
+	const uint8_t* const set = sets[M.model == CPC_6128 || M.model == CPC_6128PLUS ? M.banks & 7 : 0];
 	for (unsigned i = 0; i < 4; i++) {
 		readable[i] = writable[i] = M.ram[set[i]];
+		ramAt[i] = readable[i];
+	}
+	if (cpcIsPlus(M.model)) {
+		unsigned const place = M.plus.rom >> 3 & 3;
+		if (!(M.control & 4)) {
+			readable[place == 3 ? 0 : place] = cpc.cartridge[M.plus.rom & 7];
+		}
+		if (!(M.control & 8)) {
+			readable[3] = cpc.cartridge[M.upper & 0x80 ? M.upper & 31 : M.upper == 7 ? 3 : 1];
+		}
+		if (place == 3) {
+			readable[1] = writable[1] = M.plus.page;
+		}
+		return;
 	}
 	// A ROM is only over what is read
 	if (!(M.control & 4)) {
@@ -79,17 +134,37 @@ enum { LINE_LEAST = 50, LINE_MOST = 72, FRAME_LEAST = 260, FRAME_MOST = 352 };
 
 static bool frameOver;
 
+void cpcPens(unsigned address, unsigned line, uint8_t to[16]) {
+	const uint8_t* const bytes = &M.ram[address >> 12 & 3][(address & 0x3FF) << 1 | line << 11];
+	memcpy(to, pens[M.mode][bytes[0]], 8);
+	memcpy(to + 8, pens[M.mode][bytes[1]], 8);
+}
+
+static void showInks(void) {
+	for (unsigned i = 0; i < 17; i++) {
+		cpc.shown[i] = cpc.palette[M.inks[i]];
+	}
+}
+
 static void draw(const struct Mc6845* c) {
 	uint32_t const x = M.beamX - LEFT, y = M.beamY - TOP;
+	bool const plus = cpcIsPlus(M.model) && c->de;
 	if (x >= COLUMNS || y >= CPC_HEIGHT || cpc.skipVideo) {
+		if (plus) {
+			plusDraw(NULL);
+		}
 		return;
 	}
 	uint16_t* const to = &cpc.picture[y * CPC_WIDTH + x * 16];
 	if (!c->de) {
-		uint16_t const colour = c->hsync || c->vsync ? cpc.palette[20] : cpc.palette[M.inks[16]];
+		uint16_t const colour = c->hsync || c->vsync ? cpc.palette[20] : cpc.shown[16];
 		for (unsigned i = 0; i < 16; i++) {
 			to[i] = colour;
 		}
+		return;
+	}
+	if (plus) {
+		plusDraw(to);
 		return;
 	}
 	unsigned const at = (c->ma & 0x3FF) << 1 | (c->line & 7u) << 11;
@@ -97,7 +172,7 @@ static void draw(const struct Mc6845* c) {
 	for (unsigned n = 0; n < 2; n++) {
 		const uint8_t* const p = pens[M.mode][bytes[n]];
 		for (unsigned i = 0; i < 8; i++) {
-			to[n * 8 + i] = cpc.palette[M.inks[p[i]]];
+			to[n * 8 + i] = cpc.shown[p[i]];
 		}
 	}
 }
@@ -107,24 +182,30 @@ static void lineCounted(void) {
 	M.lines++;
 	if (M.afterSync && !--M.afterSync) {
 		// Two lines into the vertical sync the count starts again, with an interrupt if one was far enough off
-		if (M.lines >= 32) {
-			M.interrupt = 1;
+		if (M.lines >= 32 && !M.plus.raster) {
+			M.interrupt |= IRQ_RASTER;
 		}
 		M.lines = 0;
 	}
 	if (M.lines == 52) {
 		M.lines = 0;
-		M.interrupt = 1;
+		// The Plus's own line takes this one's place
+		M.interrupt |= M.plus.raster ? 0 : IRQ_RASTER;
 	}
 }
 
 static void videoTo(uint32_t clock) {
 	uint32_t const target = clock >> 2;
+	bool const plus = cpcIsPlus(M.model);
 	struct Mc6845* const c = &M.crtc;
 	while (M.videoClock < target) {
 		M.videoClock++;
 		uint8_t const hsync = c->hsync, vsync = c->vsync;
+		uint16_t const next = c->next;
 		mc6845Step(c);
+		if (plus) {
+			plusStep(next);
+		}
 		M.beamX++;
 		if (c->vsync && !vsync) {
 			M.afterSync = 2;
@@ -183,6 +264,11 @@ static void soundTo(uint32_t clock) {
 		}
 		M.soundClock += SLOT;
 	}
+}
+
+void cpcDmaSound(unsigned number, uint8_t value) {
+	soundTo(M.videoClock << 2);
+	cpcAyStore(&M.ay, (uint8_t) number, value);
 }
 
 // --- The tape ---
@@ -264,7 +350,8 @@ static uint8_t ppiRead(unsigned port, uint32_t clock) {
 	case 2:
 		return M.portC;
 	default:
-		return 0xFF;
+		// The ASIC's own 8255 isn't whole
+		return cpcIsPlus(M.model) && !(M.ports & 0x10) ? 0 : 0xFF;
 	}
 }
 
@@ -279,7 +366,9 @@ static void ppiWrite(unsigned port, uint8_t value, uint32_t clock) {
 		if (value & 0x80) {
 			// A new control byte clears the outputs
 			M.ports = value;
-			M.portA = M.portC = 0;
+			if (!cpcIsPlus(M.model)) {
+				M.portA = M.portC = 0;
+			}
 		} else {
 			unsigned const bit = value >> 1 & 7;
 			M.portC = (uint8_t) ((M.portC & ~(1u << bit)) | (value & 1u) << bit);
@@ -332,12 +421,23 @@ static void gateArrayWrite(uint8_t value) {
 		break;
 	case 1:
 		M.inks[M.pen] = value & 31;
+		if (cpcIsPlus(M.model)) {
+			plusInk(M.pen, value & 31);
+		} else {
+			cpc.shown[M.pen] = cpc.palette[value & 31];
+		}
 		break;
 	case 2:
+		if (cpcIsPlus(M.model) && !M.plus.locked && value & 0x20) {
+			M.plus.rom = value;
+			M.control = M.control & 0x80 ? M.control : 0x80;
+			map();
+			break;
+		}
 		M.control = value;
 		if (value & 0x10) {
 			M.lines = 0;
-			M.interrupt = 0;
+			M.interrupt &= (uint8_t) ~IRQ_RASTER;
 		}
 		map();
 		break;
@@ -355,6 +455,9 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 		unsigned const which = port >> 8 & 3;
 		if (which == 0) {
 			mc6845Address(&M.crtc, value);
+			if (cpcIsPlus(M.model)) {
+				plusSequence(value);
+			}
 		} else if (which == 1) {
 			mc6845Write(&M.crtc, value);
 		}
@@ -392,13 +495,21 @@ static inline void acknowledge(unsigned clocks) {
 
 static inline uint8_t memoryRead(uint16_t address, unsigned clocks) {
 	turn(clocks, 0);
-	return readable[address >> 14][address & 0x3FFF];
+	const uint8_t* const page = readable[address >> 14];
+	if (__builtin_expect(page == M.plus.page, 0)) {
+		return plusRead(address);
+	}
+	return page[address & 0x3FFF];
 }
 
 static inline void memoryWrite(uint16_t address, uint8_t value) {
 	turn(3, 0);
 	if (writable[address >> 14] < M.ram[4]) {
 		videoTo(M.clock);
+		if (writable[address >> 14] == M.plus.page) {
+			plusWrite(address, value);
+			return;
+		}
 	}
 	writable[address >> 14][address & 0x3FFF] = value;
 }
@@ -431,6 +542,10 @@ static void portOut(uint16_t port, uint8_t value) {
 
 // --- The machine ---
 
+uint8_t cpcRam(uint16_t address) {
+	return ramAt[address >> 14][address & 0x3FFF];
+}
+
 void cpcKey(unsigned key) {
 	cpc.keys[key / 8] |= (uint8_t) (1u << key % 8);
 }
@@ -438,18 +553,24 @@ void cpcKey(unsigned key) {
 enum { KEY_FRAMES = 3, START_FRAMES = 150 };
 
 void cpcStartMedia(void) {
-	cpc.command[0] = 0;
+	char command[24] = "";
 	if (cpc.drives.disk[0]) {
-		cpcDiskCommand(cpc.drives.disk[0], cpc.drives.side[0], cpc.command);
+		cpcDiskCommand(cpc.drives.disk[0], cpc.drives.side[0], command);
 	} else if (cpc.tapeFile) {
 		// The firmware then asks for PLAY and any key: the RETURN that ends every command
-		strcpy(cpc.command, cpcHasDisk(M.model) ? "|TAPE\rRUN\"\r" : "RUN\"\r");
+		strcpy(command, cpcHasDisk(M.model) ? "|TAPE\rRUN\"\r" : "RUN\"\r");
 	}
+	// The Plus's cartridge may have a menu first, with BASIC on F1; without one that's a 1 to rub out
+	snprintf(cpc.command, sizeof(cpc.command), "%s%s", command[0] && cpcIsPlus(M.model) ? "\2\3" : "", command);
 	M.typing = cpc.command[0] != 0;
 	M.typingFrames = START_FRAMES;
 }
 
 static void typeKey(char c) {
+	if (c == 2 || c == 3) {
+		cpcKey(c == 2 ? CPC_F1 : CPC_DEL);
+		return;
+	}
 	// By key number; the second string's are the same keys with SHIFT
 	static const char plain[] = "\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1[\r]\1\1\\\1^-@P;:/.09OILKM,87UYHJN 65RTGFBV43EWSDCX12\1Q\1A\1Z";
 	static const char shifted[] = "\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1{\1}\1\1`\1\1=|\1+*?>_)\1\1\1\1\1<('\1\1\1\1\1\1&%\1\1\1\1\1\1$#\1\1\1\1\1\1!\"";
@@ -480,18 +601,25 @@ static void type(void) {
 	} else if (M.typing++ > length) {
 		M.typing = 0;
 	} else {
-		M.typingFrames = 2 * KEY_FRAMES;
+		M.typingFrames = cpc.command[M.typing - 2] == 2 ? START_FRAMES : 2 * KEY_FRAMES;
 	}
 }
 
 void cpcReset(void) {
 	z80Reset();
-	M.control = M.banks = M.upper = M.pen = 0;
+	M.banks = M.upper = M.pen = 0;
+	// The Plus starts with the RAM at the top, until either ROM register is first written: one cartridge calls before it
+	// sets its stack, and another writes only the second register before it uses the ROM there. A written one has bit 7
+	M.control = cpcIsPlus(M.model) ? 8 : 0;
 	M.lines = M.afterSync = M.interrupt = 0;
 	bool const before = motor();
 	M.portA = M.portC = 0;
 	motorTurned(before, M.clock);
 	M.ports = 0x9B;
+	plusReset();
+	if (!cpcIsPlus(M.model)) {
+		showInks();
+	}
 	M.typing = 0;
 	cpcAyPower(&M.ay);
 	upd765Motor(&M.disk, false);
@@ -506,7 +634,7 @@ void cpcPower(unsigned model, unsigned crtcType) {
 	makePens();
 	resampleFilter(&filter, CPC_HZ / SLOT);
 	z80Power(MOSFET_NMOS);
-	mc6845Power(&M.crtc, crtcType);
+	mc6845Power(&M.crtc, cpcIsPlus(model) ? MC6845_AMS40489 : crtcType);
 	cpcReset();
 	cpcRewindTape();
 }
@@ -516,8 +644,8 @@ void cpcRunFrame(void) {
 	frameOver = false;
 	type();
 	while (!frameOver) {
-		if (M.interrupt && z80Irq(0xFF)) {
-			M.interrupt = 0;
+		if (M.interrupt && z80Irq(cpcIsPlus(M.model) ? plusVector() : 0xFF)) {
+			plusTaken();
 			M.lines &= 31;
 		}
 		z80Instruction();
@@ -552,6 +680,10 @@ bool cpcLoaded(unsigned model) {
 		M.inks[i] &= 31;
 	}
 	M.mode &= 3;
+	plusLoaded();
+	if (!cpcIsPlus(model)) {
+		showInks();
+	}
 	M.typing = M.typing > strlen(cpc.command) + 1 ? 0 : M.typing;
 	M.lines %= 52;
 	M.afterSync &= 3;

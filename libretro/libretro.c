@@ -40,6 +40,7 @@ static unsigned diskSide;
 static uint8_t* gameData;      // the game's file, kept to start it again
 static size_t gameSize;
 static bool gameIsTape, gameIsDisk, gameIsCartridge, gameIsDock, gameIn48;
+static bool gameIsPlus;         // the game is a cartridge for a CPC Plus or a GX4000
 
 // --- Options ---
 
@@ -108,11 +109,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"With no game, Auto is a Spectrum. Applies when a game is loaded.",
 		NULL, "system", { { "auto", "Auto" }, { "spectrum", "ZX Spectrum" }, { "cpc", "Amstrad CPC" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_cpc_model", "Amstrad CPC Model", "Model",
-		"Each needs its ROM in the system folder, and the 664 and 6128 the disk drive's (cpc_amsdos.rom). The 464 has no "
-		"disk drive. Applies on Restart.",
-		NULL, "system", { { "464", "464" }, { "664", "664" }, { "6128", "6128" }, { NULL, NULL } }, "6128" },
+		"Each needs its ROM in the system folder, and the 664 and 6128 the disk drive's (cpc_amsdos.rom). The Plus ones need "
+		"their own cartridge there instead (cpc_plus.cpr), when the game isn't on one. The 464s have no disk drive. A cartridge runs on a 6128 Plus unless "
+		"another with a slot for it is chosen. Applies when a game is loaded.",
+		NULL, "system", { { "464", "464" }, { "664", "664" }, { "6128", "6128" }, { "464plus", "464 Plus" }, { "6128plus", "6128 Plus" },
+			{ "gx4000", "GX4000" }, { NULL, NULL } }, "6128" },
 	{ "arq_z80_cpc_crtc", "Video Chip", NULL,
-		"Amstrad fitted several makes of the CPC's video chip, and a few games and demos need one of them. Applies on Restart.",
+		"Amstrad fitted several makes of the CPC's video chip, and a few games and demos need one of them. The Plus ones have their own. Applies on Restart.",
 		NULL, "system", { { "0", "Type 0 (HD6845S)" }, { "1", "Type 1 (UM6845R)" }, { "2", "Type 2 (MC6845)" }, { "4", "Type 4 (AMS40226)" }, { NULL, NULL } }, "0" },
 	{ "arq_z80_spec_model", "Spectrum Model", "Model",
 		"Auto: the model a game's name or its code asks for, or its snapshot was made on; a disk is for the +3. Each needs its ROMs in the "
@@ -323,7 +326,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = "tap|tzx|cdt|z80|sna|dsk|ipf|m3u|rom|dck";
+	info->valid_extensions = "tap|tzx|cdt|z80|sna|dsk|ipf|m3u|rom|dck|cpr|bin";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -702,8 +705,27 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 	return found;
 }
 
+// The cartridge that came with a Plus one, with its firmware and BASIC
+static bool findPlusCartridge(void) {
+	static const char* const names[] = { "cpc_plus.cpr", "cpc_plus.bin", "cpc_plus.rom", "cpcplus.cpr", "system.cpr", "sysuk.bin" };
+	bool found = false;
+	for (size_t i = 0; i < sizeof(names) / sizeof(*names) && !found; i++) {
+		size_t size = 0;
+		uint8_t* const data = arqSystemFile(environ_cb, names[i], &size);
+		found = data && cpcInsertCartridge(data, size);
+		free(data);
+	}
+	if (!found) {
+		arqLoadError(environ_cb, log_cb, "arqZ80", "The Amstrad CPC Plus needs the cartridge it came with in the system folder (cpc_plus.cpr)");
+	}
+	return found;
+}
+
 static bool findCpcRoms(unsigned wanted) {
 	static const char* const names[CPC_MODELS] = { "464", "664", "6128" };
+	if (cpcIsPlus(wanted)) {
+		return gameIsPlus || findPlusCartridge();
+	}
 	uint32_t crcs[3];
 	unsigned const count = cpcRoms(wanted, crcs);
 	for (unsigned i = 0; i < count; i++) {
@@ -757,7 +779,7 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {
-		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|z80|sna|dsk|ipf|rom|dck");
+		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|z80|sna|dsk|ipf|rom|dck|cpr|bin");
 		const char* pick = NULL;
 		for (size_t i = 0; list && i < list->size; i++) {
 			const char* const file = list->elems[i].data;
@@ -946,7 +968,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 10, -1);
 	int best = SPEC_128K;
 	struct ArqTape* tape = NULL;
-	gameIsTape = gameIsDisk = gameIsCartridge = gameIsDock = false;
+	gameIsTape = gameIsDisk = gameIsCartridge = gameIsDock = gameIsPlus = false;
 	specInsertDock(NULL, 0);
 	spec.drives.heads[0] = 1;
 	spec.drives.cylinders = 42;
@@ -954,6 +976,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	cpc.drives.heads[0] = 1;
 	cpc.drives.cylinders = 42;
 	cpc.drives.clock = 4000000;
+	memset(cpc.analogue, 63, sizeof(cpc.analogue));
 	if (game && arqHasExtension(game->path ? game->path : "", "m3u")) {
 		gameIsDisk = true;
 		gameIn48 = false;
@@ -971,7 +994,10 @@ bool retro_load_game(const struct retro_game_info* game) {
 			arqLoadError(environ_cb, log_cb, "arqZ80", "The game's file couldn't be read");
 			return false;
 		}
-		if (arqHasExtension(name, "dck")) {
+		if (arqHasExtension(name, "cpr") || arqHasExtension(name, "bin")) {
+			gameIsPlus = isCpc = cpcInsertCartridge(gameData, gameSize);
+			best = gameIsPlus ? CPC_6128PLUS : -1;
+		} else if (arqHasExtension(name, "dck")) {
 			gameIsDock = specInsertDock(gameData, gameSize);
 			best = gameIsDock ? SPEC_TS2068 : -1;
 		} else if (arqHasExtension(name, "rom")) {
@@ -1002,14 +1028,18 @@ bool retro_load_game(const struct retro_game_info* game) {
 	// Only a +3 has a disk drive. A snapshot of a 128K's memory doesn't fit in a 48K, nor the other way round
 	model = wanted >= 0 && !gameIsDisk && (gameIsTape || !game || gameIsDock || specHas128((unsigned) wanted) == specHas128((unsigned) best)) ? (unsigned) wanted : (unsigned) best;
 	model = gameIsDock && !specHasDock(model) ? SPEC_TS2068 : model;
-	static const struct OptionChoice cpcModels[] = { { "464", CPC_464 }, { "664", CPC_664 }, { "6128", CPC_6128 } };
+	static const struct OptionChoice cpcModels[] = { { "464", CPC_464 }, { "664", CPC_664 }, { "6128", CPC_6128 },
+		{ "464plus", CPC_464PLUS }, { "6128plus", CPC_6128PLUS }, { "gx4000", CPC_GX4000 } };
 	if (!game && optionIs(environ_cb, "arq_z80_computer", "cpc")) {
 		isCpc = true;
 	}
 	if (isCpc) {
-		model = (unsigned) optionChoice(environ_cb, "arq_z80_cpc_model", cpcModels, 3, CPC_6128);
+		model = (unsigned) optionChoice(environ_cb, "arq_z80_cpc_model", cpcModels, 6, CPC_6128);
 		// A disk needs a drive
-		model = gameIsDisk && !cpcHasDisk(model) ? CPC_6128 : model;
+		model = gameIsDisk && !cpcHasDisk(model) ? (cpcIsPlus(model) ? CPC_6128PLUS : CPC_6128) : model;
+		model = gameIsPlus && !cpcIsPlus(model) ? CPC_6128PLUS : model;
+		// A console with no keyboard only plays cartridges
+		model = !gameIsPlus && model == CPC_GX4000 ? CPC_6128PLUS : model;
 	}
 	readOptions();
 	specInsertTape(isCpc ? NULL : tape);
@@ -1039,7 +1069,7 @@ void retro_unload_game(void) {
 	free(gameData);
 	gameData = NULL;
 	gameSize = 0;
-	gameIsTape = gameIsDisk = gameIsCartridge = gameIsDock = false;
+	gameIsTape = gameIsDisk = gameIsCartridge = gameIsDock = gameIsPlus = false;
 	specInsertDock(NULL, 0);
 	loaded = false;
 	oskUse(NULL, 0);

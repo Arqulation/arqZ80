@@ -672,7 +672,41 @@ static bool atMenu(void) {
 	return has128 && !(M.paging & 0x10);
 }
 
+// How many keys are typed, and the nth of them from 1. A program's name goes in +3 BASIC, the menu's second line.
+static const char loadWord[] = "LOAD \"";
+
+static unsigned typedKeys(void) {
+	return spec.program[0] ? 2 + (unsigned) (sizeof(loadWord) - 1 + strlen(spec.program)) + 2 : atMenu() ? 1 : 4;
+}
+
+static void typedKey(unsigned n, uint8_t key[2]) {
+	key[1] = NO_KEY;
+	if (!spec.program[0]) {
+		memcpy(key, atMenu() ? typed128[0] : typed48[(n - 1) & 3], 2);
+		return;
+	}
+	unsigned const word = sizeof(loadWord) - 1, name = (unsigned) strlen(spec.program);
+	if (n == 1) {
+		key[0] = SPEC_6, key[1] = SPEC_CAPS;
+		return;
+	}
+	if (n == 2 || n >= 3 + word + name + 1) {
+		key[0] = SPEC_ENTER;
+		return;
+	}
+	n -= 3;
+	char const c = n < word ? loadWord[n] : n < word + name ? spec.program[n - word] : '"';
+	static const char keys[] = "\1ZXCVASDFGQWERT1234509876POIUY\1LKJH\1\1MNB";
+	const char* const at = strchr(keys, c >= 'a' && c <= 'z' ? c - 32 : c);
+	key[0] = c == ' ' ? SPEC_SPACE : c == '"' ? SPEC_P : c == '.' ? SPEC_M : c == '-' ? SPEC_J : at ? (uint8_t) (at - keys) : SPEC_SPACE;
+	key[1] = c == '"' || c == '.' || c == '-' ? SPEC_SYMBOL : NO_KEY;
+}
+
 void specLoadTape(bool in48) {
+	spec.program[0] = 0;
+	if (plus3 && !in48 && spec.drives.disk[0]) {
+		specDiskProgram(spec.drives.disk[0], spec.drives.side[0], spec.program);
+	}
 	if (has128 && in48) {
 		M.paging = 0x10;
 		M.paging3 = 4;
@@ -696,18 +730,19 @@ static void type(void) {
 		return;
 	}
 	// Held for some frames, then let go for as many
-	unsigned const count = atMenu() ? 1 : 4;
-	const uint8_t* const keys = atMenu() ? typed128[0] : typed48[(M.typing - 1u) & 3];
 	if (M.typingFrames) {
+		uint8_t keys[2];
+		typedKey(M.typing, keys);
 		specKey(keys[0]);
 		if (keys[1] != NO_KEY) {
 			specKey(keys[1]);
 		}
 		M.typingFrames--;
-	} else if (M.typing++ == count) {
+	} else if (M.typing++ >= typedKeys()) {
 		M.typing = 0;
 	} else {
-		M.typingFrames = 2 * KEY_FRAMES;
+		// +3 BASIC takes a moment to come up
+		M.typingFrames = spec.program[0] && M.typing == 3 ? 60 : 2 * KEY_FRAMES;
 	}
 }
 
@@ -807,7 +842,7 @@ bool specLoaded(unsigned model) {
 	M.clock %= frameClocks;
 	M.border &= 7;
 	M.ear &= 3;
-	M.typing = M.typing > 4 ? 0 : M.typing;
+	M.typing = M.typing > typedKeys() + 1 ? 0 : M.typing;
 	M.videoStep = M.videoStep > SPEC_SCREEN_HEIGHT * STEPS ? 0 : M.videoStep;
 	M.borderCell = M.borderCell > SPEC_HEIGHT * CELLS ? 0 : M.borderCell;
 	M.slotAt %= SPEC_FIR_TAPS;

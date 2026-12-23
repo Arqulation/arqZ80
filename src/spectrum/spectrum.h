@@ -77,6 +77,7 @@ struct Spec {
 	uint8_t rom[4][0x4000];
 	struct ArqTape* tapeFile;
 	struct Upd765Drives drives;
+	char program[13];        // what specLoadTape loads from the disk by name; empty when the disk starts by itself
 	uint8_t keys[8];         // the keys held, a byte a half row (bits 0 to 4), 1 held
 	uint8_t kempston;        // the joystick's bits
 	bool hasKempston;
@@ -113,7 +114,8 @@ void specInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side);
 // Types what loads a tape, once the machine has started: LOAD "", or the 128's Tape Loader
 // (the +3's Loader, which tries its disk first). in48: a 128 starts in its
 // 48 BASIC with its memory still there to page, as USR 0 leaves it. The 128's own BASIC keeps its workspace at
-// 5B00, which a 48K's games write over.
+// 5B00, which a 48K's games write over. A disk that doesn't start by itself has its program's name typed in
+// +3 BASIC.
 void specLoadTape(bool in48);
 void specPlayTape(bool play);
 void specRewindTape(void);
@@ -122,6 +124,9 @@ void specRewindTape(void);
 // loads it into that machine, powered on.
 int specSnapshotModel(const uint8_t* data, size_t size);
 bool specSnapshot(const uint8_t* data, size_t size);
+
+// The program to load by name from a +3 disk that doesn't start by itself; false for one that does, or has none
+bool specDiskProgram(struct ArqDisk* disk, unsigned side, char name[13]);
 
 // The model a tape is best played on, by its name (NULL if it has none) and what is on it
 unsigned specTapeModel(const struct ArqTape* tape, const char* name);

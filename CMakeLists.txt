@@ -13,6 +13,7 @@ set(CORE_SOURCES
 	src/spectrum/spectrum.c
 	src/spectrum/snapshot.c
 	src/spectrum/choose.c
+	src/spectrum/directory.c
 )
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")

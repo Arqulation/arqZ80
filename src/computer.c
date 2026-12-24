@@ -40,6 +40,9 @@ enum Computer computerOfPath(const char* path) {
 		if (has(name, length, "amstrad") || has(name, length, "cpc")) {
 			return COMPUTER_CPC;
 		}
+		if (has(name, length, "zx81") || has(name, length, "zx80") || has(name, length, "ts1000") || has(name, length, "ts1500")) {
+			return COMPUTER_ZX81;
+		}
 		end = start;
 	}
 	return COMPUTER_UNKNOWN;

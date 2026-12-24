@@ -41,10 +41,13 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] CPC Plus and GX4000: cartridges, colours, sprites, soft scroll, split screen, raster interrupt and DMA sound
 - [ ] The Plus's analogue joysticks, the time its DMA takes from the CPU, and a French cartridge's keyboard for a disk's
       typed start
-- [ ] ZX81 and ZX80
+- [x] ZX81 and ZX80: the picture as the CPU draws it, and tapes loaded at once
+- [ ] ZX81: high resolution through the refresh address and a ZON X-81's sound are in, but no program has tested them yet
+- [ ] ZX81: the character boards and other graphics add-ons, more memory than 16K, and several tapes for a program
 
 ## Open questions about the hardware
 
+- How far a television follows a ZX81 program's own display. Here a frame may have 200 to 380 lines; one game has 354.
 - Whether the refresh address on the bus delays the CPU as any other does. The reference pages leave it out; here it
   does. A hardware test decides.
 - When a CPC Plus's upper ROM first shows after a reset. Two cartridges only both start if it waits for the first write to

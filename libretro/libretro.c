@@ -10,6 +10,7 @@
 #include "cpc/cpc.h"
 #include "computer.h"
 #include "spectrum/spectrum.h"
+#include "zx81/zx81.h"
 
 #include <file/archive_file.h>
 #include <file/file_path.h>
@@ -23,7 +24,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 
-// arqZ80 as a libretro core: the ZX Spectrum (src/spectrum) and the Amstrad CPC (src/cpc).
+// arqZ80 as a libretro core: the ZX Spectrum (src/spectrum), the Amstrad CPC (src/cpc), and the ZX81 and ZX80 (src/zx81).
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
@@ -33,7 +34,7 @@ static retro_input_state_t input_state_cb;
 static retro_log_printf_t log_cb;
 
 static bool loaded;
-static bool isCpc;             // the machine is a CPC, else a Spectrum
+static bool isCpc, isZx81;     // the machine is a CPC, or a ZX81 or ZX80; else a Spectrum
 static unsigned model;         // which of them
 static struct ArqDisk* diskIn; // the disk in the first drive, and the side that's up
 static unsigned diskSide;
@@ -67,6 +68,15 @@ static const struct KeysName cpcKeyNames[] = {
 	{ "F3", CPC_F3 }, { "F4", CPC_F4 }, { "F5", CPC_F5 }, { "F6", CPC_F6 }, { "F7", CPC_F7 }, { "F8", CPC_F8 }, { "F9", CPC_F9 }, { NULL, 0 },
 };
 
+static const struct KeysName zx81KeyNames[] = {
+	{ "Space", ZX81_SPACE }, { "New Line", ZX81_NEWLINE }, { "Shift", ZX81_SHIFT }, { "Full Stop", ZX81_DOT }, { "0", ZX81_0 },
+	{ "1", ZX81_1 }, { "2", ZX81_2 }, { "3", ZX81_3 }, { "4", ZX81_4 }, { "5", ZX81_5 }, { "6", ZX81_6 }, { "7", ZX81_7 },
+	{ "8", ZX81_8 }, { "9", ZX81_9 }, { "A", ZX81_A }, { "B", ZX81_B }, { "C", ZX81_C }, { "D", ZX81_D }, { "E", ZX81_E },
+	{ "F", ZX81_F }, { "G", ZX81_G }, { "H", ZX81_H }, { "I", ZX81_I }, { "J", ZX81_J }, { "K", ZX81_K }, { "L", ZX81_L },
+	{ "M", ZX81_M }, { "N", ZX81_N }, { "O", ZX81_O }, { "P", ZX81_P }, { "Q", ZX81_Q }, { "R", ZX81_R }, { "S", ZX81_S },
+	{ "T", ZX81_T }, { "U", ZX81_U }, { "V", ZX81_V }, { "W", ZX81_W }, { "X", ZX81_X }, { "Y", ZX81_Y }, { "Z", ZX81_Z }, { NULL, 0 },
+};
+
 // The pad's buttons that press keys: their option, and the key they have until the player picks another. The
 // numbers are what menus ask for most ("1 keyboard, 2 Kempston, 0 start").
 static const struct {
@@ -76,17 +86,19 @@ static const struct {
 	int key;
 	const char* cpcOption;
 	int cpcKey;
+	const char* zx81Option;
+	int zx81Key;
 } keyButtons[] = {
-	{ RETRO_DEVICE_ID_JOYPAD_A, "arq_z80_spec_key_a", "A", SPEC_SPACE, "arq_z80_cpc_key_a", CPC_JOY_FIRE2 },
-	{ RETRO_DEVICE_ID_JOYPAD_X, "arq_z80_spec_key_x", "X", SPEC_0, "arq_z80_cpc_key_x", CPC_SPACE },
-	{ RETRO_DEVICE_ID_JOYPAD_Y, "arq_z80_spec_key_y", "Y", SPEC_S, "arq_z80_cpc_key_y", CPC_S },
-	{ RETRO_DEVICE_ID_JOYPAD_START, "arq_z80_spec_key_start", "Start", SPEC_ENTER, "arq_z80_cpc_key_start", CPC_RETURN },
-	{ RETRO_DEVICE_ID_JOYPAD_L, "arq_z80_spec_key_l", "L", SPEC_1, "arq_z80_cpc_key_l", CPC_1 },
-	{ RETRO_DEVICE_ID_JOYPAD_R, "arq_z80_spec_key_r", "R", SPEC_2, "arq_z80_cpc_key_r", CPC_2 },
-	{ RETRO_DEVICE_ID_JOYPAD_L2, "arq_z80_spec_key_l2", "L2", SPEC_3, "arq_z80_cpc_key_l2", CPC_3 },
-	{ RETRO_DEVICE_ID_JOYPAD_R2, "arq_z80_spec_key_r2", "R2", SPEC_4, "arq_z80_cpc_key_r2", CPC_4 },
-	{ RETRO_DEVICE_ID_JOYPAD_L3, "arq_z80_spec_key_l3", "L3", SPEC_5, "arq_z80_cpc_key_l3", CPC_5 },
-	{ RETRO_DEVICE_ID_JOYPAD_R3, "arq_z80_spec_key_r3", "R3", SPEC_P, "arq_z80_cpc_key_r3", CPC_P },
+	{ RETRO_DEVICE_ID_JOYPAD_A, "arq_z80_spec_key_a", "A", SPEC_SPACE, "arq_z80_cpc_key_a", CPC_JOY_FIRE2, "arq_z80_zx81_key_a", ZX81_NEWLINE },
+	{ RETRO_DEVICE_ID_JOYPAD_X, "arq_z80_spec_key_x", "X", SPEC_0, "arq_z80_cpc_key_x", CPC_SPACE, "arq_z80_zx81_key_x", ZX81_Y },
+	{ RETRO_DEVICE_ID_JOYPAD_Y, "arq_z80_spec_key_y", "Y", SPEC_S, "arq_z80_cpc_key_y", CPC_S, "arq_z80_zx81_key_y", ZX81_N },
+	{ RETRO_DEVICE_ID_JOYPAD_START, "arq_z80_spec_key_start", "Start", SPEC_ENTER, "arq_z80_cpc_key_start", CPC_RETURN, "arq_z80_zx81_key_start", ZX81_S },
+	{ RETRO_DEVICE_ID_JOYPAD_L, "arq_z80_spec_key_l", "L", SPEC_1, "arq_z80_cpc_key_l", CPC_1, "arq_z80_zx81_key_l", ZX81_1 },
+	{ RETRO_DEVICE_ID_JOYPAD_R, "arq_z80_spec_key_r", "R", SPEC_2, "arq_z80_cpc_key_r", CPC_2, "arq_z80_zx81_key_r", ZX81_2 },
+	{ RETRO_DEVICE_ID_JOYPAD_L2, "arq_z80_spec_key_l2", "L2", SPEC_3, "arq_z80_cpc_key_l2", CPC_3, "arq_z80_zx81_key_l2", ZX81_3 },
+	{ RETRO_DEVICE_ID_JOYPAD_R2, "arq_z80_spec_key_r2", "R2", SPEC_4, "arq_z80_cpc_key_r2", CPC_4, "arq_z80_zx81_key_r2", ZX81_4 },
+	{ RETRO_DEVICE_ID_JOYPAD_L3, "arq_z80_spec_key_l3", "L3", SPEC_5, "arq_z80_cpc_key_l3", CPC_5, "arq_z80_zx81_key_l3", ZX81_SPACE },
+	{ RETRO_DEVICE_ID_JOYPAD_R3, "arq_z80_spec_key_r3", "R3", SPEC_P, "arq_z80_cpc_key_r3", CPC_P, "arq_z80_zx81_key_r3", ZX81_P },
 };
 enum { KEY_BUTTONS = sizeof(keyButtons) / sizeof(*keyButtons) };
 
@@ -100,14 +112,19 @@ static const struct OptionChoice joysticks[] = {
 #define SWITCH { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }
 #define CPC_KEY_OPTION(button, name, key) { "arq_z80_cpc_key_" button, name " Button's Key", name " Button", \
 	"The Amstrad key this button of pad 1 presses.", NULL, "input_keys", { { NULL, NULL } }, key }
+#define ZX81_KEY_OPTION(button, name, key) { "arq_z80_zx81_key_" button, name " Button's Key", name " Button", \
+	"The ZX81 or ZX80 key this button of pad 1 presses. Space is also BREAK, which stops a BASIC program.", NULL, "input_keys", { { NULL, NULL } }, key }
 #define KEY_OPTION(button, name, key) { "arq_z80_spec_key_" button, name " Button's Key", name " Button", \
 	"The Spectrum key this button of pad 1 presses.", NULL, "input_keys", { { NULL, NULL } }, key }
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_computer", "Computer", NULL,
 		"The Spectrum and the Amstrad CPC share .dsk and .tzx files. Auto: by the game's folder, then by what's on the disk. "
-		"With no game, Auto is a Spectrum. Applies when a game is loaded.",
-		NULL, "system", { { "auto", "Auto" }, { "spectrum", "ZX Spectrum" }, { "cpc", "Amstrad CPC" }, { NULL, NULL } }, "auto" },
+		"ZX81 and ZX80 programs are known by their files. With no game, Auto is a Spectrum. Applies when a game is loaded.",
+		NULL, "system", { { "auto", "Auto" }, { "spectrum", "ZX Spectrum" }, { "cpc", "Amstrad CPC" }, { "zx81", "ZX81" }, { "zx80", "ZX80" }, { NULL, NULL } }, "auto" },
+	{ "arq_z80_zx81_ram", "Memory", NULL,
+		"16K has the RAM pack on the back, which most programs need. 1K is the ZX81 or ZX80 alone. Applies on Restart.",
+		NULL, "system", { { "16k", "16K" }, { "1k", "1K" }, { NULL, NULL } }, "16k" },
 	{ "arq_z80_cpc_model", "Amstrad CPC Model", "Model",
 		"Each needs its ROM in the system folder, and the 664 and 6128 the disk drive's (cpc_amsdos.rom). The Plus ones need "
 		"their own cartridge there instead (cpc_plus.cpr), when the game isn't on one. The 464s have no disk drive. A cartridge runs on a 6128 Plus unless "
@@ -141,6 +158,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"The joystick pad 1 is. Most games ask which one you have when they start.",
 		NULL, "input", JOYSTICKS, "kempston" },
 	{ "arq_z80_spec_joystick2", "Pad 2 Joystick", NULL, "The joystick pad 2 is.", NULL, "input", JOYSTICKS, "sinclair2" },
+	{ "arq_z80_zx81_stick", "Pad 1 Directions", NULL,
+		"The keys the D-pad and B press. Neither computer had a joystick; most games use the arrows on 5 to 8.",
+		NULL, "input", { { "cursor", "Keys 5, 6, 7, 8, 0" }, { "qaop", "Keys Q, A, O, P, Space" }, { "none", "None" }, { NULL, NULL } }, "cursor" },
 	{ "arq_z80_osk", "On-Screen Keyboard", NULL,
 		"Select opens a keyboard over the picture. The D-pad moves, B presses a key, Y holds it down (for the shifts), "
 		"and L and R turn to the tape's buttons.",
@@ -151,6 +171,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	CPC_KEY_OPTION("a", "A", "Joystick Fire 2"), CPC_KEY_OPTION("x", "X", "Space"), CPC_KEY_OPTION("y", "Y", "S"),
 	CPC_KEY_OPTION("start", "Start", "Return"), CPC_KEY_OPTION("l", "L", "1"), CPC_KEY_OPTION("r", "R", "2"),
 	CPC_KEY_OPTION("l2", "L2", "3"), CPC_KEY_OPTION("r2", "R2", "4"), CPC_KEY_OPTION("l3", "L3", "5"), CPC_KEY_OPTION("r3", "R3", "P"),
+	ZX81_KEY_OPTION("a", "A", "New Line"), ZX81_KEY_OPTION("x", "X", "Y"), ZX81_KEY_OPTION("y", "Y", "N"),
+	ZX81_KEY_OPTION("start", "Start", "S"), ZX81_KEY_OPTION("l", "L", "1"), ZX81_KEY_OPTION("r", "R", "2"),
+	ZX81_KEY_OPTION("l2", "L2", "3"), ZX81_KEY_OPTION("r2", "R2", "4"), ZX81_KEY_OPTION("l3", "L3", "Space"),
+	ZX81_KEY_OPTION("r3", "R3", "P"),
 	{ "arq_z80_autostart", "Start Tapes and Disks", NULL,
 		"Load a tape or disk as soon as the computer starts. Off: type the command yourself. Applies on Restart.",
 		NULL, "media", SWITCH, "enabled" },
@@ -166,6 +190,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_channel_cpc_a", "Channel A", NULL, "The Amstrad's first sound channel.", NULL, "advanced", SWITCH, "enabled" },
 	{ "arq_z80_channel_cpc_b", "Channel B", NULL, "The Amstrad's second sound channel.", NULL, "advanced", SWITCH, "enabled" },
 	{ "arq_z80_channel_cpc_c", "Channel C", NULL, "The Amstrad's third sound channel.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_zx81_a", "ZON X-81 Channel A", NULL, "The ZON X-81 sound box's first channel.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_zx81_b", "ZON X-81 Channel B", NULL, "The ZON X-81 sound box's second channel.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_zx81_c", "ZON X-81 Channel C", NULL, "The ZON X-81 sound box's third channel.", NULL, "advanced", SWITCH, "enabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
@@ -184,11 +211,16 @@ static struct retro_core_options_v2 options = { categories, optionDefinitions };
 
 static bool showOptions(void) {
 	bool const channels = optionIs(environ_cb, "arq_z80_channel_selection", "enabled");
-	bool const hasAy = !loaded || isCpc || specHasAy(model), has128 = !loaded || isCpc || specHas128(model);
+	bool const other = isCpc || isZx81;
+	bool const hasAy = !loaded || other || specHasAy(model), has128 = !loaded || other || specHas128(model);
 	for (const struct retro_core_option_v2_definition* d = optionDefinitions; d->key; d++) {
 		bool show = strncmp(d->key, "arq_z80_channel_", 16) || !strcmp(d->key, "arq_z80_channel_selection") || channels;
 		// Only the machine that's running
-		if (loaded && (isCpc ? strstr(d->key, "_spec_") != NULL : strstr(d->key, "_cpc_") != NULL)) {
+		if (loaded && ((other && strstr(d->key, "_spec_")) || (!isCpc && strstr(d->key, "_cpc_")) || (!isZx81 && strstr(d->key, "_zx81_")))) {
+			show = false;
+		}
+		// The ZX81's tapes always load at once
+		if (loaded && isZx81 && !strcmp(d->key, "arq_z80_tape_loading")) {
 			show = false;
 		}
 		if (!hasAy && (!strcmp(d->key, "arq_z80_spec_stereo") || !strcmp(d->key, "arq_z80_channel_spec_a") ||
@@ -205,7 +237,7 @@ static bool showOptions(void) {
 }
 
 static unsigned borderShown = 32;  // of its 48 pixels at each side, and three quarters of it above and below
-static int joystick[2];
+static int joystick[2], zx81Stick;
 static int buttonKey[KEY_BUTTONS];
 static bool oskWanted, fastTape;
 
@@ -216,6 +248,12 @@ static unsigned borderRows(void) {
 static void geometry(struct retro_game_geometry* g) {
 	g->max_width = CPC_WIDTH;
 	g->max_height = SPEC_HEIGHT;
+	if (isZx81) {
+		g->base_width = ZX81_WIDTH;
+		g->base_height = ZX81_HEIGHT;
+		g->aspect_ratio = (float) ZX81_WIDTH / ZX81_HEIGHT * 7.375f / 6.5f;
+		return;
+	}
 	if (isCpc) {
 		// Its pixels come at 16 MHz, two for each of a PAL picture's lines
 		g->base_width = CPC_WIDTH;
@@ -238,7 +276,7 @@ static void readOptions(void) {
 		borderShown = border;
 		struct retro_game_geometry g;
 		geometry(&g);
-		if (loaded && !isCpc) {
+		if (loaded && !isCpc && !isZx81) {
 			environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &g);
 		}
 	}
@@ -251,13 +289,16 @@ static void readOptions(void) {
 	joystick[0] = optionChoice(environ_cb, "arq_z80_spec_joystick1", joysticks, 6, JOYSTICK_KEMPSTON);
 	joystick[1] = optionChoice(environ_cb, "arq_z80_spec_joystick2", joysticks, 6, JOYSTICK_SINCLAIR_2);
 	spec.hasKempston = joystick[0] == JOYSTICK_KEMPSTON || joystick[1] == JOYSTICK_KEMPSTON;
+	static const struct OptionChoice sticks[] = { { "cursor", JOYSTICK_CURSOR }, { "qaop", JOYSTICK_QAOP }, { "none", JOYSTICK_NONE } };
+	zx81Stick = optionChoice(environ_cb, "arq_z80_zx81_stick", sticks, 3, JOYSTICK_CURSOR);
 	for (int i = 0; i < KEY_BUTTONS; i++) {
-		buttonKey[i] = isCpc ? keysOption(environ_cb, keyButtons[i].cpcOption, cpcKeyNames, keyButtons[i].cpcKey)
+		buttonKey[i] = isZx81 ? keysOption(environ_cb, keyButtons[i].zx81Option, zx81KeyNames, keyButtons[i].zx81Key)
+			: isCpc ? keysOption(environ_cb, keyButtons[i].cpcOption, cpcKeyNames, keyButtons[i].cpcKey)
 			: keysOption(environ_cb, keyButtons[i].option, keyNames, keyButtons[i].key);
 	}
 	oskWanted = !optionIs(environ_cb, "arq_z80_osk", "disabled");
 	static const char* const channels[4] = { "a", "b", "c", "beeper" };
-	spec.muted = cpc.muted = 0;
+	spec.muted = cpc.muted = zx81.muted = 0;
 	cpc.stereo = !optionIs(environ_cb, "arq_z80_cpc_stereo", "mono");
 	for (int i = 0; i < 4; i++) {
 		char key[40];
@@ -268,6 +309,10 @@ static void readOptions(void) {
 		snprintf(key, sizeof(key), "arq_z80_channel_cpc_%s", channels[i]);
 		if (i < 3 && optionIs(environ_cb, "arq_z80_channel_selection", "enabled") && optionIs(environ_cb, key, "disabled")) {
 			cpc.muted |= (uint8_t) (1u << i);
+		}
+		snprintf(key, sizeof(key), "arq_z80_channel_zx81_%s", channels[i]);
+		if (i < 3 && optionIs(environ_cb, "arq_z80_channel_selection", "enabled") && optionIs(environ_cb, key, "disabled")) {
+			zx81.muted |= (uint8_t) (1u << i);
 		}
 	}
 	if (loaded) {
@@ -285,6 +330,7 @@ void retro_set_environment(retro_environment_t cb) {
 	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*) info);
 	keysOptions(optionDefinitions, "arq_z80_spec_key_", keyNames);
 	keysOptions(optionDefinitions, "arq_z80_cpc_key_", cpcKeyNames);
+	keysOptions(optionDefinitions, "arq_z80_zx81_key_", zx81KeyNames);
 	optionsGive(cb, &options);
 	static struct retro_core_options_update_display_callback update = { showOptions };
 	cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK, &update);
@@ -326,7 +372,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = "tap|tzx|cdt|z80|sna|dsk|ipf|m3u|rom|dck|cpr|bin";
+	info->valid_extensions = "tap|tzx|cdt|z80|sna|dsk|ipf|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -334,7 +380,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
 	geometry(&info->geometry);
-	info->timing.fps = isCpc ? CPC_HZ / (64.0 * 312 * 4) : (double) specHz(model) / specFrameClocks(model);
+	info->timing.fps = isZx81 ? (double) ZX81_HZ / (ZX81_LINE * ZX81_LINES) : isCpc ? CPC_HZ / (64.0 * 312 * 4) : (double) specHz(model) / specFrameClocks(model);
 	info->timing.sample_rate = SPEC_RATE;
 }
 
@@ -386,7 +432,7 @@ static const struct OskKey cpcPadKeys[] = {
 	K("F1", 2, 0, 2, CPC_F1), K("F2", 2, 2, 2, CPC_F2), K("F3", 2, 4, 2, CPC_F3), K("~", 2, 10, 2, CPC_DOWN),
 	K("F0", 3, 0, 2, CPC_F0), K("F.", 3, 2, 2, CPC_FDOT), K("ENTER", 3, 4, 4, CPC_SMALL_ENTER), K("POUND", 3, 10, 5, CPC_CARET),
 };
-// The CPC works its recorder itself: only winding back is left to the player
+// The CPC works its recorder itself, and the ZX81's loads at once: only winding back is left to the player
 static const struct OskKey cpcTapeKeys[] = { { "REWIND", 0, 0, 4, TARGET_TAPE, TAPE_REWIND } };
 static const struct OskPage cpcTapePage = { "TAPE", cpcTapeKeys, 1 };
 static const struct OskPage cpcPage = { "KEYBOARD", cpcKeys, sizeof(cpcKeys) / sizeof(*cpcKeys) };
@@ -394,10 +440,21 @@ static const struct OskPage cpcPadPage = { "NUMBERS", cpcPadKeys, sizeof(cpcPadK
 static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
 static const struct OskPage tapePage = { "TAPE", tapeKeys, sizeof(tapeKeys) / sizeof(*tapeKeys) };
 
+static const struct OskKey zx81Keys[] = {
+	K("1", 0, 0, 2, ZX81_1), K("2", 0, 2, 2, ZX81_2), K("3", 0, 4, 2, ZX81_3), K("4", 0, 6, 2, ZX81_4), K("5", 0, 8, 2, ZX81_5), K("6", 0, 10, 2, ZX81_6), K("7", 0, 12, 2, ZX81_7), K("8", 0, 14, 2, ZX81_8), K("9", 0, 16, 2, ZX81_9), K("0", 0, 18, 2, ZX81_0),
+	K("Q", 1, 1, 2, ZX81_Q), K("W", 1, 3, 2, ZX81_W), K("E", 1, 5, 2, ZX81_E), K("R", 1, 7, 2, ZX81_R), K("T", 1, 9, 2, ZX81_T), K("Y", 1, 11, 2, ZX81_Y), K("U", 1, 13, 2, ZX81_U), K("I", 1, 15, 2, ZX81_I), K("O", 1, 17, 2, ZX81_O), K("P", 1, 19, 2, ZX81_P),
+	K("A", 2, 1, 2, ZX81_A), K("S", 2, 3, 2, ZX81_S), K("D", 2, 5, 2, ZX81_D), K("F", 2, 7, 2, ZX81_F), K("G", 2, 9, 2, ZX81_G), K("H", 2, 11, 2, ZX81_H), K("J", 2, 13, 2, ZX81_J), K("K", 2, 15, 2, ZX81_K), K("L", 2, 17, 2, ZX81_L),
+	K("NEWLINE", 2, 19, 4, ZX81_NEWLINE), K("SHIFT", 3, 0, 3, ZX81_SHIFT),
+	K("Z", 3, 3, 2, ZX81_Z), K("X", 3, 5, 2, ZX81_X), K("C", 3, 7, 2, ZX81_C), K("V", 3, 9, 2, ZX81_V), K("B", 3, 11, 2, ZX81_B), K("N", 3, 13, 2, ZX81_N), K("M", 3, 15, 2, ZX81_M), K(".", 3, 17, 2, ZX81_DOT),
+	K("SPACE", 3, 19, 4, ZX81_SPACE),
+};
+static const struct OskPage zx81Page = { "KEYBOARD", zx81Keys, sizeof(zx81Keys) / sizeof(*zx81Keys) };
+
 static void giveInputs(void) {
+	const struct OskPage* const zx81Pages[2] = { &zx81Page, &cpcTapePage };
 	const struct OskPage* const pages[2] = { &keyboardPage, &tapePage };
 	const struct OskPage* const cpcPages[3] = { &cpcPage, &cpcPadPage, &cpcTapePage };
-	oskUse(isCpc ? cpcPages : pages, !loaded || !oskWanted ? 0 : isCpc ? (cpc.tapeFile ? 3 : 2) : spec.tapeFile ? 2 : 1);
+	oskUse(isZx81 ? zx81Pages : isCpc ? cpcPages : pages, !loaded || !oskWanted ? 0 : isZx81 ? (zx81.programCount ? 2 : 1) : isCpc ? (cpc.tapeFile ? 3 : 2) : spec.tapeFile ? 2 : 1);
 	static const struct {
 		unsigned id;
 		const char* name;
@@ -415,7 +472,7 @@ static void giveInputs(void) {
 		}
 	}
 	for (int i = 0; i < KEY_BUTTONS; i++) {
-		for (const struct KeysName* k = isCpc ? cpcKeyNames : keyNames; k->name; k++) {
+		for (const struct KeysName* k = isZx81 ? zx81KeyNames : isCpc ? cpcKeyNames : keyNames; k->name; k++) {
 			if (k->key == buttonKey[i]) {
 				snprintf(names[i], sizeof(names[i]), "Key: %s", k->name);
 				list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, keyButtons[i].id, names[i] };
@@ -432,7 +489,9 @@ static void giveInputs(void) {
 }
 
 static void pressKey(int key) {
-	if (isCpc) {
+	if (isZx81) {
+		zx81Key((unsigned) key);
+	} else if (isCpc) {
 		cpcKey((unsigned) key);
 	} else {
 		specKey((unsigned) key);
@@ -480,6 +539,25 @@ static const struct KeysHeld cpcHeldKeys[] = {
 	{ RETROK_UNKNOWN, 0, 0 },
 };
 
+// On the ZX81 and ZX80 the arrows are SHIFT with 5 to 8, and Backspace (RUBOUT) SHIFT with 0
+static const struct KeysHeld zx81HeldKeys[] = {
+	{ RETROK_0, ZX81_0, -1 }, { RETROK_1, ZX81_1, -1 }, { RETROK_2, ZX81_2, -1 }, { RETROK_3, ZX81_3, -1 },
+	{ RETROK_4, ZX81_4, -1 }, { RETROK_5, ZX81_5, -1 }, { RETROK_6, ZX81_6, -1 }, { RETROK_7, ZX81_7, -1 },
+	{ RETROK_8, ZX81_8, -1 }, { RETROK_9, ZX81_9, -1 }, { RETROK_a, ZX81_A, -1 }, { RETROK_b, ZX81_B, -1 },
+	{ RETROK_c, ZX81_C, -1 }, { RETROK_d, ZX81_D, -1 }, { RETROK_e, ZX81_E, -1 }, { RETROK_f, ZX81_F, -1 },
+	{ RETROK_g, ZX81_G, -1 }, { RETROK_h, ZX81_H, -1 }, { RETROK_i, ZX81_I, -1 }, { RETROK_j, ZX81_J, -1 },
+	{ RETROK_k, ZX81_K, -1 }, { RETROK_l, ZX81_L, -1 }, { RETROK_m, ZX81_M, -1 }, { RETROK_n, ZX81_N, -1 },
+	{ RETROK_o, ZX81_O, -1 }, { RETROK_p, ZX81_P, -1 }, { RETROK_q, ZX81_Q, -1 }, { RETROK_r, ZX81_R, -1 },
+	{ RETROK_s, ZX81_S, -1 }, { RETROK_t, ZX81_T, -1 }, { RETROK_u, ZX81_U, -1 }, { RETROK_v, ZX81_V, -1 },
+	{ RETROK_w, ZX81_W, -1 }, { RETROK_x, ZX81_X, -1 }, { RETROK_y, ZX81_Y, -1 }, { RETROK_z, ZX81_Z, -1 },
+	{ RETROK_RETURN, ZX81_NEWLINE, -1 }, { RETROK_KP_ENTER, ZX81_NEWLINE, -1 }, { RETROK_SPACE, ZX81_SPACE, -1 },
+	{ RETROK_LSHIFT, ZX81_SHIFT, -1 }, { RETROK_RSHIFT, ZX81_SHIFT, -1 }, { RETROK_PERIOD, ZX81_DOT, -1 }, { RETROK_COMMA, ZX81_DOT, ZX81_SHIFT },
+	{ RETROK_LEFT, ZX81_5, ZX81_SHIFT }, { RETROK_DOWN, ZX81_6, ZX81_SHIFT }, { RETROK_UP, ZX81_7, ZX81_SHIFT },
+	{ RETROK_RIGHT, ZX81_8, ZX81_SHIFT }, { RETROK_BACKSPACE, ZX81_0, ZX81_SHIFT }, { RETROK_QUOTE, ZX81_P, ZX81_SHIFT },
+	{ RETROK_SEMICOLON, ZX81_X, ZX81_SHIFT }, { RETROK_SLASH, ZX81_V, ZX81_SHIFT }, { RETROK_MINUS, ZX81_J, ZX81_SHIFT },
+	{ RETROK_EQUALS, ZX81_L, ZX81_SHIFT }, { RETROK_UNKNOWN, 0, 0 },
+};
+
 static bool button(unsigned port, unsigned id) {
 	return input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
 }
@@ -507,6 +585,15 @@ static void pressCpcStick(unsigned port, unsigned bits) {
 	}
 }
 
+static void pressZx81Stick(unsigned bits) {
+	static const uint8_t keys[2][5] = { { ZX81_8, ZX81_5, ZX81_6, ZX81_7, ZX81_0 }, { ZX81_P, ZX81_O, ZX81_A, ZX81_Q, ZX81_SPACE } };
+	for (unsigned i = 0; i < 5 && zx81Stick != JOYSTICK_NONE; i++) {
+		if (bits >> i & 1) {
+			zx81Key(keys[zx81Stick == JOYSTICK_QAOP][i]);
+		}
+	}
+}
+
 static void pressStick(int type, unsigned bits) {
 	// The keys for right, left, down, up and fire
 	static const uint8_t keys[][5] = {
@@ -529,6 +616,8 @@ static void pressStick(int type, unsigned bits) {
 static void pressOsk(const struct OskKey* k) {
 	if (k->target == TARGET_KEY) {
 		pressKey((int) k->code);
+	} else if (isZx81) {
+		zx81RewindTape();
 	} else if (isCpc) {
 		cpcRewindTape();
 	} else if (k->code == TAPE_PLAY) {
@@ -544,9 +633,10 @@ static void pressOsk(const struct OskKey* k) {
 static void readInput(void) {
 	memset(spec.keys, 0, sizeof(spec.keys));
 	memset(cpc.keys, 0, sizeof(cpc.keys));
+	memset(zx81.keys, 0, sizeof(zx81.keys));
 	spec.kempston = 0;
 	memset(spec.sticks, 0, sizeof(spec.sticks));
-	keysRead(input_state_cb, isCpc ? cpcHeldKeys : heldKeys, pressKey);
+	keysRead(input_state_cb, isZx81 ? zx81HeldKeys : isCpc ? cpcHeldKeys : heldKeys, pressKey);
 	if (oskHas()) {
 		unsigned buttons = button(0, RETRO_DEVICE_ID_JOYPAD_SELECT) ? OSK_TOGGLE | OSK_HOLDING : 0u;
 		if (oskTakesPad()) {
@@ -561,7 +651,9 @@ static void readInput(void) {
 		oskForEachDown(pressOsk);
 	}
 	if (!oskTakesPad()) {
-		if (isCpc) {
+		if (isZx81) {
+			pressZx81Stick(stickBits(0));
+		} else if (isCpc) {
 			pressCpcStick(0, stickBits(0));
 		} else {
 			pressStick(joystick[0], stickBits(0));
@@ -575,7 +667,7 @@ static void readInput(void) {
 	}
 	if (isCpc) {
 		pressCpcStick(1, stickBits(1));
-	} else {
+	} else if (!isZx81) {
 		pressStick(joystick[1], stickBits(1));
 		spec.sticks[1] = (uint8_t) stickBits(1);
 	}
@@ -597,8 +689,19 @@ void retro_run(void) {
 	readInput();
 	int av = RETRO_AV_ENABLE_VIDEO;
 	bool dupe = false;
-	spec.skipVideo = cpc.skipVideo = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
+	spec.skipVideo = cpc.skipVideo = zx81.skipVideo = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
 		environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe;
+	if (isZx81) {
+		zx81RunFrame();
+		if (zx81.soundFrames) {
+			audio_batch_cb(zx81.samples, (size_t) zx81.soundFrames);
+		}
+		if (!zx81.skipVideo) {
+			oskDraw(zx81.picture, ZX81_WIDTH, ZX81_WIDTH, ZX81_HEIGHT);
+		}
+		video_cb(zx81.skipVideo ? NULL : zx81.picture, ZX81_WIDTH, ZX81_HEIGHT, ZX81_WIDTH * sizeof(uint16_t));
+		return;
+	}
 	if (isCpc) {
 		bool const skip = cpc.skipVideo;
 		for (int i = 1; i < CPC_FAST_FRAMES && fastTape && cpcTapeRuns(); i++) {
@@ -658,7 +761,7 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0xB96A36BE, { "128-1.rom", "zx128_1.rom", NULL } }, { 0x5D2E8C66, { "plus2-0.rom", "zxp2_0.rom", NULL } },
 		{ 0x98B1320B, { "plus2-1.rom", "zxp2_1.rom", NULL } }, { 0x17373DA2, { "plus3-0.rom", NULL } },
 		{ 0xF1D1D99E, { "plus3-1.rom", NULL } }, { 0x3DBF351D, { "plus3-2.rom", NULL } }, { 0x04448EAA, { "plus3-3.rom", NULL } },
-		{ 0x1FE22ECD, { "cpc_amsdos.rom", NULL } },
+		{ 0x1FE22ECD, { "cpc_amsdos.rom", NULL } }, { 0x4B1DD6EB, { "zx81.rom", NULL } }, { 0x4C7FC597, { "zx80.rom", NULL } },
 		{ 0xF1B5FA67, { "tc2048.rom", NULL } }, { 0xBF44EC3F, { "tc2068-0.rom", NULL } }, { 0xAE16233A, { "tc2068-1.rom", NULL } },
 	};
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
@@ -739,6 +842,16 @@ static bool findCpcRoms(unsigned wanted) {
 }
 
 static bool findRoms(unsigned wanted) {
+	if (isZx81) {
+		size_t size;
+		uint32_t const rom = zx81Rom(wanted, &size);
+		if (!findRom(rom, size, zx81.rom)) {
+			const char* const name = wanted == ZX_80 ? "80" : "81";
+			arqLoadError(environ_cb, log_cb, "arqZ80", "The ZX%s needs its ROM in the system folder (zx%s.rom)", name, name);
+			return false;
+		}
+		return true;
+	}
 	if (isCpc) {
 		return findCpcRoms(wanted);
 	}
@@ -779,7 +892,7 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {
-		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|z80|sna|dsk|ipf|rom|dck|cpr|bin");
+		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|z80|sna|dsk|ipf|rom|dck|cpr|bin|p|p81|81|o|80");
 		const char* pick = NULL;
 		for (size_t i = 0; list && i < list->size; i++) {
 			const char* const file = list->elems[i].data;
@@ -903,8 +1016,23 @@ static bool startCpc(void) {
 	return true;
 }
 
+static bool startZx81(void) {
+	zx81Power(model, optionIs(environ_cb, "arq_z80_zx81_ram", "1k") ? 0x400 : 0x4000);
+	if (!optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
+		zx81StartTape();
+		while (zx81Starts()) {
+			memset(zx81.keys, 0, sizeof(zx81.keys));
+			zx81RunFrame();
+		}
+	}
+	return true;
+}
+
 // The machine switched on, and the game in it started
 static bool start(void) {
+	if (isZx81) {
+		return startZx81();
+	}
 	if (isCpc) {
 		return startCpc();
 	}
@@ -949,7 +1077,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	optionsForget();
-	isCpc = false;
+	isCpc = isZx81 = false;
+	zx81.paper = 0xFFFF;
+	zx81.ink = 0;
 	for (unsigned i = 0; i < 32; i++) {
 		static const uint8_t five[3] = { 0, 16, 31 }, six[3] = { 0, 32, 63 };
 		uint8_t c[3];
@@ -1009,6 +1139,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 			gameIsDisk = true;
 			gameIn48 = false;
 			best = openDisks(game) ? SPEC_PLUS3 : -1;
+		} else if (!optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc") &&
+			!arqHasExtension(name, "tap") && !arqHasExtension(name, "cdt") && (best = zx81InsertTape(gameData, gameSize, name)) >= 0) {
+			isZx81 = true;
 		} else {
 			tape = arqTapeOpen(gameData, gameSize);
 			gameIsTape = true;
@@ -1032,6 +1165,13 @@ bool retro_load_game(const struct retro_game_info* game) {
 		{ "464plus", CPC_464PLUS }, { "6128plus", CPC_6128PLUS }, { "gx4000", CPC_GX4000 } };
 	if (!game && optionIs(environ_cb, "arq_z80_computer", "cpc")) {
 		isCpc = true;
+	}
+	if (!game && (optionIs(environ_cb, "arq_z80_computer", "zx81") || optionIs(environ_cb, "arq_z80_computer", "zx80"))) {
+		isZx81 = true;
+		best = optionIs(environ_cb, "arq_z80_computer", "zx80") ? ZX_80 : ZX_81;
+	}
+	if (isZx81) {
+		model = (unsigned) best;
 	}
 	if (isCpc) {
 		model = (unsigned) optionChoice(environ_cb, "arq_z80_cpc_model", cpcModels, 6, CPC_6128);
@@ -1064,6 +1204,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 void retro_unload_game(void) {
 	specInsertTape(NULL);
 	cpcInsertTape(NULL);
+	zx81InsertTape(NULL, 0, "");
 	disksClose();
 	diskIn = NULL;
 	free(gameData);
@@ -1076,13 +1217,13 @@ void retro_unload_game(void) {
 }
 
 unsigned retro_get_region(void) {
-	return !isCpc && model == SPEC_TS2068 ? RETRO_REGION_NTSC : RETRO_REGION_PAL;
+	return !isCpc && !isZx81 && model == SPEC_TS2068 ? RETRO_REGION_NTSC : RETRO_REGION_PAL;
 }
 
-// The machine's own state, at the start of a save state; both have their model in it
+// The machine's own state, at the start of a save state; all have their model in it
 static void* machine(size_t* size) {
-	*size = isCpc ? sizeof(cpc.m) : sizeof(spec.m);
-	return isCpc ? (void*) &cpc.m : (void*) &spec.m;
+	*size = isZx81 ? sizeof(zx81.m) : isCpc ? sizeof(cpc.m) : sizeof(spec.m);
+	return isZx81 ? (void*) &zx81.m : isCpc ? (void*) &cpc.m : (void*) &spec.m;
 }
 
 size_t retro_serialize_size(void) {
@@ -1109,7 +1250,7 @@ bool retro_unserialize(const void* data, size_t size) {
 	}
 	size_t own;
 	void* const m = machine(&own);
-	memcpy(&from, (const uint8_t*) data + (isCpc ? offsetof(struct CpcState, model) : offsetof(struct SpecState, model)), sizeof(from));
+	memcpy(&from, (const uint8_t*) data + (isZx81 ? offsetof(struct Zx81State, model) : isCpc ? offsetof(struct CpcState, model) : offsetof(struct SpecState, model)), sizeof(from));
 	if (from != model) {
 		return false;
 	}
@@ -1118,15 +1259,15 @@ bool retro_unserialize(const void* data, size_t size) {
 	}
 	memcpy(m, data, own);
 	oskLoad((const uint8_t*) data + own, OSK_STATE_SIZE);
-	return isCpc ? cpcLoaded(model) : specLoaded(model);
+	return isZx81 ? zx81Loaded(model) : isCpc ? cpcLoaded(model) : specLoaded(model);
 }
 
 void* retro_get_memory_data(unsigned id) {
-	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? NULL : isCpc ? (void*) cpc.m.ram : (void*) spec.m.ram;
+	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? NULL : isZx81 ? (void*) zx81.m.ram : isCpc ? (void*) cpc.m.ram : (void*) spec.m.ram;
 }
 
 size_t retro_get_memory_size(unsigned id) {
-	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? 0 : isCpc ? sizeof(cpc.m.ram) : sizeof(spec.m.ram);
+	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? 0 : isZx81 ? zx81.m.ramSize : isCpc ? sizeof(cpc.m.ram) : sizeof(spec.m.ram);
 }
 
 void retro_cheat_reset(void) {

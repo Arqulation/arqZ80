@@ -48,6 +48,8 @@ struct SpecState {
 	uint8_t paging, paging3; // ports 7FFD and 1FFD
 	uint8_t scld, chunks;    // a Timex's ports FF (its video mode) and F4 (the 8K chunks that aren't its own memory)
 	uint8_t typing;          // the keys specLoadTape types: how far it is (0 for none), and for how long
+	uint8_t typingAtMenu;    // they are for the 128's menu, which is gone once a tape loads
+	uint8_t keysOff;         // frames for which the player's keys do nothing: SPACE is BREAK, and stops a load
 	uint16_t typingFrames;
 	// The picture: how far the beam has been drawn, and the screen byte it has fetched
 	uint32_t videoStep, borderCell;

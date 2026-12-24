@@ -746,6 +746,7 @@ static void portOut(uint16_t port, uint8_t value) {
 // its work with the tape's next block, and returns as it would.
 // The 2068s have the same code in their second ROM, at 0112.
 enum { LD_START = 0x056C, LD_START_2068 = 0x0112 };
+enum { LOADED_KEYS_OFF = 10, TYPED_KEYS_OFF = 50 };  // frames
 
 static uint16_t loaderAt;
 
@@ -786,6 +787,7 @@ static bool loadBlock(void) {
 		return false;
 	}
 	arqTapeSeek(&M.tape, block + 1);
+	M.keysOff = M.keysOff > LOADED_KEYS_OFF ? M.keysOff : LOADED_KEYS_OFF;
 	const uint8_t* const bytes = file->file + b->at;
 	uint8_t const flag = M.cpu.af_.byte.hi;
 	bool const load = M.cpu.af_.byte.lo & 1;
@@ -823,9 +825,10 @@ static bool loadBlock(void) {
 	M.cpu.cf = good, M.cpu.zf = 0, M.cpu.nf = 1, M.cpu.pf = 0, M.cpu.sf = 0, M.cpu.hf = 0;
 	M.cpu.pc = (uint16_t) (peek(M.cpu.sp) | peek((uint16_t) (M.cpu.sp + 1)) << 8);
 	M.cpu.sp = (uint16_t) (M.cpu.sp + 2);
-	if (hasDock && M.clock < frameClocks) {
-		// Going back to BASIC, a 2068's ROM has the empty dock at 0038 for a moment with interrupts on. One there is a
-		// crash, and with no time taken by the tape they'd meet far more often: it goes back at a frame's start.
+	if ((hasDock || has128) && M.clock < frameClocks) {
+		// Going back to BASIC, a 2068's ROM has the empty dock at 0038 for a moment with interrupts on, and some 128K games
+		// have such a moment of their own as they start. An interrupt there is a crash. A tape ends at any time, and rarely
+		// meets one; this ends at the same time always, so it goes back at a frame's start, far from the next.
 		M.clock = frameClocks;
 	}
 	return true;
@@ -847,7 +850,7 @@ static const uint8_t typed48[][2] = {
 };
 static const uint8_t typed128[][2] = { { SPEC_ENTER, NO_KEY } };
 
-// Whether the 128's menu is what the keys are typed at
+// Whether the 128's menu is what keys would be typed at now
 static bool atMenu(void) {
 	return has128 && !(M.paging & 0x10);
 }
@@ -856,13 +859,13 @@ static bool atMenu(void) {
 static const char loadWord[] = "LOAD \"";
 
 static unsigned typedKeys(void) {
-	return spec.program[0] ? 2 + (unsigned) (sizeof(loadWord) - 1 + strlen(spec.program)) + 2 : atMenu() ? 1 : 4;
+	return spec.program[0] ? 2 + (unsigned) (sizeof(loadWord) - 1 + strlen(spec.program)) + 2 : M.typingAtMenu ? 1 : 4;
 }
 
 static void typedKey(unsigned n, uint8_t key[2]) {
 	key[1] = NO_KEY;
 	if (!spec.program[0]) {
-		memcpy(key, atMenu() ? typed128[0] : typed48[(n - 1) & 3], 2);
+		memcpy(key, M.typingAtMenu ? typed128[0] : typed48[(n - 1) & 3], 2);
 		return;
 	}
 	unsigned const word = sizeof(loadWord) - 1, name = (unsigned) strlen(spec.program);
@@ -893,6 +896,7 @@ void specLoadTape(bool in48) {
 		map();
 	}
 	M.typing = 1;
+	M.typingAtMenu = atMenu();
 	// The RAM test and the start of BASIC take about a second and a half, and the +3 looks for its drives after that
 	// (the 2068s look for a cartridge first, and the 60 Hz one has shorter frames)
 	M.typingFrames = hasDock ? 160 : !atMenu() ? 100 : plus3 ? 300 : 130;
@@ -903,6 +907,10 @@ void specKey(unsigned key) {
 }
 
 static void type(void) {
+	if (M.keysOff) {
+		M.keysOff--;
+		memset(spec.keys, 0, sizeof(spec.keys));
+	}
 	if (!M.typing) {
 		return;
 	}
@@ -921,6 +929,7 @@ static void type(void) {
 		M.typingFrames--;
 	} else if (M.typing++ >= typedKeys()) {
 		M.typing = 0;
+		M.keysOff = TYPED_KEYS_OFF;
 	} else {
 		// +3 BASIC takes a moment to come up
 		M.typingFrames = spec.program[0] && M.typing == 3 ? 60 : 2 * KEY_FRAMES;

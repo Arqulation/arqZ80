@@ -45,6 +45,9 @@ static void mapMemory(void) {
 		reads[i] = ram ? &M.ram[at] : n ? &pc88.nRom[at] : i >= 24 && !(M.extension & 1) ? &pc88.extensions[M.misc & 3][at & 0x1FFF] : &pc88.rom[at];
 		writes[i] = &M.ram[at];
 	}
+	if (M.misc & MISC_ALU) {
+		M.plane = 3;   // (a plane chosen before is let go for good)
+	}
 	bool const graphics = M.misc & MISC_ALU ? M.alu[1] & 0x80 : M.plane < 3;
 	for (unsigned i = 32; i < 64; i++) {
 		uint8_t* const at = i >= 48 && graphics ? NULL : ramAt((uint16_t) (i << 10));
@@ -424,6 +427,7 @@ void pc88Power(unsigned mode, bool line24) {
 	memset(&M, 0, sizeof(M));
 	M.mode = mode;
 	M.line24 = line24;
+	pc88.drives.unpolled = true;   // (the disk unit's ROM tests a drive with one seek, and a change told of then fails it)
 	pc88SetTime(2557u * DAY);   // 1 January 1987
 	z80Power(MOSFET_NMOS);
 	pc88SubPower();

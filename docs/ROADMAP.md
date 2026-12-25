@@ -97,4 +97,6 @@ under `src/`. Arqulators holds what other emulators can use too.
   ones show there.
 - When a PC-88's interrupt from the sound chip counts. Here once each time the chip starts to ask, and not if it stops before it's
   taken: two games crash if it's asked for again at once.
+- Whether a PC-88's disk controller tells of a drive that becomes ready. Here it doesn't: the disk unit's ROM would then find
+  the first drive faulty at every start, and one game stops at a black screen after its opening.
 - Where an X1's deck stops when it searches for a program. Here it's after 4 seconds with nothing on the tape, as MAME's notes say.

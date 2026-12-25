@@ -434,6 +434,7 @@ void specPlayTape(bool play) {
 		M.tapeStarted = M.tape.block;
 		M.tapeEdge = M.clock;
 		M.tapeIdle = 0;
+		M.tapeUnread = 0;
 	} else if (!play) {
 		M.tapePlaying = 0;
 		M.tapeByHand = 0;
@@ -466,22 +467,30 @@ static void tapeTo(uint32_t clock) {
 // register, with interrupts off, since one would spoil its timing. A loop that waits for a key reads as often, but
 // counts nothing, leaves them on, or goes from one row of keys to the next. So: this many reads that close, a register pair changed at each, start the tape. The ROM's loop gives up after 100 without an edge and starts again
 // some 400 T-states later, so a gap that short keeps the count. Speedlock's gives up after 256 and waits longer.
-enum { POLL_GAP = 160, ROUND_GAP = 1000, POLLS = 200, IDLE_FRAMES = 100 };
+enum { LISTEN_ROW = 0x7F, POLL_GAP = 160, ROUND_GAP = 1000, POLLS = 200, IDLE_FRAMES = 100 };
 
 static void tapePolled(uint32_t clock, uint8_t row) {
 	uint32_t const hash = (uint32_t) M.cpu.bc.word << 16 ^ (uint32_t) M.cpu.de.word << 8 ^ M.cpu.hl.word;
 	uint32_t const gap = clock - M.pollClock;
 	uint8_t const was = (uint8_t) ~M.pollRow, now = (uint8_t) ~row;
 	bool const scanning = was != now && was && now && !(was & (was - 1)) && !(now & (now - 1));  // one row, then another
-	bool const counting = hash != M.polledHash && !M.cpu.iff1 && !scanning;
+	bool const changed = hash != M.polledHash && !scanning, counting = changed && !M.cpu.iff1;
 	M.pollRow = row;
 	M.pollClock = clock;
 	M.polledHash = hash;
 	M.polls = !counting || gap >= ROUND_GAP ? 0 : M.polls + (gap < POLL_GAP);
 	if (M.polls >= POLLS) {
 		M.tapeIdle = 0;
+		M.tapeUnread = 0;
 		M.polls = POLLS;
 		specPlayTape(true);
+	}
+	// Speedlock's decrypting listens for a tone on the tape now and then, with interrupts on, and resets the machine if
+	// there's none. A game may well wait for a key that way, so it doesn't start the tape, only keeps it playing.
+	M.listens = !changed || row != LISTEN_ROW || gap >= POLL_GAP ? 0 : M.listens + 1;
+	if (M.listens >= POLLS && M.tapePlaying) {
+		M.tapeIdle = 0;
+		M.tapeUnread = 0;
 	}
 }
 
@@ -493,7 +502,19 @@ static void tapeWatch(void) {
 	}
 	bool const before = !M.tape.byte && M.tape.block < spec.tapeFile->count;
 	specPlayTape(false);
-	arqTapeSeek(&M.tape, before ? M.tape.block : M.tape.block + 1);
+	arqTapeSeek(&M.tape, M.tapeUnread ? M.tapeStarted : before ? M.tape.block : M.tape.block + 1);
+}
+
+// The tone Speedlock's decrypting listens for comes straight after what the ROM loads, which leaves a real tape
+// playing: a loop round a pure tone.
+static bool toneFollows(uint32_t block) {
+	const struct ArqTape* const file = spec.tapeFile;
+	uint32_t const next = arqTapePlays(file, block);
+	bool loop = false;
+	for (uint32_t i = block; i < next; i++) {
+		loop |= file->blocks[i].kind == ARQ_TAPE_LOOP;
+	}
+	return loop && next < file->count && file->blocks[next].kind == ARQ_TAPE_DATA && !file->blocks[next].size;
 }
 
 // --- The disk ---
@@ -901,6 +922,10 @@ static bool loadBlock(void) {
 		// meets one; this ends at the same time always, so it goes back at a frame's start, far from the next.
 		M.clock = frameClocks;
 	}
+	if (toneFollows(block + 1)) {
+		specPlayTape(true);
+		M.tapeUnread = 1;
+	}
 	return true;
 }
 
@@ -1104,7 +1129,7 @@ void specReset(void) {
 	upd765Motor(&M.disk, false);
 	upd765Reset(&M.disk);
 	M.typing = 0;
-	M.polls = 0;
+	M.polls = M.listens = 0;
 	specPlayTape(false);
 	soundTo(M.clock);
 	specAyPower(&M.ay);

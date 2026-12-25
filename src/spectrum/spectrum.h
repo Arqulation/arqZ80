@@ -69,9 +69,10 @@ struct SpecState {
 	struct ArqTapeAt tape;
 	uint32_t tapeEdge;
 	uint8_t tapeLevel, tapePlaying, tapeByHand, pollRow;
+	uint8_t tapeUnread;      // started by itself, and no loader has read it yet
 	uint8_t tapeIdle;        // frames since a loader last read it
 	uint32_t tapeStarted;    // the block it started from
-	uint32_t pollClock, polls, polledHash;
+	uint32_t pollClock, polls, polledHash, listens;
 	// The +3's disk controller, run up to diskClock and a part of a T-state
 	struct Upd765 disk;
 	uint32_t diskClock, diskRest;

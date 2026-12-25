@@ -157,6 +157,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"another with a slot for it is chosen. Applies when a game is loaded.",
 		NULL, "system", { { "464", "464" }, { "664", "664" }, { "6128", "6128" }, { "464plus", "464 Plus" }, { "6128plus", "6128 Plus" },
 			{ "gx4000", "GX4000" }, { NULL, NULL } }, "6128" },
+	{ "arq_z80_x1_model", "Sharp X1 Model", "Model",
+		"The turbo needs its own ROM and characters in the system folder (iplrom.x1t and fnt0816.x1), and most of its games its kanji (kanji1.rom to kanji4.rom). "
+		"Auto: a turbo when they're there. Applies when a game is loaded.",
+		NULL, "system", { { "auto", "Auto" }, { "x1", "X1" }, { "turbo", "X1 turbo" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_cpc_crtc", "Video Chip", NULL,
 		"Amstrad fitted several makes of the CPC's video chip, and a few games and demos need one of them. The Plus ones have their own. Applies on Restart.",
 		NULL, "system", { { "0", "Type 0 (HD6845S)" }, { "1", "Type 1 (UM6845R)" }, { "2", "Type 2 (MC6845)" }, { "4", "Type 4 (AMS40226)" }, { NULL, NULL } }, "0" },
@@ -237,6 +241,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_channel_x1_a", "Channel A", NULL, "The X1's first sound channel.", NULL, "advanced", SWITCH, "enabled" },
 	{ "arq_z80_channel_x1_b", "Channel B", NULL, "The X1's second sound channel.", NULL, "advanced", SWITCH, "enabled" },
 	{ "arq_z80_channel_x1_c", "Channel C", NULL, "The X1's third sound channel.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_x1_fm", "FM", NULL, "The X1 turbo's FM sound board.", NULL, "advanced", SWITCH, "enabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
@@ -294,7 +299,7 @@ static unsigned borderRows(void) {
 
 static void geometry(struct retro_game_geometry* g) {
 	g->max_width = CPC_WIDTH;
-	g->max_height = SPEC_HEIGHT;
+	g->max_height = isX1 ? X1_HEIGHT_MOST : SPEC_HEIGHT;
 	if (isX1) {
 		// (A television's picture, with two lines for each of these)
 		g->base_width = X1_WIDTH;
@@ -385,6 +390,9 @@ static void readOptions(void) {
 		if (i < 3 && optionIs(environ_cb, "arq_z80_channel_selection", "enabled") && optionIs(environ_cb, key, "disabled")) {
 			x1.muted |= (uint8_t) (1u << i);
 		}
+	}
+	if (optionIs(environ_cb, "arq_z80_channel_selection", "enabled") && optionIs(environ_cb, "arq_z80_channel_x1_fm", "disabled")) {
+		x1.muted |= 8;
 	}
 	if (loaded && isX1) {
 		readDrive2();
@@ -876,9 +884,9 @@ void retro_run(void) {
 			audio_batch_cb(x1.samples, (size_t) x1.soundFrames);
 		}
 		if (!x1.skipVideo) {
-			oskDraw(x1.picture, X1_WIDTH, X1_WIDTH, X1_HEIGHT);
+			oskDraw(x1.picture, X1_WIDTH, X1_WIDTH, (unsigned) x1.height);
 		}
-		video_cb(x1.skipVideo ? NULL : x1.picture, X1_WIDTH, X1_HEIGHT, X1_WIDTH * sizeof(uint16_t));
+		video_cb(x1.skipVideo ? NULL : x1.picture, X1_WIDTH, (unsigned) x1.height, X1_WIDTH * sizeof(uint16_t));
 		return;
 	}
 	if (isZx81) {
@@ -956,6 +964,9 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0x124AD9E0, { "128p-0.rom", "pentagon-0.rom", NULL } }, { 0x10751ABA, { "trdos.rom", "trd503.rom", NULL } },
 		{ 0x7B28D9DE, { "ipl.x1", "iplrom.x1", "xmil/IPLROM.X1", NULL } }, { 0xE70011D3, { "iplrom.x1", "IPLROM.X1", "xmil/IPLROM.X1", NULL } },
 		{ X1_BASIC, { "cz8cb01.2d", NULL } }, { X1_FONT, { "fnt0808.x1", "FNT0808.X1", "xmil/FNT0808.X1", NULL } },
+		{ 0x84A47530, { "fnt0808_turbo.x1", "fnt0808.x1", NULL } }, { 0x2E8B767C, { "iplrom.x1t", "IPLROM.X1T", "ipl.x1t", NULL } },
+		{ 0x112F80A2, { "ipl.bin", NULL } }, { 0x8F9FB213, { "fnt0816.x1", "FNT0816.X1", "xmil/FNT0816.X1", NULL } }, { 0x34818D54, { "ank.fnt", NULL } },
+		{ 0x3E39DE89, { "kanji4.rom", NULL } }, { 0xE710628A, { "kanji2.rom", NULL } }, { 0x8CAE13AE, { "kanji3.rom", NULL } }, { 0x5874F70B, { "kanji1.rom", NULL } },
 	};
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
 		for (int n = 0; known[i].crc == wanted && known[i].names[n]; n++) {
@@ -1036,12 +1047,39 @@ static bool findCpcRoms(unsigned wanted) {
 
 static struct ArqDisk* basicDisk;  // Sharp's BASIC, in the X1's drive for a tape that's in it
 
+// A turbo's ROM and characters, and the kanji if they're there
+static bool findTurboRoms(void) {
+	static const uint32_t kanji[4] = { 0x3E39DE89, 0xE710628A, 0x8CAE13AE, 0x5874F70B };
+	if (!(findRom(0x2E8B767C, 0x8000, x1.rom) || findRom(0x112F80A2, 0x8000, x1.rom)) ||
+		!(findRom(0x8F9FB213, 0x1000, x1.tallFont) || findRom(0x34818D54, 0x1000, x1.tallFont)) ||
+		!(findRom(X1_FONT, X1_FONT_SIZE, x1.font) || findRom(0x84A47530, X1_FONT_SIZE, x1.font))) {
+		return false;
+	}
+	memset(x1.kanji, 0, sizeof(x1.kanji));
+	for (size_t i = 0; i < 4; i++) {
+		if (!findRom(kanji[i], 0x8000, &x1.kanji[i << 15]) && log_cb) {
+			log_cb(RETRO_LOG_WARN, "arqZ80: the X1 turbo has no kanji without kanji1.rom to kanji4.rom\n");
+			break;
+		}
+	}
+	return true;
+}
+
 static bool findX1Roms(void) {
 	bool found = false;
+	bool const turbo = optionIs(environ_cb, "arq_z80_x1_model", "turbo");
+	model = X1_PLAIN;
+	if ((turbo || !optionIs(environ_cb, "arq_z80_x1_model", "x1")) && findTurboRoms()) {
+		model = X1_TURBO;
+		found = true;
+	} else if (turbo) {
+		arqLoadError(environ_cb, log_cb, "arqZ80", "The Sharp X1 turbo needs its ROM and characters in the system folder (iplrom.x1t, fnt0816.x1, fnt0808.x1)");
+		return false;
+	}
 	for (unsigned i = 0; x1Roms[i] && !found; i++) {
 		found = findRom(x1Roms[i], X1_ROM_SIZE, x1.rom);
 	}
-	if (!found || !findRom(X1_FONT, X1_FONT_SIZE, x1.font)) {
+	if (!found || (model == X1_PLAIN && !findRom(X1_FONT, X1_FONT_SIZE, x1.font))) {
 		arqLoadError(environ_cb, log_cb, "arqZ80", "The Sharp X1 needs its %s in the system folder (%s)", found ? "characters" : "ROM", found ? "fnt0808.x1" : "iplrom.x1");
 		return false;
 	}
@@ -1583,7 +1621,7 @@ unsigned retro_get_region(void) {
 
 // The machine's own state, at the start of a save state; all have their model in it
 static void* machine(size_t* size) {
-	*size = isX1 ? sizeof(x1.m) : isZx81 ? sizeof(zx81.m) : isCpc ? sizeof(cpc.m) : sizeof(spec.m);
+	*size = isX1 ? x1StateSize(model) : isZx81 ? sizeof(zx81.m) : isCpc ? sizeof(cpc.m) : sizeof(spec.m);
 	return isX1 ? (void*) &x1.m : isZx81 ? (void*) &zx81.m : isCpc ? (void*) &cpc.m : (void*) &spec.m;
 }
 

@@ -66,7 +66,7 @@ struct SpecState {
 	// The tape: where it is, when its level next changes, and what tells a loader is reading it
 	struct ArqTapeAt tape;
 	uint32_t tapeEdge;
-	uint8_t tapeLevel, tapePlaying, tapeByHand;
+	uint8_t tapeLevel, tapePlaying, tapeByHand, pollRow;
 	uint8_t tapeIdle;        // frames since a loader last read it
 	uint32_t tapeStarted;    // the block it started from
 	uint32_t pollClock, polls, polledHash;

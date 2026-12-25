@@ -456,14 +456,17 @@ static void tapeTo(uint32_t clock) {
 
 // A loader waits for the tape's edges in a loop that reads port FE every few dozen T-states and counts in a
 // register, with interrupts off, since one would spoil its timing. A loop that waits for a key reads as often, but
-// counts nothing or leaves them on. So: this many reads that close, a register pair changed at each, start the tape. The ROM's loop gives up after 100 without an edge and starts again
+// counts nothing, leaves them on, or goes from one row of keys to the next. So: this many reads that close, a register pair changed at each, start the tape. The ROM's loop gives up after 100 without an edge and starts again
 // some 400 T-states later, so a gap that short keeps the count. Speedlock's gives up after 256 and waits longer.
 enum { POLL_GAP = 160, ROUND_GAP = 1000, POLLS = 200, IDLE_FRAMES = 100 };
 
-static void tapePolled(uint32_t clock) {
+static void tapePolled(uint32_t clock, uint8_t row) {
 	uint32_t const hash = (uint32_t) M.cpu.bc.word << 16 ^ (uint32_t) M.cpu.de.word << 8 ^ M.cpu.hl.word;
 	uint32_t const gap = clock - M.pollClock;
-	bool const counting = hash != M.polledHash && !M.cpu.iff1;
+	uint8_t const was = (uint8_t) ~M.pollRow, now = (uint8_t) ~row;
+	bool const scanning = was != now && was && now && !(was & (was - 1)) && !(now & (now - 1));  // one row, then another
+	bool const counting = hash != M.polledHash && !M.cpu.iff1 && !scanning;
+	M.pollRow = row;
 	M.pollClock = clock;
 	M.polledHash = hash;
 	M.polls = !counting || gap >= ROUND_GAP ? 0 : M.polls + (gap < POLL_GAP);
@@ -564,7 +567,7 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 	if (!(port & 1)) {
 		uint8_t ear;
 		if (spec.tapeFile) {
-			tapePolled(clock);
+			tapePolled(clock, (uint8_t) (port >> 8));
 		}
 		if (M.tapePlaying) {
 			tapeTo(clock);
@@ -988,6 +991,9 @@ void specPower(unsigned model) {
 	z80Power(MOSFET_NMOS);
 	specAyPower(&M.ay);
 	upd765Reset(&M.disk);
+	// The disk is somewhere in its turn when the power comes on. Not at its start, in step with the picture: programs
+	// that page memory or copy over the ROM's variables with interrupts on would then always have one at the same wrong moment.
+	M.disk.angle = 110000000;
 	startFrame();
 }
 

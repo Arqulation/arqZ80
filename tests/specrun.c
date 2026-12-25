@@ -18,6 +18,8 @@
 //   SPECRUN_TAPE=1       a line whenever the tape starts, stops or comes to another block
 //   SPECRUN_EVERY=n      with one file: a picture every n frames too, as dir/fN.ppm
 //   SPECRUN_REAL=1       the tape's pulses, not its bytes at once
+//   SPECRUN_KEYS=n       how long keys are pressed (640 frames), and SPECRUN_PRESS=... which, once each, in place of the usual
+//   SPECRUN_ANGLE=n      where in its turn a disk starts, in milliseconds
 //   SPECRUN_CHECK=1      a state saved and loaded halfway must play the same
 //   SPECRUN_RELOAD=1     a state is saved and loaded after every frame, which must change nothing
 
@@ -93,6 +95,17 @@ static void press(int frame) {
 	static const uint8_t keys[] = { SPEC_ENTER, SPEC_SPACE, SPEC_1, SPEC_0, SPEC_S, SPEC_5, SPEC_Q, SPEC_P, SPEC_O, SPEC_A, SPEC_M, SPEC_2, SPEC_K, SPEC_J, SPEC_Y, SPEC_N };
 	memset(spec.keys, 0, sizeof(spec.keys));
 	spec.kempston = 0;
+	const char* const typed = getenv("SPECRUN_PRESS");  // these keys once each, a tenth of a second every two
+	if (typed) {
+		if (frame / 100 < (int) strlen(typed) && frame % 100 < 6) {
+			static const char order[] = "^zxcvasdfgqwert1234509876poiuy_lkjh $mnb";  // SpecKey's: _ is ENTER, ^ and $ the shifts
+			const char* const key = strchr(order, typed[frame / 100]);
+			if (key) {
+				specKey((unsigned) (key - order));
+			}
+		}
+		return;
+	}
 	if (frame % 20 < 8) {
 		specKey(keys[frame / 20 % (int) sizeof(keys)]);
 		spec.kempston = (uint8_t) (frame / 20 % 3 ? 1u << (frame / 20 % 5) : SPEC_KEMPSTON_FIRE);
@@ -104,6 +117,7 @@ int main(int argc, char** argv) {
 		fprintf(stderr, "specrun <ROMs> <file>...\n");
 		return 2;
 	}
+	int const after = number("SPECRUN_KEYS", 640);  // how long it's left alone, and then has keys pressed
 	int const frames = number("SPECRUN_FRAMES", 3000), every = number("SPECRUN_EVERY", 0), wanted = number("SPECRUN_MODEL", -1);
 	const char* const shots = getenv("SPECRUN_SHOTS");
 	bool const checking = getenv("SPECRUN_CHECK") != NULL, reloading = getenv("SPECRUN_RELOAD") != NULL;
@@ -147,6 +161,9 @@ int main(int argc, char** argv) {
 		struct ArqDisk* const before = spec.drives.disk[0];
 		specInsertDisk(0, disk, 0);
 		arqDiskClose(before);
+		if (getenv("SPECRUN_ANGLE")) {
+			spec.m.disk.angle = (uint32_t) number("SPECRUN_ANGLE", 0) % 200 * 1000000u;
+		}
 		memset(spec.keys, 0, sizeof(spec.keys));
 		spec.kempston = 0;
 		if (tape || disk) {
@@ -203,7 +220,7 @@ int main(int argc, char** argv) {
 		// Left alone, then again from here with keys pressed
 		saved = spec.m;
 		uint32_t alone[2] = { 2166136261u, 2166136261u }, pressed = 2166136261u, again[2] = { 2166136261u, 2166136261u };
-		for (int f = 0; f < 640; f++) {
+		for (int f = 0; f < after; f++) {
 			memset(spec.keys, 0, sizeof(spec.keys));
 			specRunFrame();
 			alone[0] = hash(alone[0], spec.picture, sizeof(spec.picture));
@@ -212,7 +229,7 @@ int main(int argc, char** argv) {
 		if (checking) {
 			spec.m = saved;
 			specLoaded((unsigned) model);
-			for (int f = 0; f < 640; f++) {
+			for (int f = 0; f < after; f++) {
 				specRunFrame();
 				again[0] = hash(again[0], spec.picture, sizeof(spec.picture));
 				again[1] = hash(again[1], spec.sound, (size_t) spec.soundFrames * 4);
@@ -221,10 +238,17 @@ int main(int argc, char** argv) {
 		}
 		spec.m = saved;
 		specLoaded((unsigned) model);
-		for (int f = 0; f < 640; f++) {
+		for (int f = 0; f < after; f++) {
 			press(f);
 			specRunFrame();
 			pressed = hash(pressed, spec.picture, sizeof(spec.picture));
+			if (every && f % every == every - 1 && shots) {
+				snprintf(name, sizeof(name), "k%05d", f);
+				shot(shots, name);
+			}
+		}
+		if (tracing) {
+			printf("ends at PC %04X SP %04X IFF %u IM %u halted %u\n", spec.m.cpu.pc, spec.m.cpu.sp, spec.m.cpu.iff1, spec.m.cpu.im, spec.m.cpu.halt);
 		}
 		if (shots) {
 			snprintf(name, sizeof(name), "%d-keys", n);

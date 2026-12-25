@@ -10,8 +10,9 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] .tap tapes, loaded at once through the ROM's loader; .z80 and .sna snapshots
 - [x] Kempston, Sinclair and Cursor joysticks, the player's keyboard, an on-screen keyboard, keys on the pad's buttons
 - [x] Games start by themselves, on the model they are for
-- [ ] The whole set: every game starts and answers its input. A few tapes hold only a 48K game but look for a 128K, and crash
-  there; they need the 48K chosen in the options
+- [x] The whole set (2,616 files) starts, but for five tapes that hold a 48K game and look for a 128K: they crash there, and
+  need the 48K chosen in the options
+- [ ] The whole set played, each game with the keys it wants
 - [x] Tapes in real time, with loaders of games' own
 - [x] More than one tape for a game: a zip, an .m3u or the files beside a "Side A", changed from the disk menu
 - [x] Cheats: POKEs, .pok lines and the other arq emulators' form

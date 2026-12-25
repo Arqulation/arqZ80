@@ -70,7 +70,10 @@ static void textDots(unsigned at, unsigned column, unsigned line, uint8_t dots[3
 	unsigned const code = M.text[M.second ? (at - 1) & 0x7FF : at];
 	uint8_t const look = M.second ? M.attributes[(at - 1) & 0x7FF] : attribute;
 	// Tall characters are in two rows, the upper half and then the lower. The line's first column says whether there are any.
-	if (look & 0x40 && M.tall[0]) {
+	if (look & 0x40 && M.tall[0] && IS_TURBO && T.kanji[M.second ? (at - 1) & 0x7FF : at] & 0x80 && patternLine(M.crtc.regs[9]) < 8) {
+		// In rows of 8 lines a kanji is its own height so, 8 of its 16 lines in each
+		line += M.tall[column & 0xFF] & 2 ? 8 : 0;
+	} else if (look & 0x40 && M.tall[0]) {
 		line = (line >> 1) + (M.tall[column & 0xFF] & 2 ? (IS_TURBO && T.screen & SCREEN_TALL ? 8 : 4) : 0);
 	}
 	for (unsigned c = 0; c < 3; c++) {
@@ -90,8 +93,8 @@ static void draw(const struct Mc6845* c) {
 		M.second = 0;
 	}
 	if (!c->line) {
-		// Which half of a tall character this row has
-		uint8_t const before = M.tall[column];
+		// Which half of a tall character this row has; a picture's first has the upper one
+		uint8_t const before = c->row ? M.tall[column] : 0;
 		M.tall[column] = !(M.attributes[at] & 0x40) ? 0 : before == 1 ? 2 : 1;
 	}
 	bool const wide = M.attributes[at] & 0x80 && !M.second;

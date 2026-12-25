@@ -48,7 +48,8 @@ under `src/`. Arqulators holds what other emulators can use too.
       typed start
 - [x] The Pentagon 128: its timing, TR-DOS, and the Beta Disk's .trd and .scl disks, started by themselves
 - [x] The Pentagon's border in steps of 2 dots (the Sinclair machines' are 8)
-- [ ] The Pentagon's second drive, and the later ones with more memory
+- The Pentagon has one drive and 128K. Of the 98 disks tried none chooses another drive, and the five listed for a
+  Pentagon of 1024K start on this one, so a second drive and the later models wait for a program that needs them.
 - [x] ZX81 and ZX80: the picture as the CPU draws it, and tapes loaded at once
 - [ ] ZX81: high resolution through the refresh address and a ZON X-81's sound are in, but no program has tested them yet
 - [ ] ZX81: the character boards and other graphics add-ons, more memory than 16K, and several tapes for a program

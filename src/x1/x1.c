@@ -51,10 +51,11 @@ static inline unsigned patternLine(unsigned line) {
 // The same for the turbo, whose characters may be of 16 lines
 static uint8_t turboBits(unsigned at, unsigned c, unsigned code, uint8_t look, unsigned line) {
 	uint8_t const kanji = T.kanji[at];
-	if (kanji & 0x20 && line == patternLine(M.crtc.regs[9])) {
-		return 0xFF;
-	}
 	if (kanji & 0x80) {
+		// (Its line under it is a kanji's alone: plain X1s have the text here a second time, and games for them fill it with spaces)
+		if (kanji & 0x20 && line == patternLine(M.crtc.regs[9])) {
+			return 0xFF;
+		}
 		return line > 15 ? 0 : kanjiLines(code | (kanji & 15u) << 8, kanji & 0x40)[line];
 	}
 	if (look & 0x20) {
@@ -651,19 +652,21 @@ static unsigned directAt(bool pattern) {
 	return 0x3FF;
 }
 
-// The kanji ROM's port has the addresses of the board that plain X1s had. (From MAME's list of its first characters; the rest isn't
-// known here.)
+// The kanji ROM's port has the characters as the board for plain X1s has them: JIS's rows one after another, 96 to a row, the
+// first from 0x010 and the kanji's from 0x400. (Rows 21, 23 and 24's places are in MAME's list; the others follow from them, and games' own
+// text agrees.) In the ROMs themselves they are in groups of 32, a row's three apart.
 static unsigned kanjiPortAt(unsigned at) {
-	static const struct { uint16_t from, to, code; } groups[] = {
-		{ 0x0E00, 0x0E9F, 0x070 }, { 0x0F00, 0x109F, 0x260 }, { 0x1100, 0x129F, 0x160 }, { 0x0100, 0x01FF, 0x020 }, { 0x0500, 0x06FF, 0x120 },
-		{ 0x0300, 0x04FF, 0x220 },
-	};
-	for (size_t i = 0; i < sizeof(groups) / sizeof(*groups); i++) {
-		if (at >= groups[i].from && at <= groups[i].to) {
-			return groups[i].code + ((at - groups[i].from) >> 4);
-		}
+	unsigned const n = at >> 4;
+	if (n < 0x10) {
+		return 0;
 	}
-	return 0;
+	if (n < 0x400) {
+		static const uint16_t thirds[3] = { 0x000, 0x200, 0x100 };
+		unsigned const row = 0x21 + (n - 0x10) / 96, place = (n - 0x10) % 96;
+		return row > 0x27 ? 0 : thirds[place >> 5] | (row & 7) << 5 | (place & 31);
+	}
+	unsigned const row = (n - 0x400) / 96, place = (n - 0x400) % 96;
+	return 0x400 + (row >> 4) * 0x600 + (place >> 5) * 0x200 + (row & 15) * 32 + (place & 31);
 }
 
 // The serial chip has nothing plugged in: it has always sent all it was given, and hears nothing
@@ -698,7 +701,7 @@ static const struct Z80DmaWiring dmaWiring = { dmaRead, dmaWrite, dmaIn, dmaOut,
 
 // Whether a port is the turbo's alone; what it reads as goes to value
 static bool turboRead(uint16_t port, uint32_t clock, uint8_t* value) {
-	if (port >> 8 == 0x07) {
+	if (port >> 3 == 0x0700 >> 3) {
 		if (port & 4) {
 			timersTo(clock);
 			*value = z80CtcRead(&T.boardCtc, port & 3, clock);
@@ -749,7 +752,7 @@ static bool turboRead(uint16_t port, uint32_t clock, uint8_t* value) {
 }
 
 static bool turboWrite(uint16_t port, uint8_t value, uint32_t clock) {
-	if (port >> 8 == 0x07) {
+	if (port >> 3 == 0x0700 >> 3) {
 		if (port & 4) {
 			timersTo(clock);
 			z80CtcWrite(&T.boardCtc, port & 3, value, clock);

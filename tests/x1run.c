@@ -10,6 +10,7 @@
 //   X1RUN_AFTER=n     a tape's run ends once its deck has been still for n frames, with keys pressed in the second half of them
 //   X1RUN_EVERY=n     a picture every n frames
 //   X1RUN_TURBO=1     an X1 turbo
+//   X1RUN_STATE=file  the machine's state at the end is written there
 //   X1RUN_CHECK=1     a state is saved and loaded after every frame, which must change nothing
 #include "x1/x1.h"
 
@@ -147,6 +148,11 @@ int main(int argc, char** argv) {
 			}
 		}
 		clock_gettime(CLOCK_MONOTONIC, &to);
+		FILE* const state = getenv("X1RUN_STATE") ? fopen(getenv("X1RUN_STATE"), "wb") : NULL;
+		if (state) {
+			fwrite(&x1.m, x1StateSize(model), 1, state);
+			fclose(state);
+		}
 		double const seconds = (double) (to.tv_sec - from.tv_sec) + (double) (to.tv_nsec - from.tv_nsec) / 1e9;
 		if (!every) {
 			shot(argv[2], argv[n], ran);

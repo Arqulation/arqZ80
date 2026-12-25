@@ -61,7 +61,8 @@ struct X1State {
 	uint32_t line;           // of the picture, from its first one shown
 	uint8_t shown;           // some of the frame has been
 	uint8_t second;          // the character before is a wide one: this is its right half
-	uint8_t tall[256];       // for each column: 1 the upper half of a tall character is in this row, 2 the lower
+	uint8_t tallRow;         // which half of tall characters this row has: 1 the upper, 2 the lower
+	uint8_t tall[256];       // for each column, the same where it has a tall character, or 0
 	struct Ay8910 ay;
 	uint32_t soundClock;     // where the next slot of sound ends
 	struct Resample sound;

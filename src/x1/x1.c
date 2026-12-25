@@ -48,12 +48,18 @@ static inline unsigned patternLine(unsigned line) {
 	return IS_TURBO && (T.screen & (SCREEN_FAST | SCREEN_TWICE)) == (SCREEN_FAST | SCREEN_TWICE) ? line >> 1 : line;
 }
 
+// The line of a kanji: it has 16, a row's lines each in rows of 16, also where other characters have each line twice. In rows of 8 it
+// has every second one: so a tall one, whose two rows have each line twice, has all of its own there.
+static inline unsigned kanjiLine(unsigned line) {
+	return M.crtc.regs[9] < 8 ? line << 1 : line;
+}
+
 // The same for the turbo, whose characters may be of 16 lines
 static uint8_t turboBits(unsigned at, unsigned c, unsigned code, uint8_t look, unsigned line) {
 	uint8_t const kanji = T.kanji[at];
 	if (kanji & 0x80) {
 		// (Its line under it is a kanji's alone: plain X1s have the text here a second time, and games for them fill it with spaces)
-		if (kanji & 0x20 && line == patternLine(M.crtc.regs[9])) {
+		if (kanji & 0x20 && line == kanjiLine(M.crtc.regs[9])) {
 			return 0xFF;
 		}
 		return line > 15 ? 0 : kanjiLines(code | (kanji & 15u) << 8, kanji & 0x40)[line];
@@ -70,11 +76,10 @@ static void textDots(unsigned at, unsigned column, unsigned line, uint8_t dots[3
 	unsigned const code = M.text[M.second ? (at - 1) & 0x7FF : at];
 	uint8_t const look = M.second ? M.attributes[(at - 1) & 0x7FF] : attribute;
 	// Tall characters are in two rows, the upper half and then the lower. The line's first column says whether there are any.
-	if (look & 0x40 && M.tall[0] && IS_TURBO && T.kanji[M.second ? (at - 1) & 0x7FF : at] & 0x80 && patternLine(M.crtc.regs[9]) < 8) {
-		// In rows of 8 lines a kanji is its own height so, 8 of its 16 lines in each
-		line += M.tall[column & 0xFF] & 2 ? 8 : 0;
-	} else if (look & 0x40 && M.tall[0]) {
-		line = (line >> 1) + (M.tall[column & 0xFF] & 2 ? (IS_TURBO && T.screen & SCREEN_TALL ? 8 : 4) : 0);
+	bool const isKanji = IS_TURBO && T.kanji[M.second ? (at - 1) & 0x7FF : at] & 0x80;
+	line = isKanji ? kanjiLine(line) : patternLine(line);
+	if (look & 0x40 && M.tall[0]) {
+		line = (line >> 1) + (M.tall[column & 0xFF] & 2 ? (isKanji || (IS_TURBO && T.screen & SCREEN_TALL) ? 8 : 4) : 0);
 	}
 	for (unsigned c = 0; c < 3; c++) {
 		uint8_t bits = IS_TURBO ? turboBits(M.second ? (at - 1) & 0x7FF : at, c, code, look, line) : line > 7 ? 0 : look & 0x20 ? M.patterns[c][code * 8 + line] : x1.font[code * 8 + line];
@@ -93,9 +98,16 @@ static void draw(const struct Mc6845* c) {
 		M.second = 0;
 	}
 	if (!c->line) {
-		// Which half of a tall character this row has; a picture's first has the upper one
-		uint8_t const before = c->row ? M.tall[column] : 0;
-		M.tall[column] = !(M.attributes[at] & 0x40) ? 0 : before == 1 ? 2 : 1;
+		// Which half of tall characters this row has: the upper, unless the row before had that and nothing but tall ones. (A game with
+		// all its rows tall has one character that isn't in the row above its text, which starts at an odd one.)
+		if (!column) {
+			bool lower = c->row && M.tall[0] == 1;
+			for (unsigned i = 1; lower && i < c->regs[1]; i++) {
+				lower = M.tall[i];
+			}
+			M.tallRow = lower ? 2 : 1;
+		}
+		M.tall[column] = M.attributes[at] & 0x40 ? M.tallRow : 0;
 	}
 	bool const wide = M.attributes[at] & 0x80 && !M.second;
 	unsigned const across = M.portC & WIDE ? 16 : 8, columns = X1_WIDTH / across;
@@ -104,7 +116,7 @@ static void draw(const struct Mc6845* c) {
 	if (!x1.skipVideo && column + margin < columns && y < height) {
 		uint8_t text[3];
 		unsigned line = patternLine(c->line);
-		textDots(at, column, line, text);
+		textDots(at, column, c->line, text);
 		uint8_t (*graphics)[0x4000] = M.graphics;
 		unsigned from = at;
 		if (IS_TURBO) {

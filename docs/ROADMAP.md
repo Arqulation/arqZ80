@@ -82,4 +82,6 @@ under `src/`. Arqulators holds what other emulators can use too.
 - Whether an X1's ROM is slower than its RAM. Here each read of it takes a T-state more: the ROM's tape routine and the copies
   of it that run in RAM count differently for the same wait, and recordings of real tapes only load with it. The turbo's own
   routine counts as the copies in RAM do, so its ROM is taken to be as fast as its RAM.
+- Which lines of a kanji of normal height an X1 turbo shows in rows of 8 lines. Here it's every second one, which fits what tall
+  ones show there.
 - Where an X1's deck stops when it searches for a program. Here it's after 4 seconds with nothing on the tape, as MAME's notes say.

@@ -64,6 +64,7 @@ struct Pc88State {
 	// Interrupts
 	uint8_t pending;         // a bit for each level
 	uint8_t threshold, armed, mask;   // ports E4 and E6
+	uint8_t soundLine;       // the YM2203 is asking for one: only when it starts to is it a request
 	uint32_t ticks;          // of the 600 Hz clock: T-states times 600
 	// Video
 	uint8_t line24;          // a 24 kHz monitor

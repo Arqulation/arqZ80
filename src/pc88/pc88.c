@@ -4,6 +4,8 @@
 
 #include "pc88.h"
 
+#include "disksector.h"
+
 #include <string.h>
 
 #define M pc88.m
@@ -272,7 +274,7 @@ static void portOut(uint16_t port, uint8_t value) {
 		break;
 	case 0xE6:
 		M.mask = value & 7;
-		M.pending &= (uint8_t) ((value & 1 ? 1 << LEVEL_CLOCK : 0) | (value & 2 ? 1 << LEVEL_BLANK : 0) | (value & 4 ? 1 << LEVEL_SERIAL : 0));
+		M.pending &= (uint8_t) ((value & 1 ? 1 << LEVEL_CLOCK : 0) | (value & 2 ? 1 << LEVEL_BLANK : 0) | (value & 4 ? 1 << LEVEL_SERIAL : 0) | 1 << LEVEL_SOUND);
 		break;
 	case 0xE8: M.kanji[0] = (uint16_t) ((M.kanji[0] & 0xFF00) | value); break;
 	case 0xE9: M.kanji[0] = (uint16_t) ((M.kanji[0] & 0xFF) | value << 8); break;
@@ -333,7 +335,10 @@ static void clockTo(uint32_t clocks) {
 }
 
 static void interrupts(void) {
-	uint8_t const pending = (uint8_t) (M.pending | (!(M.misc & MISC_SILENT) && pc88SoundInterrupt() ? 1 << LEVEL_SOUND : 0));
+	bool const line = !(M.misc & MISC_SILENT) && pc88SoundInterrupt();
+	M.pending |= line && !M.soundLine ? 1 << LEVEL_SOUND : 0;
+	M.soundLine = line;
+	uint8_t const pending = M.pending;
 	if (!M.armed || !pending || !M.cpu.iff1) {
 		return;
 	}
@@ -369,8 +374,17 @@ void pc88RunFrame(void) {
 	M.frames++;
 }
 
+// A disk of 40 tracks that an 80-track drive made the image of: it has nothing on the first of every two cylinders between
+static bool isApart(struct ArqDisk* disk) {
+	uint8_t bytes[DISK_SECTOR / 2];
+	unsigned first;
+	return disk && arqDiskCylinders(disk) > PC88_CYLINDERS && !diskSmallSector(disk, 0, 1, 0, bytes, &first) && !diskSmallSector(disk, 0, 3, 0, bytes, &first) &&
+		diskSmallSector(disk, 0, 2, 0, bytes, &first) && diskSmallSector(disk, 0, 4, 0, bytes, &first);
+}
+
 void pc88InsertDisk(unsigned drive, struct ArqDisk* disk) {
 	pc88.drives.disk[drive & 1] = disk;
+	pc88.drives.apart[drive & 1] = isApart(disk) ? 2 : 1;
 	upd765Changed(&M.sub.disk, &pc88.drives);
 }
 
@@ -383,7 +397,7 @@ void pc88Reset(void) {
 	M.extension = 0xFF;
 	M.plane = 3;
 	M.alu[0] = M.alu[1] = 0;
-	M.pending = M.threshold = M.armed = M.mask = 0;
+	M.pending = M.threshold = M.armed = M.mask = M.soundLine = 0;
 	M.strobe = M.layers = M.background = 0;
 	memset(&M.port, 0, sizeof(M.port));
 	M.port.control = 0x9B;

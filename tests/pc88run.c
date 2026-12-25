@@ -10,6 +10,7 @@
 //   PC88RUN_KEYS=1       keys and the joystick are pressed for the second half
 //   PC88RUN_EVERY=n      a picture every n frames
 //   PC88RUN_CHECK=1      a state is saved and loaded after every frame, which must change nothing
+//   PC88RUN_DUMP=folder  the machine's state at the end is written there
 //   PC88RUN_TRACE=1      where both processors are, at each picture
 #include "pc88/pc88.h"
 
@@ -153,6 +154,18 @@ int main(int argc, char** argv) {
 			}
 		}
 		clock_gettime(CLOCK_MONOTONIC, &to);
+		if (getenv("PC88RUN_DUMP")) {
+			char path[4096];
+			const char* const slash = strrchr(argv[n], '/');
+			snprintf(path, sizeof(path), "%s/%s.state", getenv("PC88RUN_DUMP"), slash ? slash + 1 : argv[n]);
+			FILE* const state = fopen(path, "wb");
+			if (state) {
+				fwrite(&pc88.m, sizeof(pc88.m), 1, state);
+				fclose(state);
+			}
+			printf("ram at %zu, fast %zu, sub %zu, disk %zu\n", offsetof(struct Pc88State, ram), offsetof(struct Pc88State, fast), offsetof(struct Pc88State, sub.ram),
+				offsetof(struct Pc88State, sub.disk));
+		}
 		double const seconds = (double) (to.tv_sec - from.tv_sec) + (double) (to.tv_nsec - from.tv_nsec) / 1e9;
 		if (!every) {
 			shot(argv[2], argv[n], frames);

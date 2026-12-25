@@ -46,6 +46,9 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] CPC Plus and GX4000: cartridges, colours, sprites, soft scroll, split screen, raster interrupt and DMA sound
 - [ ] The Plus's analogue joysticks, the time its DMA takes from the CPU, and a French cartridge's keyboard for a disk's
       typed start
+- [x] The Pentagon 128: its timing, TR-DOS, and the Beta Disk's .trd and .scl disks, started by themselves
+- [ ] The Pentagon's border in steps of 2 dots (it's drawn in 8, the Sinclair machines' step), its second drive, and the
+      later ones with more memory
 - [x] ZX81 and ZX80: the picture as the CPU draws it, and tapes loaded at once
 - [ ] ZX81: high resolution through the refresh address and a ZON X-81's sound are in, but no program has tested them yet
 - [ ] ZX81: the character boards and other graphics add-ons, more memory than 16K, and several tapes for a program

@@ -44,6 +44,7 @@ static unsigned quiet;         // frames since anything was loaded
 static int usualBank;
 static uint8_t* gameData;      // the game's file, kept to start it again
 static size_t gameSize;
+static bool isBeta;  // the game's disks are the Pentagon's
 static bool gameIsTape, gameIsDisk, gameIsCartridge, gameIsDock, gameIn48;
 static bool gameIsPlus;         // the game is a cartridge for a CPC Plus or a GX4000
 
@@ -139,10 +140,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Amstrad fitted several makes of the CPC's video chip, and a few games and demos need one of them. The Plus ones have their own. Applies on Restart.",
 		NULL, "system", { { "0", "Type 0 (HD6845S)" }, { "1", "Type 1 (UM6845R)" }, { "2", "Type 2 (MC6845)" }, { "4", "Type 4 (AMS40226)" }, { NULL, NULL } }, "0" },
 	{ "arq_z80_spec_model", "Spectrum Model", "Model",
-		"Auto: the model a game's name or its code asks for, or its snapshot was made on; a disk is for the +3. Each needs its ROMs in the "
+		"Auto: the model a game's name or its code asks for, or its snapshot was made on; a .dsk disk is for the +3, a .trd or .scl one for the Pentagon. Each needs its ROMs in the "
 		"system folder. Applies on Restart.",
 		NULL, "system",
-		{ { "auto", "Auto" }, { "16k", "16K" }, { "48k", "48K" }, { "128k", "128K" }, { "plus2", "+2" }, { "plus2a", "+2A" }, { "plus3", "+3" }, { "tc2048", "Timex TC2048" }, { "tc2068", "Timex TC2068" }, { "ts2068", "Timex TS2068 (60 Hz)" }, { NULL, NULL } }, "auto" },
+		{ { "auto", "Auto" }, { "16k", "16K" }, { "48k", "48K" }, { "128k", "128K" }, { "plus2", "+2" }, { "plus2a", "+2A" }, { "plus3", "+3" }, { "tc2048", "Timex TC2048" }, { "tc2068", "Timex TC2068" }, { "ts2068", "Timex TS2068 (60 Hz)" }, { "pentagon", "Pentagon" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_spec_issue2", "Issue 2 Keyboard", NULL,
 		"A few of the earliest games read the keyboard in a way that works only on the first 48K boards. Turn this "
 		"on for a game that acts as if a key is held.",
@@ -376,7 +377,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = "tap|tzx|cdt|z80|sna|dsk|ipf|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
+	info->valid_extensions = "tap|tzx|cdt|z80|sna|dsk|ipf|trd|scl|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -801,6 +802,7 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0xF1D1D99E, { "plus3-1.rom", NULL } }, { 0x3DBF351D, { "plus3-2.rom", NULL } }, { 0x04448EAA, { "plus3-3.rom", NULL } },
 		{ 0x1FE22ECD, { "cpc_amsdos.rom", NULL } }, { 0x4B1DD6EB, { "zx81.rom", NULL } }, { 0x4C7FC597, { "zx80.rom", NULL } },
 		{ 0xF1B5FA67, { "tc2048.rom", NULL } }, { 0xBF44EC3F, { "tc2068-0.rom", NULL } }, { 0xAE16233A, { "tc2068-1.rom", NULL } },
+		{ 0x124AD9E0, { "128p-0.rom", "pentagon-0.rom", NULL } }, { 0x10751ABA, { "trdos.rom", "trd503.rom", NULL } },
 	};
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
 		for (int n = 0; known[i].crc == wanted && known[i].names[n]; n++) {
@@ -894,9 +896,10 @@ static bool findRoms(unsigned wanted) {
 		return findCpcRoms(wanted);
 	}
 	static const char* const names[SPEC_MODELS] = { "ZX Spectrum 16K", "ZX Spectrum 48K", "ZX Spectrum 128K", "ZX Spectrum +2",
-		"ZX Spectrum +2A", "ZX Spectrum +3", "Timex TC2048", "Timex TC2068", "Timex TS2068" };
+		"ZX Spectrum +2A", "ZX Spectrum +3", "Timex TC2048", "Timex TC2068", "Timex TS2068", "Pentagon" };
 	static const char* const files[SPEC_MODELS] = { "48.rom", "48.rom", "128-0.rom and 128-1.rom", "plus2-0.rom and plus2-1.rom",
-		"plus3-0.rom to plus3-3.rom", "plus3-0.rom to plus3-3.rom", "tc2048.rom", "tc2068-0.rom and tc2068-1.rom", "tc2068-0.rom and tc2068-1.rom" };
+		"plus3-0.rom to plus3-3.rom", "plus3-0.rom to plus3-3.rom", "tc2048.rom", "tc2068-0.rom and tc2068-1.rom", "tc2068-0.rom and tc2068-1.rom",
+		"128p-0.rom, 128p-1.rom and trdos.rom" };
 	uint32_t crcs[4];
 	unsigned const count = specRoms(wanted, crcs);
 	for (unsigned i = 0; i < count; i++) {
@@ -930,7 +933,7 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {
-		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|z80|sna|dsk|ipf|rom|dck|cpr|bin|p|p81|81|o|80");
+		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|z80|sna|dsk|ipf|trd|scl|rom|dck|cpr|bin|p|p81|81|o|80");
 		const char* pick = NULL;
 		for (size_t i = 0; list && i < list->size; i++) {
 			const char* const file = list->elems[i].data;
@@ -983,7 +986,24 @@ static void insertDisk(struct ArqDisk* disk, unsigned side) {
 // from 1, those of the CPC's data disks from C1
 enum { BLANK_TRACKS = 40, BLANK_TRACK = 0x100 + 9 * 512, BLANK_SIZE = 0x100 + BLANK_TRACKS * BLANK_TRACK };
 
+enum { TRD_TRACK = 16 * 256, TRD_SIZE = 160 * TRD_TRACK, TRD_INFO = 0x800 };
+
 static uint8_t* blankDisk(void) {
+	if (isBeta) {
+		// TR-DOS's: 80 tracks, both sides, all free but the first
+		uint8_t* const image = calloc(1, TRD_SIZE);
+		if (image) {
+			uint8_t* const info = image + TRD_INFO;
+			info[0xE2] = 1;
+			info[0xE3] = 0x16;
+			info[0xE5] = 2544 & 0xFF;
+			info[0xE6] = 2544 >> 8;
+			info[0xE7] = 16;
+			memset(info + 0xEA, ' ', 9);
+			memset(info + 0xF5, ' ', 8);
+		}
+		return image;
+	}
 	uint8_t* const image = calloc(1, BLANK_SIZE);
 	if (!image) {
 		return NULL;
@@ -1015,8 +1035,9 @@ static uint8_t* blankDisk(void) {
 static bool openDisksHere(const struct retro_game_info* game) {
 	uint8_t* const blank = blankDisk();
 	struct DisksGame const how = {
-		.extensions = "dsk|ipf", .cylinders = spec.drives.cylinders, .heads = 1, .turns = true, .insert = insertDisk,
-		.blank = blank, .blankSize = blank ? BLANK_SIZE : 0,
+		.extensions = isBeta ? "trd|scl" : "dsk|ipf|trd|scl", .cylinders = isBeta ? spec.betaDrives.cylinders : spec.drives.cylinders,
+		.heads = isBeta ? 2 : 1, .turns = !isBeta, .insert = insertDisk,
+		.blank = blank, .blankSize = !blank ? 0 : isBeta ? TRD_SIZE : BLANK_SIZE,
 	};
 	bool const good = disksOpen(environ_cb, log_cb, game, &how);
 	free(blank);
@@ -1029,8 +1050,16 @@ static bool openDisks(const struct retro_game_info* game) {
 	int computer = optionChoice(environ_cb, "arq_z80_computer", computers, 3, COMPUTER_UNKNOWN);
 	computer = computer == COMPUTER_UNKNOWN ? (int) computerOfPath(game->path ? game->path : "") : computer;
 	isCpc = computer == COMPUTER_CPC;
+	isBeta = false;
 	if (!openDisksHere(game)) {
 		return false;
+	}
+	if (diskIn && arqDiskKind(diskIn) == ARQ_DISK_TRD) {
+		// Again, for the Beta Disk's drive
+		disksClose();
+		isCpc = false;
+		isBeta = true;
+		return openDisksHere(game);
 	}
 	if (computer == COMPUTER_UNKNOWN && diskIn && computerOfDisk(diskIn, diskSide) == COMPUTER_CPC) {
 		// Again, with its own blank disk
@@ -1158,14 +1187,17 @@ bool retro_load_game(const struct retro_game_info* game) {
 	static const struct OptionChoice models[] = {
 		{ "auto", -1 }, { "16k", SPEC_16K }, { "48k", SPEC_48K }, { "128k", SPEC_128K }, { "plus2", SPEC_PLUS2 },
 		{ "plus2a", SPEC_PLUS2A }, { "plus3", SPEC_PLUS3 }, { "tc2048", SPEC_TC2048 }, { "tc2068", SPEC_TC2068 }, { "ts2068", SPEC_TS2068 },
+		{ "pentagon", SPEC_PENTAGON },
 	};
-	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 10, -1);
+	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 11, -1);
 	int best = SPEC_128K;
 	gameIsTape = gameIsDisk = gameIsCartridge = gameIsDock = gameIsPlus = false;
 	specInsertDock(NULL, 0);
 	spec.drives.heads[0] = 1;
 	spec.drives.cylinders = 42;
 	spec.drives.clock = 4000000;
+	spec.betaDrives = (struct Wd179xDrives) { .heads = { 2, 0 }, .cylinders = 84, .kind = WD179X_2793, .alwaysReady = true };
+	isBeta = false;
 	cpc.drives.heads[0] = 1;
 	cpc.drives.cylinders = 42;
 	cpc.drives.clock = 4000000;
@@ -1183,6 +1215,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 			retro_unload_game();
 			return false;
 		}
+		best = isBeta ? SPEC_PENTAGON : best;
 	} else if (game) {
 		char name[1024];
 		bool with48k;
@@ -1202,10 +1235,12 @@ bool retro_load_game(const struct retro_game_info* game) {
 			best = SPEC_48K;
 		} else if (arqHasExtension(name, "z80") || arqHasExtension(name, "sna")) {
 			best = specSnapshotModel(gameData, gameSize);
-		} else if (arqHasExtension(name, "dsk") || arqHasExtension(name, "ipf")) {
+			// Without a Pentagon's ROMs a 128K runs what uses only its memory and sound
+			best = best == SPEC_PENTAGON && !(findRom(0x124AD9E0, 0x4000, spec.rom[0]) && findRom(0x10751ABA, 0x4000, spec.rom[2])) ? SPEC_128K : best;
+		} else if (arqHasExtension(name, "dsk") || arqHasExtension(name, "ipf") || arqHasExtension(name, "trd") || arqHasExtension(name, "scl")) {
 			gameIsDisk = true;
 			gameIn48 = false;
-			best = openDisks(game) ? SPEC_PLUS3 : -1;
+			best = !openDisks(game) ? -1 : isBeta ? SPEC_PENTAGON : SPEC_PLUS3;
 		} else if (!optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc") &&
 			!arqHasExtension(name, "tap") && !arqHasExtension(name, "cdt") && (best = zx81InsertTape(gameData, gameSize, name)) >= 0) {
 			isZx81 = true;
@@ -1221,7 +1256,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 			return false;
 		}
 	}
-	// Only a +3 has a disk drive. A snapshot of a 128K's memory doesn't fit in a 48K, nor the other way round
+	// Only a +3 and a Pentagon have a disk drive, each its own kind. A snapshot of a 128K's memory doesn't fit in a 48K, nor the other way round
 	model = wanted >= 0 && !gameIsDisk && (gameIsTape || !game || gameIsDock || specHas128((unsigned) wanted) == specHas128((unsigned) best)) ? (unsigned) wanted : (unsigned) best;
 	model = gameIsDock && !specHasDock(model) ? SPEC_TS2068 : model;
 	static const struct OptionChoice cpcModels[] = { { "464", CPC_464 }, { "664", CPC_664 }, { "6128", CPC_6128 },

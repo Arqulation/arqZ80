@@ -29,11 +29,13 @@ static const struct Timing timings[SPEC_MODELS] = {
 	[SPEC_TC2048] = { 3500000, 224, 312, 14335, 32 },
 	[SPEC_TC2068] = { 3500000, 224, 312, 14335, 32 },
 	[SPEC_TS2068] = { 3528000, 224, 262, 9168, 32 },
+	// (Its first dot is 80 lines and 68 T-states after its interrupt starts)
+	[SPEC_PENTAGON] = { 3500000, 224, 320, 17987, 36 },
 };
 
 static struct Timing t;
 static uint32_t frameClocks;
-static bool has128, plus3, hasAy, hasScld, hasDock;
+static bool has128, plus3, hasAy, hasScld, hasDock, hasBeta;
 
 unsigned specRoms(unsigned model, uint32_t crcs[4]) {
 	static const uint32_t roms[SPEC_MODELS][4] = {
@@ -42,9 +44,10 @@ unsigned specRoms(unsigned model, uint32_t crcs[4]) {
 		[SPEC_PLUS2A] = { 0x17373DA2, 0xF1D1D99E, 0x3DBF351D, 0x04448EAA },
 		[SPEC_PLUS3] = { 0x17373DA2, 0xF1D1D99E, 0x3DBF351D, 0x04448EAA },
 		[SPEC_TC2048] = { 0xF1B5FA67 }, [SPEC_TC2068] = { 0xBF44EC3F, 0xAE16233A }, [SPEC_TS2068] = { 0xBF44EC3F, 0xAE16233A },
+		[SPEC_PENTAGON] = { 0x124AD9E0, 0xB96A36BE, 0x10751ABA },
 	};
 	memcpy(crcs, roms[model], sizeof(roms[model]));
-	return specHasPlus3(model) ? 4 : specHas128(model) || specHasDock(model) ? 2 : 1;
+	return specHasPlus3(model) ? 4 : specHasBeta(model) ? 3 : specHas128(model) || specHasDock(model) ? 2 : 1;
 }
 
 uint32_t specHz(unsigned model) {
@@ -56,7 +59,11 @@ uint32_t specFrameClocks(unsigned model) {
 }
 
 bool specHas128(unsigned model) {
-	return model >= SPEC_128K && model <= SPEC_PLUS3;
+	return (model >= SPEC_128K && model <= SPEC_PLUS3) || model == SPEC_PENTAGON;
+}
+
+bool specHasBeta(unsigned model) {
+	return model == SPEC_PENTAGON;
 }
 
 bool specHasPlus3(unsigned model) {
@@ -74,7 +81,7 @@ bool specHasAy(unsigned model) {
 // --- Memory ---
 
 // The longest instruction runs well under this many T-states past a frame's end, its delays included
-enum { OVERRUN = 512, FRAME_MOST = 228 * 312 };
+enum { OVERRUN = 512, FRAME_MOST = 224 * 320 };
 
 static uint8_t delays[FRAME_MOST + OVERRUN];  // how long the ULA holds an access that starts at each T-state
 static uint8_t* readable[8];     // by 8K, as the Timex 2068s page it
@@ -97,6 +104,7 @@ static void map(void) {
 	colourByLine = M.scld & 2;
 	unsigned const top = has128 ? M.paging & 7 : 0;
 	uint8_t* banks[4] = { spec.rom[has128 ? (M.paging >> 4 & 1) | (plus3 ? M.paging3 >> 1 & 2 : 0) : 0], M.ram[5], M.ram[2], M.ram[top] };
+	banks[0] = M.trdos ? spec.rom[2] : banks[0];
 	bool const allRam = plus3 && (M.paging3 & 1);
 	if (allRam) {
 		// Memory everywhere, for CP/M
@@ -110,7 +118,7 @@ static void map(void) {
 		readable[i * 2] = banks[i], readable[i * 2 + 1] = banks[i] + 0x2000;
 		writable[i * 2] = isRam ? banks[i] : nowhere, writable[i * 2 + 1] = isRam ? banks[i] + 0x2000 : nowhere;
 		// The ULA shares the 48K's lower 16K and the 128K's odd banks with the CPU, the +3's gate array its upper four
-		delayed[i * 2] = delayed[i * 2 + 1] = plus3 ? banks[i] >= M.ram[4] && banks[i] <= M.ram[7] : i == 1 || (i == 3 && has128 && (top & 1));
+		delayed[i * 2] = delayed[i * 2 + 1] = plus3 ? banks[i] >= M.ram[4] && banks[i] <= M.ram[7] : !hasBeta && (i == 1 || (i == 3 && has128 && (top & 1)));
 	}
 	screen = M.ram[has128 && (M.paging & 8) ? 7 : 5];
 	for (unsigned i = 0; i < 4; i++) {
@@ -497,6 +505,11 @@ static void diskTo(uint32_t clock) {
 	uint64_t const time = (uint64_t) (clock - M.diskClock) * 1000000000 + M.diskRest;
 	M.diskClock = clock;
 	M.diskRest = (uint32_t) (time % t.hz);
+	if (hasBeta) {
+		wd179xRun(&M.beta, &spec.betaDrives, (uint32_t) (time / t.hz));
+		wd179xMotor(&M.beta, M.beta.head);
+		return;
+	}
 	upd765Run(&M.disk, &spec.drives, (uint32_t) (time / t.hz));
 }
 
@@ -504,7 +517,46 @@ void specInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side) {
 	drive &= 1;
 	spec.drives.disk[drive] = disk;
 	spec.drives.side[drive] = side & 1;
+	spec.betaDrives.disk[drive] = disk;
 	upd765Changed(&M.disk, &spec.drives);
+	wd179xChanged(&M.beta);
+}
+
+// The Beta Disk's ports, there only while its ROM is: the controller's four, and one of its own. The chip's head-load
+// pin turns the motor, and says the drive is ready.
+static uint8_t betaRead(uint16_t port, uint32_t clock) {
+	diskTo(clock);
+	if (port & 0x80) {
+		return (uint8_t) (0x3F | (wd179xDrq(&M.beta) ? 0x40 : 0) | (wd179xIntrq(&M.beta) ? 0x80 : 0));
+	}
+	return wd179xRead(&M.beta, &spec.betaDrives, port >> 5 & 3);
+}
+
+static void betaWrite(uint16_t port, uint8_t value, uint32_t clock) {
+	diskTo(clock);
+	if (port & 0x80) {
+		wd179xSelect(&M.beta, value & 3, value & 0x10 ? 0 : 1);
+		if (!(value & 4)) {
+			wd179xReset(&M.beta, &spec.betaDrives);
+		}
+	} else {
+		wd179xWrite(&M.beta, &spec.betaDrives, port >> 5 & 3, value);
+	}
+	wd179xMotor(&M.beta, M.beta.head);
+}
+
+// TR-DOS's ROM comes in when the 48 BASIC's would run at 3Dxx, and goes when anything runs outside the ROM
+static inline void betaPage(void) {
+	bool const in = M.trdos ? M.cpu.pc < 0x4000 : M.cpu.pc >> 8 == 0x3D && (M.paging & 0x10);
+	if (in != M.trdos) {
+		M.trdos = in;
+		map();
+	}
+}
+
+void specPageTrdos(bool in) {
+	M.trdos = in && hasBeta;
+	map();
 }
 
 // --- Ports ---
@@ -578,6 +630,9 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 		}
 		return (uint8_t) (0xA0 | keyboard(port >> 8) | ear << 6);
 	}
+	if (M.trdos && ((port & 0x83) == 3 || (port & 0x83) == 0x83)) {
+		return betaRead(port, clock);
+	}
 	if (spec.hasKempston && !(port & 0xE0)) {
 		return spec.kempston;
 	}
@@ -594,7 +649,7 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 		}
 		return 0xFF;
 	}
-	if (hasScld) {
+	if (hasScld || hasBeta) {
 		return 0xFF;
 	}
 	uint8_t const value = floatingBus(clock);
@@ -644,6 +699,10 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 		}
 	}
 	if (!has128) {
+		return;
+	}
+	if (M.trdos && (port & 3) == 3) {
+		betaWrite(port, value, clock);
 		return;
 	}
 	if (plus3 && (port & 0xF002) == 0x1000) {
@@ -781,7 +840,7 @@ static uint8_t peek(uint16_t address) {
 
 static bool loadBlock(void) {
 	const struct ArqTape* const file = spec.tapeFile;
-	if (M.tapePlaying || !file || (has128 && !(M.paging & 0x10)) || (plus3 && (M.paging3 & 5) != 4) || readable[0][M.cpu.pc] != 0xCD) {
+	if (M.tapePlaying || !file || M.trdos || (has128 && !(M.paging & 0x10)) || (plus3 && (M.paging3 & 5) != 4) || readable[0][M.cpu.pc] != 0xCD) {
 		return false;
 	}
 	uint32_t const block = arqTapePlays(file, M.tape.block);
@@ -862,18 +921,48 @@ static const uint8_t typed128[][2] = { { SPEC_ENTER, NO_KEY } };
 
 // Whether the 128's menu is what keys would be typed at now
 static bool atMenu(void) {
-	return has128 && !(M.paging & 0x10);
+	return has128 && !(M.paging & 0x10) && !M.trdos;
 }
 
 // How many keys are typed, and the nth of them from 1. A program's name goes in +3 BASIC, the menu's second line.
 static const char loadWord[] = "LOAD \"";
+// The Pentagon's TR-DOS is the menu's fifth line: four downs and ENTER. Its own prompt takes RUN and the program's name, and tells small letters
+// from capitals.
+enum { AT_TRDOS = 2, TRDOS_KEYS = 5 };
+
+bool specCharKey(char c, uint8_t key[2]) {
+	static const char plain[] = "\1zxcvasdfgqwert1234509876poiuy\1lkjh \1mnb";    // by SpecKey
+	static const char symbols[] = "\1:\1?/\1\1\1\1\1\1\1\1<>!@#$%_)('&\";\1\1\1\1=+-^\1\1.,*";
+	char const small = c >= 'A' && c <= 'Z' ? (char) (c + 32) : c;
+	const char* const at = c > 1 ? strchr(plain, small) : NULL;
+	const char* const symbol = c > 1 ? strchr(symbols, c) : NULL;
+	key[0] = (uint8_t) (at ? at - plain : symbol ? symbol - symbols : SPEC_SPACE);
+	key[1] = at ? (small != c ? SPEC_CAPS : NO_KEY) : symbol ? SPEC_SYMBOL : NO_KEY;
+	return at || symbol;
+}
 
 static unsigned typedKeys(void) {
+	if (M.typingAtMenu == AT_TRDOS) {
+		return TRDOS_KEYS + (spec.program[0] ? 2 + (unsigned) strlen(spec.program) + 2 : 0);
+	}
 	return spec.program[0] ? 2 + (unsigned) (sizeof(loadWord) - 1 + strlen(spec.program)) + 2 : M.typingAtMenu ? 1 : 4;
 }
 
 static void typedKey(unsigned n, uint8_t key[2]) {
 	key[1] = NO_KEY;
+	if (M.typingAtMenu == AT_TRDOS) {
+		unsigned const at = n - TRDOS_KEYS - 1, length = (unsigned) strlen(spec.program);  // from 0, its RUN
+		if (n < TRDOS_KEYS) {
+			key[0] = SPEC_6, key[1] = SPEC_CAPS;
+		} else if (n == TRDOS_KEYS || at == length + 3) {
+			key[0] = SPEC_ENTER;
+		} else if (!at) {
+			key[0] = SPEC_R;
+		} else {
+			specCharKey(at == 1 || at == length + 2 ? '"' : spec.program[at - 2], key);
+		}
+		return;
+	}
 	if (!spec.program[0]) {
 		memcpy(key, M.typingAtMenu ? typed128[0] : typed48[(n - 1) & 3], 2);
 		return;
@@ -909,6 +998,10 @@ void specLoadTape(bool in48) {
 	M.typingAtMenu = atMenu();
 	// The RAM test and the start of BASIC take about a second and a half, and the +3 looks for its drives after that
 	// (the 2068s look for a cartridge first, and the 60 Hz one has shorter frames)
+	if (hasBeta && spec.betaDrives.disk[0]) {
+		specTrdosProgram(spec.betaDrives.disk[0], spec.program);
+		M.typingAtMenu = AT_TRDOS;
+	}
 	M.typingFrames = hasDock ? 160 : !atMenu() ? 100 : plus3 ? 300 : 130;
 }
 
@@ -942,7 +1035,8 @@ static void type(void) {
 		M.keysOff = TYPED_KEYS_OFF;
 	} else {
 		// +3 BASIC takes a moment to come up
-		M.typingFrames = spec.program[0] && M.typing == 3 ? 60 : 2 * KEY_FRAMES;
+		// (and TR-DOS more, looking for its drives)
+		M.typingFrames = M.typingAtMenu == AT_TRDOS ? (M.typing == TRDOS_KEYS + 1 ? 340 : 2 * KEY_FRAMES) : spec.program[0] && M.typing == 3 ? 60 : 2 * KEY_FRAMES;
 	}
 }
 
@@ -954,14 +1048,15 @@ static void setUp(unsigned model) {
 	has128 = specHas128(model);
 	plus3 = specHasPlus3(model);
 	hasAy = specHasAy(model);
-	hasScld = model >= SPEC_TC2048;
+	hasScld = model >= SPEC_TC2048 && model <= SPEC_TS2068;
+	hasBeta = specHasBeta(model);
 	hasDock = specHasDock(model);
 	loaderAt = hasDock ? LD_START_2068 : LD_START;
 	memset(nothing, 0xFF, sizeof(nothing));
 	static const uint8_t patterns[2][8] = { { 6, 5, 4, 3, 2, 1, 0, 0 }, { 1, 0, 7, 6, 5, 4, 3, 2 } };
 	const uint8_t* const pattern = patterns[plus3];
 	memset(delays, 0, sizeof(delays));
-	for (unsigned line = 0; line < SPEC_SCREEN_HEIGHT; line++) {
+	for (unsigned line = 0; line < SPEC_SCREEN_HEIGHT && !hasBeta; line++) {
 		for (unsigned i = 0; i < 128; i++) {
 			delays[t.delays + (plus3 ? 4 : 0) + line * t.line + i] = pattern[i & 7];
 		}
@@ -994,6 +1089,8 @@ void specPower(unsigned model) {
 	// The disk is somewhere in its turn when the power comes on. Not at its start, in step with the picture: programs
 	// that page memory or copy over the ROM's variables with interrupts on would then always have one at the same wrong moment.
 	M.disk.angle = 110000000;
+	M.beta.angle = M.disk.angle;
+	wd179xReset(&M.beta, &spec.betaDrives);
 	startFrame();
 }
 
@@ -1002,6 +1099,8 @@ void specReset(void) {
 	M.paging = 0;
 	M.paging3 = 0;
 	M.scld = M.chunks = 0;
+	M.trdos = 0;
+	wd179xReset(&M.beta, &spec.betaDrives);
 	upd765Motor(&M.disk, false);
 	upd765Reset(&M.disk);
 	M.typing = 0;
@@ -1022,6 +1121,9 @@ void specRunFrame(void) {
 		}
 		if (atLoader() && spec.instantLoad && loadBlock()) {
 			continue;
+		}
+		if (hasBeta) {
+			betaPage();
 		}
 		z80Instruction();
 	}
@@ -1067,6 +1169,8 @@ bool specLoaded(unsigned model) {
 	M.diskClock = M.diskClock > M.clock ? M.clock : M.diskClock;
 	M.diskRest %= t.hz;
 	upd765Loaded(&M.disk, &spec.drives);
+	wd179xLoaded(&M.beta, &spec.betaDrives);
+	M.trdos = M.trdos && specHasBeta(model);
 	arqTapeLoaded(spec.tapeFile, &M.tape);
 	M.tapeLevel &= 1;
 	M.tapePlaying = M.tapePlaying && spec.tapeFile;

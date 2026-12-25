@@ -70,6 +70,7 @@ static bool roms(const char* folder, unsigned model) {
 		{ "48.rom", NULL }, { "48.rom", NULL }, { "128-0.rom", "128-1.rom" }, { "plus2-0.rom", "plus2-1.rom" },
 		{ "plus3-0.rom", "plus3-1.rom", "plus3-2.rom", "plus3-3.rom" }, { "plus3-0.rom", "plus3-1.rom", "plus3-2.rom", "plus3-3.rom" },
 		{ "tc2048.rom", NULL }, { "tc2068-0.rom", "tc2068-1.rom" }, { "tc2068-0.rom", "tc2068-1.rom" },
+		{ "128p-0.rom", "128p-1.rom", "trdos.rom" },
 	};
 	for (int i = 0; i < 4 && names[model][i]; i++) {
 		char path[4096];
@@ -138,11 +139,11 @@ int main(int argc, char** argv) {
 		const char* const dot = strrchr(path, '.');
 		bool const isTape = data && dot && (!strcasecmp(dot, ".tap") || !strcasecmp(dot, ".tzx"));
 		struct ArqTape* const tape = isTape ? arqTapeOpen(data, size) : NULL;
-		bool const isDisk = data && dot && (!strcasecmp(dot, ".dsk") || !strcasecmp(dot, ".ipf"));
+		bool const isDisk = data && dot && (!strcasecmp(dot, ".dsk") || !strcasecmp(dot, ".ipf") || !strcasecmp(dot, ".trd") || !strcasecmp(dot, ".scl"));
 		struct ArqDisk* const disk = isDisk ? arqDiskOpen(data, size) : NULL;
 		bool const isDock = data && dot && (!strcasecmp(dot, ".dck") || !strcasecmp(dot, ".bin"));
 		specInsertDock(NULL, 0);
-		int model = isDock ? (specInsertDock(data, size) ? SPEC_TS2068 : -1) : isDisk ? (disk ? SPEC_PLUS3 : -1) : tape ? (int) specTapeModel(tape, slash ? slash + 1 : path) : data && !isTape ? specSnapshotModel(data, size) : -1;
+		int model = isDock ? (specInsertDock(data, size) ? SPEC_TS2068 : -1) : isDisk ? (!disk ? -1 : arqDiskKind(disk) == ARQ_DISK_TRD ? SPEC_PENTAGON : SPEC_PLUS3) : tape ? (int) specTapeModel(tape, slash ? slash + 1 : path) : data && !isTape ? specSnapshotModel(data, size) : -1;
 		if (model < 0) {
 			printf("%d\tBAD\t%s\n", n, path);
 			free(data);
@@ -153,6 +154,7 @@ int main(int argc, char** argv) {
 		if (!roms(argv[1], (unsigned) model)) {
 			return 2;
 		}
+		spec.betaDrives = (struct Wd179xDrives) { .disk = { spec.betaDrives.disk[0] }, .heads = { 2, 0 }, .cylinders = 84, .kind = WD179X_2793, .alwaysReady = true };
 		specPower((unsigned) model);
 		struct ArqTape* const previous = spec.tapeFile;
 		specInsertTape(tape);
@@ -254,7 +256,7 @@ int main(int argc, char** argv) {
 			snprintf(name, sizeof(name), "%d-keys", n);
 			shot(shots, name);
 		}
-		static const char* const models[SPEC_MODELS] = { "16K", "48K", "128K", "+2", "+2A", "+3", "TC2048", "TC2068", "TS2068" };
+		static const char* const models[SPEC_MODELS] = { "16K", "48K", "128K", "+2", "+2A", "+3", "TC2048", "TC2068", "TS2068", "Pentagon" };
 		printf("%d\t%s\t%08x\t%08x\tmoved=%d\t%s\ttape=%u/%u\tfps=%.0f\t%s%s\n", n, models[model], end, soundHash, moved,
 			pressed != alone[0] ? "answers" : "deaf", tapeAt, tape ? tape->count : 0, frames / seconds,
 			!checking ? "" : again[0] == alone[0] && again[1] == alone[1] ? "same " : "STATE DIFFERS ", slash ? slash + 1 : path);

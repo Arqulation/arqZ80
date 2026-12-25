@@ -11,3 +11,5 @@ enum { DISK_SECTOR = 512 };
 
 // The 512-byte sector with the nth number up from the track's lowest, that number in *first; false when it isn't there
 bool diskSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nth, uint8_t out[DISK_SECTOR], unsigned* first);
+// The same for one of 256 bytes, as TR-DOS's are
+bool diskSmallSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nth, uint8_t out[DISK_SECTOR / 2], unsigned* first);

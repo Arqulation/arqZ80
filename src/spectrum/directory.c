@@ -101,3 +101,41 @@ bool specDiskProgram(struct ArqDisk* disk, unsigned side, char name[13]) {
 	}
 	return name[0] != 0;
 }
+
+bool specTrdosProgram(struct ArqDisk* disk, char name[13]) {
+	enum { SMALL = SECTOR / 2, ENTRY = 16, NAME = 8 };
+	name[0] = 0;
+	for (unsigned s = 0; s < 8; s++) {
+		uint8_t entries[SMALL];
+		unsigned first;
+		if (!diskSmallSector(disk, 0, 0, s, entries, &first)) {
+			break;
+		}
+		for (const uint8_t* e = entries; e < entries + SMALL; e += ENTRY) {
+			if (!e[0]) {
+				return name[0] != 0;
+			}
+			if (e[0] == 1 || e[NAME] != 'B') {
+				continue;  // deleted, or not a BASIC program
+			}
+			if (!memcmp(e, "boot    ", NAME)) {
+				strcpy(name, "boot");
+				return true;
+			}
+			unsigned length = NAME;
+			while (length && e[length - 1] == ' ') {
+				length--;
+			}
+			bool typed = length > 0 && !name[0];
+			for (unsigned i = 0; i < length && typed; i++) {
+				uint8_t key[2];
+				typed = e[i] != '"' && specCharKey((char) e[i], key);
+			}
+			if (typed) {
+				memcpy(name, e, length);
+				name[length] = 0;
+			}
+		}
+	}
+	return name[0] != 0;
+}

@@ -7,6 +7,7 @@
 #include "ay8910.h"
 #include "tape.h"
 #include "upd765.h"
+#include "wd179x.h"
 
 // The Sinclair ZX Spectrum. Written from its service manuals and the hardware measurements on
 // worldofspectrum.org/faq/reference (48kreference.htm, 128kreference.htm).
@@ -18,8 +19,9 @@ enum { SPEC_WIDTH = 352, SPEC_HEIGHT = 288, SPEC_BORDER = 48, SPEC_SCREEN_WIDTH 
 enum { SPEC_RATE = 48000, SPEC_SOUND_MOST = 1100 };
 
 // The Timex machines are Spectrums with a video chip (the SCLD) of more modes; the 2068s also have an AY, joystick
-// ports and a dock for cartridges. The TS2068 is the American one, at 60 Hz.
-enum SpecModel { SPEC_16K, SPEC_48K, SPEC_128K, SPEC_PLUS2, SPEC_PLUS2A, SPEC_PLUS3, SPEC_TC2048, SPEC_TC2068, SPEC_TS2068, SPEC_MODELS };
+// ports and a dock for cartridges. The TS2068 is the American one, at 60 Hz. The Pentagon is a Russian 128K whose video
+// chip never holds up the CPU, with a Beta Disk drive and its TR-DOS ROM built in.
+enum SpecModel { SPEC_16K, SPEC_48K, SPEC_128K, SPEC_PLUS2, SPEC_PLUS2A, SPEC_PLUS3, SPEC_TC2048, SPEC_TC2068, SPEC_TS2068, SPEC_PENTAGON, SPEC_MODELS };
 
 // A key: its half row (the address line that reads it, 0 for A8) times 5, and its bit there.
 enum SpecKey {
@@ -73,6 +75,9 @@ struct SpecState {
 	// The +3's disk controller, run up to diskClock and a part of a T-state
 	struct Upd765 disk;
 	uint32_t diskClock, diskRest;
+	// The Pentagon's disk controller, run by the same clocks, and whether TR-DOS's ROM and its ports are paged in
+	struct Wd179x beta;
+	uint8_t trdos;
 	uint8_t ram[8][0x4000];
 };
 
@@ -82,6 +87,7 @@ struct Spec {
 	uint8_t rom[4][0x4000];
 	struct ArqTape* tapeFile;
 	struct Upd765Drives drives;
+	struct Wd179xDrives betaDrives;
 	char program[13];        // what specLoadTape loads from the disk by name; empty when the disk starts by itself
 	uint8_t keys[8];         // the keys held, a byte a half row (bits 0 to 4), 1 held
 	uint8_t kempston;        // the joystick's bits
@@ -111,6 +117,7 @@ unsigned specRoms(unsigned model, uint32_t crcs[4]);
 uint32_t specHz(unsigned model);
 uint32_t specFrameClocks(unsigned model);
 bool specHas128(unsigned model);
+bool specHasBeta(unsigned model);    // the Pentagon's disk drive
 bool specHasPlus3(unsigned model);   // the +2A's and +3's memory and ports
 bool specHasAy(unsigned model);
 bool specHasDock(unsigned model);
@@ -126,7 +133,7 @@ void specKey(unsigned key);
 void specInsertTape(struct ArqTape* tape);
 // A byte of RAM, for cheats: in a bank, or what's at the address now (-1). NULL for ROM or nothing.
 uint8_t* specRamAt(int bank, uint16_t address);
-// A disk in the +3's drive 0 or 1, with the side that's up, or NULL for none. It stays the caller's: it must be taken out before it's closed.
+// A disk in the +3's or Pentagon's drive 0 or 1, with the side that's up, or NULL for none. It stays the caller's: it must be taken out before it's closed.
 void specInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side);
 // Types what loads a tape, once the machine has started: LOAD "", or the 128's Tape Loader
 // (the +3's Loader, which tries its disk first). in48: a 128 starts in its
@@ -134,6 +141,10 @@ void specInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side);
 // 5B00, which a 48K's games write over. A disk that doesn't start by itself has its program's name typed in
 // +3 BASIC.
 void specLoadTape(bool in48);
+// TR-DOS's ROM in or out, for a snapshot
+void specPageTrdos(bool in);
+// The key a character is typed with, and the shift held with it (FF for none). False for one that has none.
+bool specCharKey(char c, uint8_t key[2]);
 void specPlayTape(bool play);
 void specRewindTape(void);
 
@@ -144,6 +155,8 @@ bool specSnapshot(const uint8_t* data, size_t size);
 
 // The program to load by name from a +3 disk that doesn't start by itself; false for one that does, or has none
 bool specDiskProgram(struct ArqDisk* disk, unsigned side, char name[13]);
+// The same for a TR-DOS disk: the one called boot, else the first
+bool specTrdosProgram(struct ArqDisk* disk, char name[13]);
 
 // The Timex machine a game's path names, in its folders or the file's own: Timex, TC2048, TC2068 or TS2068. Else -1
 int specTimexNamed(const char* path);

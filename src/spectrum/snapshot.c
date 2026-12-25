@@ -19,7 +19,8 @@ static bool isSna(size_t size) {
 
 int specSnapshotModel(const uint8_t* d, size_t size) {
 	if (isSna(size)) {
-		return size == SNA_48K ? SPEC_48K : SPEC_128K;
+		// (Only one made with TR-DOS's ROM paged in needs a Pentagon)
+		return size == SNA_48K ? SPEC_48K : d[SNA_48K + 3] == 1 ? SPEC_PENTAGON : SPEC_128K;
 	}
 	if (size < 31) {
 		return -1;
@@ -41,8 +42,7 @@ int specSnapshotModel(const uint8_t* d, size_t size) {
 	case 12: return SPEC_PLUS2;
 	case 7: case 8: return modified ? SPEC_PLUS2A : SPEC_PLUS3;
 	case 13: return SPEC_PLUS2A;
-	// The Pentagon isn't here: a 128K runs what uses only its memory and sound
-	case 9: return SPEC_128K;
+	case 9: return SPEC_PENTAGON;
 	default: return -1;
 	}
 }
@@ -103,6 +103,7 @@ static bool loadSna(const uint8_t* d, size_t size) {
 		c->pc = le16(p);
 		unsigned const top = p[2] & 7;
 		specPage(p[2]);
+		specPageTrdos(p[3] == 1);
 		memcpy(spec.m.ram[top], ram + 0x8000, 0x4000);
 		p += 4;
 		for (unsigned bank = 0; bank < 8 && p + 0x4000 <= d + size; bank++) {

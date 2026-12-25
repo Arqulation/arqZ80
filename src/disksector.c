@@ -12,7 +12,7 @@ static unsigned cellByte(const struct ArqDiskTrack* t, uint32_t cell) {
 	return v;
 }
 
-bool diskSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nth, uint8_t out[DISK_SECTOR], unsigned* first) {
+static bool sector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nth, uint8_t* out, unsigned size, unsigned* first) {
 	const struct ArqDiskTrack* const t = arqDiskTrack(disk, track, side);
 	uint32_t fields[64];
 	unsigned ids[64], count = 0, lowest = 256;
@@ -27,7 +27,7 @@ bool diskSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nt
 		}
 		unsigned const mark = cellByte(t, k + 1);
 		if (mark == 0xFE) {
-			id = cellByte(t, k + 1 + 4 * 16) == 2 ? (int) cellByte(t, k + 1 + 3 * 16) : -1;
+			id = 128u << (cellByte(t, k + 1 + 4 * 16) & 3) == size ? (int) cellByte(t, k + 1 + 3 * 16) : -1;
 		} else if ((mark == 0xFB || mark == 0xF8) && id >= 0) {
 			fields[count] = k + 1 + 16;
 			ids[count++] = (unsigned) id;
@@ -37,7 +37,7 @@ bool diskSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nt
 	}
 	for (unsigned i = 0; i < count; i++) {
 		if (ids[i] == lowest + nth) {
-			for (unsigned b = 0; b < DISK_SECTOR; b++) {
+			for (unsigned b = 0; b < size; b++) {
 				out[b] = (uint8_t) cellByte(t, fields[i] + 16 * b);
 			}
 			*first = lowest;
@@ -45,4 +45,12 @@ bool diskSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nt
 		}
 	}
 	return false;
+}
+
+bool diskSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nth, uint8_t out[DISK_SECTOR], unsigned* first) {
+	return sector(disk, side, track, nth, out, DISK_SECTOR, first);
+}
+
+bool diskSmallSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nth, uint8_t out[DISK_SECTOR / 2], unsigned* first) {
+	return sector(disk, side, track, nth, out, DISK_SECTOR / 2, first);
 }

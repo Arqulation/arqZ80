@@ -19,6 +19,7 @@ set(CORE_SOURCES
 	src/cpc/start.c
 	src/zx81/zx81.c
 	src/zx81/tape.c
+	src/x1/x1.c
 	src/disksector.c
 	src/computer.c
 	src/cheats.c
@@ -62,6 +63,8 @@ add_executable(cpcrun tests/cpcrun.c)
 target_link_libraries(cpcrun arq_z80 m)
 add_executable(zx81run tests/zx81run.c)
 target_link_libraries(zx81run arq_z80 m)
+add_executable(x1run tests/x1run.c)
+target_link_libraries(x1run arq_z80 m)
 add_executable(cheatstest tests/cheatstest.c)
 target_link_libraries(cheatstest arq_z80)
 add_executable(whichtest tests/whichtest.c)

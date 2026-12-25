@@ -1,0 +1,94 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include "z80.h"
+#include "ay8910.h"
+#include "mc6845.h"
+#include "wd179x.h"
+#include "resample.h"
+
+// Sharp's X1 (1982): its video memory, characters and every chip are at the Z80's ports, all 64K of them. A second processor (the
+// "sub CPU") has the keyboard, the clock and the cassette deck, and talks to the Z80 a byte at a time.
+//
+// One clock counts the CPU's T-states, 4 to a microsecond, from the frame's start. The 6845 runs from the picture's own crystal
+// (42.954545 MHz), and a frame from one of its vertical syncs to the next.
+
+enum { X1_WIDTH = 640, X1_HEIGHT = 200 };
+enum { X1_HZ = 4000000, X1_SOUND_MOST = 1200 };
+
+// A key: the byte the sub CPU sends for it alone, up to 7F, and the ones past them
+enum X1Key {
+	X1_BREAK = 0x03, X1_DEL = 0x08, X1_TAB = 0x09, X1_HOME = 0x0B, X1_RETURN = 0x0D, X1_ESC = 0x1B, X1_RIGHT, X1_LEFT, X1_UP, X1_DOWN,
+	X1_SPACE = ' ',
+	X1_PAD0 = 0x80,          // to X1_PAD0 + 9
+	X1_PAD_MINUS = 0x8A, X1_PAD_PLUS, X1_PAD_TIMES, X1_PAD_DIVIDE, X1_PAD_EQUALS, X1_PAD_DOT, X1_PAD_COMMA, X1_PAD_RETURN,
+	X1_F1 = 0x94, X1_F5 = 0x98,
+	X1_KEYS = 0xA0,
+};
+// The keys that change the others, by their bits in what the sub CPU sends
+enum { X1_CONTROL = 1, X1_SHIFT = 2, X1_KANA = 4, X1_CAPS = 8, X1_GRAPH = 16 };
+// A joystick's bits
+enum { X1_UPWARD = 1, X1_DOWNWARD = 2, X1_LEFTWARD = 4, X1_RIGHTWARD = 8, X1_TRIGGER1 = 32, X1_TRIGGER2 = 64 };
+
+// Everything a save state holds, saved as it stands: nothing in it points outside.
+struct X1State {
+	struct Z80 cpu;
+	uint32_t clock;          // T-states since the frame began
+	uint32_t frames;
+	uint8_t ramOnly;         // the ROM is out of what's read
+	uint8_t several;         // a write to a port goes to more than one colour's memory
+	// The 8255's port C: the tape's output, that mode's switch, and 40 columns
+	uint8_t portC;
+	uint8_t planes[3];       // for each colour a dot of the picture can be (a bit each): its blue, its red and its green
+	uint8_t priority;        // and whether that colour is over the text
+	struct Mc6845 crtc;
+	uint32_t videoClock, videoRest;   // how far it has run, and the part of a character left over
+	uint32_t line;           // of the picture, from its first one shown
+	uint8_t shown;           // some of the frame has been
+	uint8_t second;          // the character before is a wide one: this is its right half
+	uint8_t tall[256];       // for each column: 1 the upper half of a tall character is in this row, 2 the lower
+	struct Ay8910 ay;
+	uint32_t soundClock;     // where the next slot of sound ends
+	struct Resample sound;
+	struct Wd179x disk;
+	uint32_t diskClock;
+	// The sub CPU: the command that's waiting for its bytes, those it sends, and the keyboard
+	uint8_t command, wants, given[8];
+	uint8_t reply[8], replies, sent;
+	uint8_t vector, keyInterrupt;
+	uint8_t key, modifiers;  // the last one held, as X1Key (0 for none)
+	uint16_t keyFrames;      // how long it has been
+	uint8_t deck, television;   // the last commands for the cassette deck and the television, which can be asked for
+	uint8_t text[0x800], attributes[0x800];
+	uint8_t patterns[3][0x800];
+	uint8_t graphics[3][0x4000];
+	uint8_t ram[0x10000];
+};
+
+struct X1 {
+	struct X1State m;
+	// What isn't the machine's own state
+	uint8_t rom[0x1000], font[0x800];
+	struct Wd179xDrives drives;
+	uint8_t keys[X1_KEYS];   // 1 held
+	uint8_t modifiers;       // X1_CONTROL and the others, held or locked
+	uint8_t sticks[2];
+	uint8_t muted;           // bits 0 to 2, the AY's channels
+	bool skipVideo;          // no picture wanted from this frame
+	uint16_t palette[8];     // blue 1, red 2, green 4
+	uint16_t picture[X1_WIDTH * X1_HEIGHT];
+	int16_t samples[X1_SOUND_MOST * 2];
+	int soundFrames;
+};
+
+extern struct X1 x1;
+
+void x1Power(void);
+void x1Reset(void);
+void x1RunFrame(void);
+// A disk in a drive, or NULL. It stays the caller's: it must be taken out before it's closed.
+void x1InsertDisk(unsigned drive, struct ArqDisk* disk);
+// After x1.m is put back from a save state
+void x1Loaded(void);

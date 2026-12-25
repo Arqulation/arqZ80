@@ -1,0 +1,557 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "x1.h"
+
+#include <string.h>
+
+struct X1 x1;
+#define M x1.m
+
+// --- The picture ---
+
+// The 6845's character lasts 8 dots of 42.954545 MHz / 3, or twice that with 40 columns
+enum { VIDEO_HZ = 42954545, WIDE = 0x40, SEVERAL = 0x20 };
+#define CHARACTER (24ull * X1_HZ)
+// Monitors lock to frames about this long, in T-states
+enum { FRAME_LEAST = 50000, FRAME_MOST = 90000 };
+
+static bool frameOver;
+
+static uint8_t mirrored(uint8_t bits, unsigned half) {
+	// A nibble with each dot twice, for a wide character's halves
+	unsigned const nibble = half ? bits & 15 : bits >> 4;
+	unsigned wide = 0;
+	for (unsigned i = 0; i < 4; i++) {
+		wide |= (nibble >> i & 1) * 3u << i * 2;
+	}
+	return (uint8_t) wide;
+}
+
+// The three colours' dots of a character on a line of its row
+static void textDots(unsigned at, unsigned column, unsigned line, uint8_t dots[3]) {
+	uint8_t const attribute = M.attributes[at];
+	unsigned const code = M.text[M.second ? (at - 1) & 0x7FF : at];
+	uint8_t const look = M.second ? M.attributes[(at - 1) & 0x7FF] : attribute;
+	// Tall characters are in two rows, the upper half and then the lower. The line's first column says whether there are any.
+	if (look & 0x40 && M.tall[0]) {
+		line = (line >> 1) + (M.tall[column & 0xFF] & 2 ? 4 : 0);
+	}
+	for (unsigned c = 0; c < 3; c++) {
+		uint8_t bits = line > 7 ? 0 : look & 0x20 ? M.patterns[c][code * 8 + line] : x1.font[code * 8 + line];
+		if (look & 0x80) {
+			bits = mirrored(bits, M.second);
+		}
+		bits = look >> c & 1 ? bits : 0;
+		// Reversed, all the time or now and then
+		dots[c] = (uint8_t) (bits ^ ((look >> 3 & 1) ^ (look >> 4 & 1 & (M.frames >> 4)) ? 0xFF : 0));
+	}
+}
+
+static void draw(const struct Mc6845* c) {
+	unsigned const column = c->column, at = c->ma & 0x7FF;
+	if (!column) {
+		M.second = 0;
+	}
+	if (!c->line) {
+		// Which half of a tall character this row has
+		uint8_t const before = M.tall[column];
+		M.tall[column] = !(M.attributes[at] & 0x40) ? 0 : before == 1 ? 2 : 1;
+	}
+	bool const wide = M.attributes[at] & 0x80 && !M.second;
+	unsigned const across = M.portC & WIDE ? 16 : 8, columns = X1_WIDTH / across;
+	unsigned const margin = c->regs[1] < columns ? (columns - c->regs[1]) / 2 : 0;
+	unsigned const rows = c->regs[6] * (c->regs[9] + 1u), y = M.line + (rows < X1_HEIGHT ? (X1_HEIGHT - rows) / 2 : 0);
+	if (!x1.skipVideo && column + margin < columns && y < X1_HEIGHT) {
+		uint8_t text[3];
+		textDots(at, column, c->line, text);
+		unsigned const from = at | (c->line & 7u) << 11;
+		uint8_t const blue = M.graphics[0][from], red = M.graphics[1][from], green = M.graphics[2][from];
+		uint16_t* to = &x1.picture[y * X1_WIDTH + (column + margin) * across];
+		for (int i = 7; i >= 0; i--) {
+			unsigned const dot = (blue >> i & 1u) | (red >> i & 1u) << 1 | (green >> i & 1u) << 2;
+			unsigned colour = (text[0] >> i & 1u) | (text[1] >> i & 1u) << 1 | (text[2] >> i & 1u) << 2;
+			if (!colour || M.priority >> dot & 1) {
+				colour = (M.planes[0] >> dot & 1u) | (M.planes[1] >> dot & 1u) << 1 | (M.planes[2] >> dot & 1u) << 2;
+			}
+			*to++ = x1.palette[colour];
+			if (across == 16) {
+				*to++ = x1.palette[colour];
+			}
+		}
+	}
+	M.second = wide;
+}
+
+static void videoTo(uint32_t clock) {
+	if (clock <= M.videoClock) {
+		return;
+	}
+	struct Mc6845* const c = &M.crtc;
+	uint64_t have = M.videoRest + (uint64_t) (clock - M.videoClock) * VIDEO_HZ;
+	uint64_t const each = M.portC & WIDE ? 2 * CHARACTER : CHARACTER;
+	while (have >= each) {
+		have -= each;
+		uint8_t const vsync = c->vsync;
+		mc6845Step(c);
+		if (c->de) {
+			M.shown = 1;
+			draw(c);
+			if (c->column + 1 == c->regs[1]) {
+				M.line++;
+			}
+		}
+		if (c->vsync && !vsync && clock >= FRAME_LEAST) {
+			frameOver = true;
+		}
+	}
+	M.videoRest = (uint32_t) have;
+	M.videoClock = clock;
+	frameOver |= clock >= FRAME_MOST;
+}
+
+// --- The sound ---
+
+#define AY8910_NAME(x) x1Ay##x
+#define AY8910_PORT_IN(s, n) ((uint8_t) ~x1.sticks[n])
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "ay8910.inc"
+#pragma GCC diagnostic pop
+
+// The AY has 2 MHz, and steps every 8 of its clocks
+enum { SLOT = 16 };
+static struct ResampleFilter filter;
+
+// GI's data sheet: each step 3 dB
+static int16_t const levels[16] = { 0, 78, 110, 156, 220, 311, 439, 620, 877, 1240, 1754, 2480, 3507, 4960, 7014, 9920 };
+
+static void soundTo(uint32_t clock) {
+	while (M.soundClock <= clock) {
+		uint8_t level[3];
+		x1AyStep(&M.ay, level);
+		int sum = 0;
+		for (int i = 0; i < 3; i++) {
+			sum += x1.muted >> i & 1 ? 0 : levels[level[i]];
+		}
+		int16_t sample[2];
+		if (resampleSlot(&M.sound, &filter, sum >> 1, sum >> 1, sample) && x1.soundFrames < X1_SOUND_MOST) {
+			memcpy(&x1.samples[x1.soundFrames++ * 2], sample, sizeof(sample));
+		}
+		M.soundClock += SLOT;
+	}
+}
+
+// --- The disks ---
+
+static void diskTo(uint32_t clock) {
+	if (clock > M.diskClock) {
+		wd179xRun(&M.disk, &x1.drives, (clock - M.diskClock) * (1000000000 / X1_HZ));
+		M.diskClock = clock;
+	}
+}
+
+void x1InsertDisk(unsigned drive, struct ArqDisk* disk) {
+	x1.drives.disk[drive & 1] = disk;
+	wd179xChanged(&M.disk);
+}
+
+// --- The sub CPU ---
+
+// What a key gives, by the ones held with it
+static uint8_t keyByte(uint8_t key, uint8_t with) {
+	static const char pad[] = "0123456789-+*/=.,\r";
+	if (key >= X1_F1) {
+		return (uint8_t) (0x71 + key - X1_F1 + (with & X1_SHIFT ? 5 : 0));
+	}
+	if (key >= X1_PAD0) {
+		return (uint8_t) pad[key - X1_PAD0];
+	}
+	if (key == X1_DEL && with & X1_SHIFT) {
+		return 0x12;  // INS
+	}
+	if (key == X1_HOME && with & X1_SHIFT) {
+		return 0x0C;  // CLR
+	}
+	bool const letter = key >= 'A' && key <= 'Z';
+	if (with & X1_KANA && key > ' ') {
+		// The Japanese letters, on the keys from , to _ as they're laid out, and the small ones with SHIFT
+		static const uint8_t plain[0x34] = {
+			0xC8, 0xCE, 0xD9, 0xD2, 0xDC, 0xC7, 0xCC, 0xB1, 0xB3, 0xB4, 0xB5, 0xD4, 0xD5, 0xD6, 0xB9, 0xDA, 0, 0, 0, 0,
+			0xDE, 0xC1, 0xBA, 0xBF, 0xBC, 0xB2, 0xCA, 0xB7, 0xB8, 0xC6, 0xCF, 0xC9, 0xD8, 0xD3, 0xD0, 0xD7, 0xBE, 0xC0, 0xBD, 0xC4,
+			0xB6, 0xC5, 0xCB, 0xC3, 0xBB, 0xDD, 0xC2, 0xDF, 0xB0, 0xD1, 0xCD, 0xDB,
+		};
+		static const uint8_t shifted[0x34] = {
+			[0x00] = 0xA4, [0x02] = 0xA1, 0xA5, 0xA6, [0x07] = 0xA7, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, [0x19] = 0xA8, [0x2E] = 0xAF, 0xA2, [0x31] = 0xA3,
+		};
+		unsigned const n = key - 0x2Cu;
+		uint8_t const kana = n >= 0x34 ? 0 : with & X1_SHIFT && shifted[n] ? shifted[n] : plain[n];
+		return kana ? kana : key;
+	}
+	if (with & X1_CONTROL && key >= '@' && key <= '_') {
+		return key & 0x1F;
+	}
+	uint8_t byte = key;
+	if (letter) {
+		byte = !(with & X1_SHIFT) != !(with & X1_CAPS) ? key : key + 0x20;
+	} else if (with & X1_SHIFT) {
+		byte = key == '@' || (key >= '[' && key < 0x5F) ? key + 0x20 : key >= ',' && key <= ';' ? key ^ 0x10 : key;
+	}
+	return with & X1_GRAPH && key > ' ' ? byte | 0x80 : byte;
+}
+
+// The two bytes about the keyboard: what's held with the key (low for held), and the key
+static void keyReply(uint8_t to[2]) {
+	uint8_t const special = M.key >= X1_PAD0;
+	uint8_t const repeats = M.key && M.keyFrames >= 30;
+	to[0] = (uint8_t) ~(M.modifiers | (M.key ? 0x40 : 0) | (special ? 0x80 : 0) | (repeats ? 0x20 : 0));
+	to[1] = M.key ? keyByte(M.key, M.modifiers) : 0;
+}
+
+// The keys games ask for all at once
+static void gameKeys(uint8_t to[3]) {
+	static const uint8_t which[3][8] = {
+		{ 'Q', 'W', 'E', 'A', 'D', 'Z', 'X', 'C' },
+		{ X1_PAD0 + 7, X1_PAD0 + 4, X1_PAD0 + 1, X1_PAD0 + 8, X1_PAD0 + 2, X1_PAD0 + 9, X1_PAD0 + 6, X1_PAD0 + 3 },
+		{ X1_ESC, '1', X1_PAD_MINUS, X1_PAD_PLUS, X1_PAD_TIMES, X1_TAB, X1_SPACE, X1_RETURN },
+	};
+	for (unsigned i = 0; i < 3; i++) {
+		to[i] = 0;
+		for (unsigned b = 0; b < 8; b++) {
+			to[i] = (uint8_t) (to[i] << 1 | (x1.keys[which[i][b]] & 1));
+		}
+	}
+}
+
+static void subReply(const uint8_t* bytes, unsigned count) {
+	memcpy(M.reply, bytes, count);
+	M.replies = (uint8_t) count;
+	M.sent = 0;
+}
+
+static void subDone(void) {
+	uint8_t const c = M.command;
+	if (c == 0xE4) {
+		M.vector = M.given[0];
+		M.keyInterrupt = 0;
+	} else if (c == 0xE9) {
+		M.deck = M.given[0];
+	} else if (c == 0xE7) {
+		M.television = M.given[0];
+	}
+}
+
+static void subWrite(uint8_t value) {
+	if (M.wants) {
+		M.given[M.sent++ & 7] = value;
+		if (!--M.wants) {
+			subDone();
+			M.sent = 0;
+		}
+		return;
+	}
+	M.command = value;
+	M.replies = M.sent = 0;
+	uint8_t out[8] = { 0 };
+	if (value >= 0xD0 && value <= 0xD7) {
+		M.wants = 6;             // one of the deck's and television's eight timers
+	} else if (value >= 0xD8 && value <= 0xDF) {
+		subReply(out, 6);
+	} else {
+		switch (value) {
+		case 0xE3:
+			gameKeys(out);
+			subReply(out, 3);
+			break;
+		case 0xE4: case 0xE7: case 0xE9:   // the keyboard's vector, the television and the deck
+			M.wants = 1;
+			break;
+		case 0xE6:
+			keyReply(out);
+			subReply(out, 2);
+			break;
+		case 0xE8:               // (the ROM sends the television a command and expects it back here)
+			out[0] = M.television;
+			subReply(out, 1);
+			break;
+		case 0xEA:
+			out[0] = M.deck;
+			subReply(out, 1);
+			break;
+		case 0xEB:               // no tape in the deck
+			subReply(out, 1);
+			break;
+		case 0xEC: case 0xEE:    // the date and the time set
+			M.wants = 3;
+			break;
+		case 0xED: {             // 1 January 1987, a Thursday
+			static const uint8_t date[3] = { 0x01, 0x14, 0x87 };
+			subReply(date, 3);
+			break;
+		}
+		case 0xEF: {
+			uint32_t const seconds = M.frames / 62;
+			unsigned const parts[3] = { seconds / 3600 % 24, seconds / 60 % 60, seconds % 60 };
+			for (unsigned i = 0; i < 3; i++) {
+				out[i] = (uint8_t) (parts[i] / 10 << 4 | parts[i] % 10);
+			}
+			subReply(out, 3);
+			break;
+		}
+		default:
+			break;
+		}
+	}
+}
+
+static uint8_t subRead(void) {
+	if (M.sent < M.replies) {
+		return M.reply[M.sent++];
+	}
+	// What it sent last is still there to read, the two bytes about a key by turns
+	return M.replies ? M.reply[M.sent++ % M.replies] : 0xFF;
+}
+
+// Once a frame: a key pressed, let go or held long enough to repeat interrupts, when there's a vector for it
+static void keyboard(void) {
+	uint8_t key = M.key && x1.keys[M.key] ? M.key : 0;
+	for (unsigned i = 1; i < X1_KEYS; i++) {
+		if (x1.keys[i] == 3) {
+			key = (uint8_t) i;   // pressed since the last frame
+		}
+	}
+	for (unsigned i = 1; !key && i < X1_KEYS; i++) {
+		key = x1.keys[i] ? (uint8_t) i : 0;
+	}
+	bool const changed = key != M.key || M.modifiers != x1.modifiers;
+	M.keyFrames = key && key == M.key ? M.keyFrames + 1 : 0;
+	bool const repeats = M.keyFrames >= 30 && !((M.keyFrames - 30) % 4);
+	M.keyFrames = M.keyFrames >= 34 ? 30 : M.keyFrames;
+	M.key = key;
+	M.modifiers = x1.modifiers;
+	if ((changed || repeats) && M.vector) {
+		uint8_t out[2];
+		keyReply(out);
+		subReply(out, 2);
+		M.keyInterrupt = 1;
+	}
+}
+
+// --- Ports ---
+
+// The character the 6845 is at is the one whose patterns the ports reach, and on the line it's at
+static inline unsigned patternAt(void) {
+	return M.text[M.crtc.ma & 0x7FF] * 8 + (M.crtc.line & 7u);
+}
+
+static uint8_t portB(void) {
+	const struct Mc6845* const c = &M.crtc;
+	return (uint8_t) ((c->down ? 0x80 : 0) | (M.sent < M.replies ? 0 : 0x20) | (M.ramOnly ? 0x10 : 0) | (c->vsync ? 4 : 0) | 1);
+}
+
+static uint8_t portRead(uint16_t port, uint32_t clock) {
+	M.several = 0;
+	if (port >= 0x4000) {
+		return M.graphics[(port >> 14) - 1][port & 0x3FFF];
+	}
+	if (port >= 0x2000) {
+		return port & 0x1000 ? M.text[port & 0x7FF] : M.attributes[port & 0x7FF];
+	}
+	if (port >= 0x0FF8 && port <= 0x0FFB) {
+		diskTo(clock);
+		return wd179xRead(&M.disk, &x1.drives, port & 3);
+	}
+	switch (port >> 8) {
+	case 0x14:
+		return x1.font[patternAt()];
+	case 0x15: case 0x16: case 0x17:
+		return M.patterns[(port >> 8) - 0x15][patternAt()];
+	case 0x18:
+		return port & 1 ? mc6845Read(&M.crtc) : 0xFF;
+	case 0x19:
+		return subRead();
+	case 0x1A:
+		return (port & 3) == 1 ? portB() : (port & 3) == 2 ? M.portC : 0xFF;
+	case 0x1B:
+		return x1AyLoad(&M.ay, M.ay.address);
+	default:
+		return 0xFF;
+	}
+}
+
+static void portCWritten(uint8_t value) {
+	// Several colours are written at once from this bit's fall to the next read of any port
+	if (M.portC & SEVERAL && !(value & SEVERAL)) {
+		M.several = 1;
+	}
+	M.portC = value;
+}
+
+static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
+	if (M.several) {
+		// A quarter of the ports for all three, and one for each two
+		unsigned const which = port >> 14;
+		for (unsigned c = 0; c < 3; c++) {
+			if (c + 1 != which) {
+				M.graphics[c][port & 0x3FFF] = value;
+			}
+		}
+		return;
+	}
+	if (port >= 0x4000) {
+		M.graphics[(port >> 14) - 1][port & 0x3FFF] = value;
+		return;
+	}
+	if (port >= 0x2000) {
+		(port & 0x1000 ? M.text : M.attributes)[port & 0x7FF] = value;
+		return;
+	}
+	if (port >= 0x0FF8 && port <= 0x0FFF) {
+		diskTo(clock);
+		if (port < 0x0FFC) {
+			wd179xWrite(&M.disk, &x1.drives, port & 3, value);
+		} else if (port == 0x0FFC) {
+			wd179xSelect(&M.disk, value & 3, value >> 4 & 1);
+			wd179xMotor(&M.disk, value & 0x80);
+		}
+		return;
+	}
+	switch (port >> 8) {
+	case 0x10: case 0x11: case 0x12:
+		M.planes[(port >> 8) - 0x10] = value;
+		break;
+	case 0x13:
+		M.priority = value;
+		break;
+	case 0x15: case 0x16: case 0x17:
+		M.patterns[(port >> 8) - 0x15][patternAt()] = value;
+		break;
+	case 0x18:
+		if (port & 1) {
+			mc6845Write(&M.crtc, value);
+		} else {
+			mc6845Address(&M.crtc, value);
+		}
+		break;
+	case 0x19:
+		subWrite(value);
+		break;
+	case 0x1A:
+		if ((port & 3) == 2) {
+			portCWritten(value);
+		} else if ((port & 3) == 3) {
+			unsigned const bit = value >> 1 & 7;
+			portCWritten(value & 0x80 ? 0 : (uint8_t) ((M.portC & ~(1u << bit)) | (value & 1u) << bit));
+		}
+		break;
+	case 0x1B:
+		soundTo(clock);
+		x1AyStore(&M.ay, M.ay.address, value);
+		break;
+	case 0x1C:
+		M.ay.address = value & 15;
+		break;
+	case 0x1D:
+		M.ramOnly = 0;
+		break;
+	case 0x1E:
+		M.ramOnly = 1;
+		break;
+	default:
+		break;
+	}
+}
+
+// --- The CPU (its clocks are counted before each access) ---
+
+static inline uint8_t memoryRead(uint16_t address) {
+	return address < 0x8000 && !M.ramOnly ? x1.rom[address & 0xFFF] : M.ram[address];
+}
+
+static inline void memoryWrite(uint16_t address, uint8_t value) {
+	M.ram[address] = value;
+}
+
+static uint8_t portIn(uint16_t port) {
+	videoTo(M.clock);
+	return portRead(port, M.clock);
+}
+
+static void portOut(uint16_t port, uint8_t value) {
+	videoTo(M.clock);
+	portWrite(port, value, M.clock);
+}
+
+#define z80 M.cpu
+#define Z80_STEP(n) (M.clock += (n))
+#define Z80_READ(address) memoryRead((address))
+#define Z80_FETCH(address) memoryRead((address))
+#define Z80_WRITE(address, data) memoryWrite((address), (data))
+#define Z80_IN(address) portIn((address))
+#define Z80_OUT(address, data) portOut((address), (data))
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "z80.inc"
+#pragma GCC diagnostic pop
+#undef z80
+
+// --- The machine ---
+
+void x1Reset(void) {
+	z80Reset();
+	M.ramOnly = M.several = M.portC = 0;
+	M.command = M.wants = M.replies = M.sent = 0;
+	M.vector = M.keyInterrupt = 0;
+	x1AyPower(&M.ay);
+	wd179xReset(&M.disk, &x1.drives);
+}
+
+void x1Power(void) {
+	memset(&M, 0, sizeof(M));
+	M.soundClock = SLOT;
+	M.deck = 1;
+	resampleFilter(&filter, X1_HZ / SLOT);
+	z80Power(MOSFET_NMOS);
+	mc6845Power(&M.crtc, MC6845_HD6845S);
+	x1Reset();
+}
+
+void x1RunFrame(void) {
+	x1.soundFrames = 0;
+	frameOver = false;
+	M.line = M.shown = 0;
+	if (!x1.skipVideo) {
+		memset(x1.picture, 0, sizeof(x1.picture));
+	}
+	keyboard();
+	while (!frameOver) {
+		if (M.keyInterrupt && z80Irq(M.vector)) {
+			M.keyInterrupt = 0;
+		}
+		z80Instruction();
+		videoTo(M.clock);
+	}
+	soundTo(M.clock);
+	diskTo(M.clock);
+	uint32_t const over = M.clock;
+	M.clock = M.videoClock = 0;
+	M.soundClock -= over;
+	M.diskClock -= over;
+	M.frames++;
+}
+
+void x1Loaded(void) {
+	z80Loaded();
+	mc6845Loaded(&M.crtc);
+	x1AyLoaded(&M.ay);
+	resampleLoaded(&M.sound, &filter);
+	M.ay.address &= 15;
+	M.clock = M.videoClock = M.diskClock = 0;
+	M.videoRest %= (uint32_t) CHARACTER;
+	M.soundClock = M.soundClock > SLOT ? SLOT : M.soundClock;
+	M.key = M.key < X1_KEYS ? M.key : 0;
+	M.replies = M.replies > 8 ? 0 : M.replies;
+	M.wants = M.wants > 8 ? 0 : M.wants;
+	M.keyFrames %= 64;
+	wd179xLoaded(&M.disk, &x1.drives);
+}

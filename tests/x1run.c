@@ -1,0 +1,129 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+// Runs a Sharp X1 with no frontend: x1run <folder of ROMs> <folder for pictures, or -> <disk, or ->...
+//   X1RUN_FRAMES=n    how long each runs (1800)
+//   X1RUN_SECOND=file a disk for the second drive
+//   X1RUN_KEYS=1      keys and the joystick are pressed for the second half
+//   X1RUN_EVERY=n     a picture every n frames
+//   X1RUN_CHECK=1     a state is saved and loaded after every frame, which must change nothing
+#include "x1/x1.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+
+static uint8_t file[4 << 20];
+
+static size_t readFile(const char* folder, const char* name, uint8_t* to, size_t most) {
+	char path[4096];
+	snprintf(path, sizeof(path), "%s%s%s", folder, *folder ? "/" : "", name);
+	FILE* const f = fopen(path, "rb");
+	size_t const size = f ? fread(to, 1, most, f) : 0;
+	if (f) {
+		fclose(f);
+	}
+	return size;
+}
+
+static struct ArqDisk* openDisk(const char* name) {
+	size_t const size = readFile("", name, file, sizeof(file));
+	const char* const dot = strrchr(name, '.');
+	return dot && !strcasecmp(dot, ".2d") ? arqDiskOpenSectors(file, size, 2, 16, 1) : arqDiskOpen(file, size);
+}
+
+static uint32_t hash(uint32_t h, const void* data, size_t size) {
+	const uint8_t* const p = data;
+	for (size_t i = 0; i < size; i++) {
+		h = (h ^ p[i]) * 16777619u;
+	}
+	return h;
+}
+
+static int number(const char* name, int otherwise) {
+	const char* const v = getenv(name);
+	return v ? atoi(v) : otherwise;
+}
+
+static void shot(const char* folder, const char* name, int frame) {
+	char path[4096];
+	const char* const slash = strrchr(name, '/');
+	snprintf(path, sizeof(path), "%s/%s-%05d.ppm", folder, slash ? slash + 1 : name, frame);
+	FILE* const out = strcmp(folder, "-") ? fopen(path, "wb") : NULL;
+	if (!out) {
+		return;
+	}
+	fprintf(out, "P6\n%d %d\n255\n", X1_WIDTH, X1_HEIGHT * 2);
+	for (int i = 0; i < X1_HEIGHT * 2 * X1_WIDTH; i++) {
+		unsigned const v = x1.picture[i / X1_WIDTH / 2 * X1_WIDTH + i % X1_WIDTH];
+		uint8_t const rgb[3] = { (uint8_t) (v >> 11 ? 255 : 0), (uint8_t) (v >> 5 & 63 ? 255 : 0), (uint8_t) (v & 31 ? 255 : 0) };
+		fwrite(rgb, 1, 3, out);
+	}
+	fclose(out);
+}
+
+int main(int argc, char** argv) {
+	if (argc < 4 || readFile(argv[1], "ipl.x1", x1.rom, sizeof(x1.rom)) != sizeof(x1.rom) ||
+		readFile(argv[1], "fnt0808.x1", x1.font, sizeof(x1.font)) != sizeof(x1.font)) {
+		fprintf(stderr, "x1run <ROMs> <pictures> <disk>...\n");
+		return 2;
+	}
+	for (unsigned i = 0; i < 8; i++) {
+		x1.palette[i] = (uint16_t) ((i & 2 ? 0xF800 : 0) | (i & 4 ? 0x07E0 : 0) | (i & 1 ? 0x001F : 0));
+	}
+	int const frames = number("X1RUN_FRAMES", 1800), every = number("X1RUN_EVERY", 0);
+	bool const pressing = getenv("X1RUN_KEYS"), checking = getenv("X1RUN_CHECK");
+	for (int n = 3; n < argc; n++) {
+		x1.drives = (struct Wd179xDrives) { .heads = { 2, 2 }, .cylinders = 42, .kind = WD179X_2793 };
+		x1Power();
+		struct ArqDisk* const disk = strcmp(argv[n], "-") ? openDisk(argv[n]) : NULL;
+		struct ArqDisk* const second = getenv("X1RUN_SECOND") ? openDisk(getenv("X1RUN_SECOND")) : NULL;
+		x1InsertDisk(0, disk);
+		x1InsertDisk(1, second);
+		uint32_t sound = 2166136261u, last = 0;
+		int moved = 0;
+		long samples = 0;
+		struct timespec from, to;
+		clock_gettime(CLOCK_MONOTONIC, &from);
+		for (int f = 1; f <= frames; f++) {
+			static const uint8_t press[] = { X1_SPACE, X1_RETURN, '1', X1_F1, 'Y', X1_PAD0 + 6 };
+			uint8_t const key = press[f / 40 % sizeof(press)];
+			memset(x1.keys, 0, sizeof(x1.keys));
+			x1.sticks[0] = 0;
+			if (pressing && f > frames / 2 && f % 40 < 8) {
+				x1.keys[key] = f % 40 ? 1 : 3;
+				x1.sticks[0] = X1_TRIGGER1;
+			}
+			x1RunFrame();
+			sound = hash(sound, x1.samples, (size_t) x1.soundFrames * 4);
+			samples += x1.soundFrames;
+			uint32_t const h = hash(2166136261u, x1.picture, sizeof(x1.picture));
+			moved += h != last;
+			last = h;
+			if (checking) {
+				static struct X1State saved;
+				saved = x1.m;
+				memset(&x1.m, 0xA5, sizeof(x1.m));
+				x1.m = saved;
+				x1Loaded();
+			}
+			if (every && !(f % every)) {
+				shot(argv[2], argv[n], f);
+			}
+		}
+		clock_gettime(CLOCK_MONOTONIC, &to);
+		double const seconds = (double) (to.tv_sec - from.tv_sec) + (double) (to.tv_nsec - from.tv_nsec) / 1e9;
+		if (!every) {
+			shot(argv[2], argv[n], frames);
+		}
+		printf("%s\t%08x\t%08x\tmoved=%d\tsamples=%.1f\tpc=%04X\tcylinder=%u\tfps=%.0f\n", disk ? argv[n] : "no disk", last, sound, moved,
+			(double) samples / frames, x1.m.cpu.pc, x1.m.disk.cylinder[0], frames / seconds);
+		x1InsertDisk(0, NULL);
+		x1InsertDisk(1, NULL);
+		arqDiskClose(disk);
+		arqDiskClose(second);
+	}
+	return 0;
+}

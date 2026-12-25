@@ -16,6 +16,13 @@ const uint32_t x1Roms[] = { 0x7B28D9DE, 0xE70011D3, 0 };
 // The 6845's character lasts 8 dots of 42.954545 MHz / 3, or twice that with 40 columns
 enum { VIDEO_HZ = 42954545, WIDE = 0x40, SEVERAL = 0x20 };
 #define CHARACTER (24ull * X1_HZ)
+// The turbo's lines for a 24 kHz monitor have dots half as long again as fast
+#define FAST_CHARACTER (16ull * X1_HZ)
+// Its screen register: a 24 kHz monitor's lines; each line twice; characters of 16 lines; the graphics shown and those the ports
+// reach; the patterns' ports by address; and graphics of 16 lines a character
+enum X1Screen { SCREEN_FAST = 1, SCREEN_TWICE = 2, SCREEN_TALL = 4, SCREEN_SHOWN = 8, SCREEN_REACHED = 16, SCREEN_DIRECT = 32, SCREEN_LONG = 64 };
+#define T x1.m.turbo
+#define IS_TURBO (M.model == X1_TURBO)
 // Monitors lock to frames about this long, in T-states
 enum { FRAME_LEAST = 50000, FRAME_MOST = 90000 };
 
@@ -31,6 +38,31 @@ static uint8_t mirrored(uint8_t bits, unsigned half) {
 	return (uint8_t) wide;
 }
 
+// Where a kanji's half's 16 lines are in the ROMs: all the left halves of 2,048 of them, then the right ones
+static const uint8_t* kanjiLines(unsigned code, bool right) {
+	return &x1.kanji[(code >> 11 & 1) << 16 | (right ? 0x8000u : 0) | (code & 0x7FF) << 4];
+}
+
+// The line of a character's pattern that the 6845 is at
+static inline unsigned patternLine(unsigned line) {
+	return IS_TURBO && (T.screen & (SCREEN_FAST | SCREEN_TWICE)) == (SCREEN_FAST | SCREEN_TWICE) ? line >> 1 : line;
+}
+
+// The same for the turbo, whose characters may be of 16 lines
+static uint8_t turboBits(unsigned at, unsigned c, unsigned code, uint8_t look, unsigned line) {
+	uint8_t const kanji = T.kanji[at];
+	if (kanji & 0x20 && line == patternLine(M.crtc.regs[9])) {
+		return 0xFF;
+	}
+	if (kanji & 0x80) {
+		return line > 15 ? 0 : kanjiLines(code | (kanji & 15u) << 8, kanji & 0x40)[line];
+	}
+	if (look & 0x20) {
+		return line > 7 ? 0 : M.patterns[c][code * 8 + line];
+	}
+	return T.screen & SCREEN_TALL ? (line > 15 ? 0 : x1.tallFont[code * 16 + line]) : line > 7 ? 0 : x1.font[code * 8 + line];
+}
+
 // The three colours' dots of a character on a line of its row
 static void textDots(unsigned at, unsigned column, unsigned line, uint8_t dots[3]) {
 	uint8_t const attribute = M.attributes[at];
@@ -38,10 +70,10 @@ static void textDots(unsigned at, unsigned column, unsigned line, uint8_t dots[3
 	uint8_t const look = M.second ? M.attributes[(at - 1) & 0x7FF] : attribute;
 	// Tall characters are in two rows, the upper half and then the lower. The line's first column says whether there are any.
 	if (look & 0x40 && M.tall[0]) {
-		line = (line >> 1) + (M.tall[column & 0xFF] & 2 ? 4 : 0);
+		line = (line >> 1) + (M.tall[column & 0xFF] & 2 ? (IS_TURBO && T.screen & SCREEN_TALL ? 8 : 4) : 0);
 	}
 	for (unsigned c = 0; c < 3; c++) {
-		uint8_t bits = line > 7 ? 0 : look & 0x20 ? M.patterns[c][code * 8 + line] : x1.font[code * 8 + line];
+		uint8_t bits = IS_TURBO ? turboBits(M.second ? (at - 1) & 0x7FF : at, c, code, look, line) : line > 7 ? 0 : look & 0x20 ? M.patterns[c][code * 8 + line] : x1.font[code * 8 + line];
 		if (look & 0x80) {
 			bits = mirrored(bits, M.second);
 		}
@@ -64,18 +96,36 @@ static void draw(const struct Mc6845* c) {
 	bool const wide = M.attributes[at] & 0x80 && !M.second;
 	unsigned const across = M.portC & WIDE ? 16 : 8, columns = X1_WIDTH / across;
 	unsigned const margin = c->regs[1] < columns ? (columns - c->regs[1]) / 2 : 0;
-	unsigned const rows = c->regs[6] * (c->regs[9] + 1u), y = M.line + (rows < X1_HEIGHT ? (X1_HEIGHT - rows) / 2 : 0);
-	if (!x1.skipVideo && column + margin < columns && y < X1_HEIGHT) {
+	unsigned const height = (unsigned) x1.height, rows = c->regs[6] * (c->regs[9] + 1u), y = M.line + (rows < height ? (height - rows) / 2 : 0);
+	if (!x1.skipVideo && column + margin < columns && y < height) {
 		uint8_t text[3];
-		textDots(at, column, c->line, text);
-		unsigned const from = at | (c->line & 7u) << 11;
-		uint8_t const blue = M.graphics[0][from], red = M.graphics[1][from], green = M.graphics[2][from];
+		unsigned line = patternLine(c->line);
+		textDots(at, column, line, text);
+		uint8_t (*graphics)[0x4000] = M.graphics;
+		unsigned from = at;
+		if (IS_TURBO) {
+			bool second = T.screen & SCREEN_SHOWN;
+			if ((T.screen & (SCREEN_FAST | SCREEN_TWICE)) == SCREEN_FAST) {
+				// 400 lines: both sets of graphics, a line from each by turns
+				second = line & 1;
+				line >>= 1;
+			}
+			graphics = second ? T.graphics : graphics;
+			from |= T.screen & SCREEN_LONG ? (line & 8) << 7 : 0;
+		}
+		from |= (line & 7u) << 11;
+		uint8_t const blue = graphics[0][from], red = graphics[1][from], green = graphics[2][from];
+		uint8_t const black = IS_TURBO ? T.black : 0;
+		uint8_t const look = M.attributes[M.second ? (at - 1) & 0x7FF : at];
+		bool const blackText = black & 8 && !((look ^ black) & 7);
 		uint16_t* to = &x1.picture[y * X1_WIDTH + (column + margin) * across];
 		for (int i = 7; i >= 0; i--) {
 			unsigned const dot = (blue >> i & 1u) | (red >> i & 1u) << 1 | (green >> i & 1u) << 2;
 			unsigned colour = (text[0] >> i & 1u) | (text[1] >> i & 1u) << 1 | (text[2] >> i & 1u) << 2;
 			if (!colour || M.priority >> dot & 1) {
-				colour = (M.planes[0] >> dot & 1u) | (M.planes[1] >> dot & 1u) << 1 | (M.planes[2] >> dot & 1u) << 2;
+				colour = dot < 2 && black >> (4 + dot) & 1 ? 0 : (M.planes[0] >> dot & 1u) | (M.planes[1] >> dot & 1u) << 1 | (M.planes[2] >> dot & 1u) << 2;
+			} else if (blackText) {
+				colour = 0;
 			}
 			*to++ = x1.palette[colour];
 			if (across == 16) {
@@ -92,7 +142,7 @@ static void videoTo(uint32_t clock) {
 	}
 	struct Mc6845* const c = &M.crtc;
 	uint64_t have = M.videoRest + (uint64_t) (clock - M.videoClock) * VIDEO_HZ;
-	uint64_t const each = M.portC & WIDE ? 2 * CHARACTER : CHARACTER;
+	uint64_t const one = IS_TURBO && T.screen & SCREEN_FAST ? FAST_CHARACTER : CHARACTER, each = M.portC & WIDE ? 2 * one : one;
 	while (have >= each) {
 		have -= each;
 		uint8_t const vsync = c->vsync;
@@ -122,6 +172,27 @@ static void videoTo(uint32_t clock) {
 #include "ay8910.inc"
 #pragma GCC diagnostic pop
 
+#define OPM_NAME(x) x1Opm##x
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "opm.inc"
+#pragma GCC diagnostic pop
+
+// The OPM has the CPU's clock
+static void opmTo(uint32_t clock) {
+	if (clock > T.opmClock) {
+		int16_t made[2 * 64];
+		while (T.opmClock < clock) {
+			uint32_t const clocks = clock - T.opmClock < 64 * 60 ? clock - T.opmClock : 64 * 60;
+			uint32_t const samples = x1OpmRun(&T.opm, clocks, made);
+			if (samples) {
+				memcpy(T.heard, &made[(samples - 1) * 2], sizeof(T.heard));
+			}
+			T.opmClock += clocks;
+		}
+	}
+}
+
 // The AY has 2 MHz, and steps every 8 of its clocks
 enum { SLOT = 16 };
 static struct ResampleFilter filter;
@@ -137,8 +208,17 @@ static void soundTo(uint32_t clock) {
 		for (int i = 0; i < 3; i++) {
 			sum += x1.muted >> i & 1 ? 0 : levels[level[i]];
 		}
+		int left = sum >> 1, right = left;
+		if (IS_TURBO) {
+			if (M.soundClock - T.opmClock >= 64) {
+				opmTo(M.soundClock);   // (a sample of its own is 64 clocks)
+			}
+			if (!(x1.muted & 8)) {
+				left += T.heard[0] >> 1, right += T.heard[1] >> 1;
+			}
+		}
 		int16_t sample[2];
-		if (resampleSlot(&M.sound, &filter, sum >> 1, sum >> 1, sample) && x1.soundFrames < X1_SOUND_MOST) {
+		if (resampleSlot(&M.sound, &filter, left, right, sample) && x1.soundFrames < X1_SOUND_MOST) {
 			memcpy(&x1.samples[x1.soundFrames++ * 2], sample, sizeof(sample));
 		}
 		M.soundClock += SLOT;
@@ -521,7 +601,216 @@ static void keyboard(void) {
 
 // The character the 6845 is at is the one whose patterns the ports reach, and on the line it's at
 static inline unsigned patternAt(void) {
-	return M.text[M.crtc.ma & 0x7FF] * 8 + (M.crtc.line & 7u);
+	return M.text[M.crtc.ma & 0x7FF] * 8 + (patternLine(M.crtc.line) & 7u);
+}
+
+// --- The turbo's ports ---
+
+// The timers' next event, so that nothing asks them at each instruction
+static int64_t timerNext;
+static bool timersAsk;   // or one is served, or the DMA asks: worked out again after anything that may change it
+
+static void timerOut(unsigned channel, bool high, int64_t now) {
+	// The first one's output is wired to the last one's pulses
+	if (!channel) {
+		z80CtcLine(&T.ctc, 3, high, now, NULL);
+	}
+}
+
+static void boardTimerOut(unsigned channel, bool high, int64_t now) {
+	if (!channel) {
+		z80CtcLine(&T.boardCtc, 3, high, now, NULL);
+	}
+}
+
+static bool served(const struct Z80Ctc* c) {
+	return c->channels[0].served | c->channels[1].served | c->channels[2].served | c->channels[3].served;
+}
+
+static void timersLook(void) {
+	int64_t const a = z80CtcNext(&T.ctc), b = z80CtcNext(&T.boardCtc);
+	timerNext = a < b ? a : b;
+	timersAsk = z80CtcAsks(&T.ctc) >= 0 || z80CtcAsks(&T.boardCtc) >= 0 || served(&T.ctc) || served(&T.boardCtc) || z80DmaAsks(&T.dma) >= 0 || T.dma.served;
+}
+
+static void timersTo(int64_t now) {
+	z80CtcTo(&T.ctc, now, timerOut);
+	z80CtcTo(&T.boardCtc, now, boardTimerOut);
+	timersLook();
+}
+
+// In the direct mode a pattern's port chooses its line itself, and its character is the one in the last place of the text whose
+// attribute says it's a pattern (or isn't, for the ROM's); the ROM and games fill the lines between two pictures with it.
+static unsigned directAt(bool pattern) {
+	static const uint16_t places[4] = { 0x7FF, 0x3FF, 0x5FF, 0x1FF };
+	for (unsigned i = 0; i < 4; i++) {
+		if (!(M.attributes[places[i]] & 0x20) == !pattern) {
+			return places[i];
+		}
+	}
+	return 0x3FF;
+}
+
+// The kanji ROM's port has the addresses of the board that plain X1s had. (From MAME's list of its first characters; the rest isn't
+// known here.)
+static unsigned kanjiPortAt(unsigned at) {
+	static const struct { uint16_t from, to, code; } groups[] = {
+		{ 0x0E00, 0x0E9F, 0x070 }, { 0x0F00, 0x109F, 0x260 }, { 0x1100, 0x129F, 0x160 }, { 0x0100, 0x01FF, 0x020 }, { 0x0500, 0x06FF, 0x120 },
+		{ 0x0300, 0x04FF, 0x220 },
+	};
+	for (size_t i = 0; i < sizeof(groups) / sizeof(*groups); i++) {
+		if (at >= groups[i].from && at <= groups[i].to) {
+			return groups[i].code + ((at - groups[i].from) >> 4);
+		}
+	}
+	return 0;
+}
+
+// The serial chip has nothing plugged in: it has always sent all it was given, and hears nothing
+static uint8_t serialRead(unsigned port) {
+	unsigned const channel = port >> 1 & 1, r = T.serialAt[channel];
+	if (!(port & 1)) {
+		return 0;
+	}
+	T.serialAt[channel] = 0;
+	return r == 0 ? 0x04 : r == 1 ? 0x01 : r == 2 && channel ? T.vector : 0;
+}
+
+static void serialWrite(unsigned port, uint8_t value) {
+	unsigned const channel = port >> 1 & 1;
+	if (!(port & 1)) {
+		return;
+	}
+	if (!T.serialAt[channel]) {
+		T.serialAt[channel] = value & 7;
+	} else {
+		T.vector = channel && T.serialAt[channel] == 2 ? value : T.vector;
+		T.serialAt[channel] = 0;
+	}
+}
+
+// The bytes the DMA moves
+static uint8_t dmaRead(uint16_t address);
+static void dmaWrite(uint16_t address, uint8_t value);
+static uint8_t dmaIn(uint16_t port);
+static void dmaOut(uint16_t port, uint8_t value);
+static const struct Z80DmaWiring dmaWiring = { dmaRead, dmaWrite, dmaIn, dmaOut, .byByte = true };
+
+// Whether a port is the turbo's alone; what it reads as goes to value
+static bool turboRead(uint16_t port, uint32_t clock, uint8_t* value) {
+	if (port >> 8 == 0x07) {
+		if (port & 4) {
+			timersTo(clock);
+			*value = z80CtcRead(&T.boardCtc, port & 3, clock);
+		} else {
+			opmTo(clock);
+			*value = x1OpmStatus(&T.opm, 0);
+		}
+		return true;
+	}
+	if ((port & 0xFFFC) == 0x0E80) {
+		const uint8_t* const lines = kanjiLines(kanjiPortAt(T.kanjiAt & 0xFFF0), port & 1);
+		*value = lines[T.kanjiAt & 15];
+		T.kanjiNext = (uint16_t) (T.kanjiNext + (port & 1));
+		return true;
+	}
+	if (port >> 8 == 0x14 && T.screen & SCREEN_DIRECT) {
+		unsigned const at = directAt(false), code = M.text[at], line = port & 15;
+		uint8_t const kanji = T.kanji[at];
+		*value = kanji & 0x80 ? kanjiLines(code | (kanji & 15u) << 8, kanji & 0x40)[line] : T.screen & SCREEN_TALL ? x1.tallFont[code * 16 + line] : x1.font[code * 8 + (line >> 1)];
+		return true;
+	}
+	if (port >= 0x1500 && port < 0x1800 && T.screen & SCREEN_DIRECT) {
+		*value = M.patterns[(port >> 8) - 0x15][M.text[directAt(true)] * 8 + (port >> 1 & 7)];
+		return true;
+	}
+	if (port >> 8 != 0x1F) {
+		return false;
+	}
+	switch (port >> 4 & 15) {
+	case 0x8:
+		*value = z80DmaRead(&T.dma);
+		break;
+	case 0x9:
+		*value = port & 8 ? 0xFF : serialRead(port);
+		break;
+	case 0xA:
+		timersTo(clock);
+		*value = z80CtcRead(&T.ctc, port & 3, clock);
+		break;
+	case 0xF:
+		*value = 0xF0 | !(T.spare & 1);   // its switches: start from an ordinary disk; and whether its monitor is a 15 kHz one
+		break;
+	default:
+		*value = 0xFF;
+		break;
+	}
+	return true;
+}
+
+static bool turboWrite(uint16_t port, uint8_t value, uint32_t clock) {
+	if (port >> 8 == 0x07) {
+		if (port & 4) {
+			timersTo(clock);
+			z80CtcWrite(&T.boardCtc, port & 3, value, clock);
+			timersTo(clock);
+		} else {
+			soundTo(clock);
+			opmTo(clock);
+			if (port & 1) {
+				x1OpmWrite(&T.opm, value);
+			} else {
+				x1OpmAddress(&T.opm, value);
+			}
+		}
+		return true;
+	}
+	if ((port & 0xFFFC) == 0x0E80) {
+		if (!(port & 2)) {
+			T.kanjiNext = port & 1 ? (uint16_t) (value << 8 | (T.kanjiNext & 0xFF)) : (uint16_t) ((T.kanjiNext & 0xFF00) | value);
+		} else if (!(port & 1)) {
+			T.kanjiAt = value & 1 && !T.romRead ? T.kanjiNext : T.kanjiAt;
+			T.romRead = value & 1;
+		}
+		return true;
+	}
+	if (port >= 0x1500 && port < 0x1800 && T.screen & SCREEN_DIRECT) {
+		M.patterns[(port >> 8) - 0x15][M.text[directAt(true)] * 8 + (port >> 1 & 7)] = value;
+		return true;
+	}
+	if (port >> 8 != 0x1F) {
+		return false;
+	}
+	switch (port >> 4 & 15) {
+	case 0x8:
+		z80DmaWrite(&T.dma, &dmaWiring, value);
+		timersLook();
+		break;
+	case 0x9:
+		if (!(port & 8)) {
+			serialWrite(port, value);
+		}
+		break;
+	case 0xA:
+		timersTo(clock);
+		z80CtcWrite(&T.ctc, port & 3, value, clock);
+		timersTo(clock);
+		break;
+	case 0xD:
+		T.screen = value;
+		break;
+	case 0xE:
+		T.black = value;
+		break;
+	default:
+		break;
+	}
+	return true;
+}
+
+// The graphics that the ports reach
+static inline uint8_t (*reached(void))[0x4000] {
+	return IS_TURBO && T.screen & SCREEN_REACHED ? T.graphics : M.graphics;
 }
 
 static uint8_t portB(uint32_t clock) {
@@ -535,7 +824,14 @@ static uint8_t portB(uint32_t clock) {
 static uint8_t portRead(uint16_t port, uint32_t clock) {
 	M.several = 0;
 	if (port >= 0x4000) {
-		return M.graphics[(port >> 14) - 1][port & 0x3FFF];
+		return reached()[(port >> 14) - 1][port & 0x3FFF];
+	}
+	uint8_t value;
+	if (IS_TURBO && port >= 0x3800) {
+		return T.kanji[port & 0x7FF];
+	}
+	if (IS_TURBO && port < 0x2000 && turboRead(port, clock, &value)) {
+		return value;
 	}
 	if (port >= 0x2000) {
 		return port & 0x1000 ? M.text[port & 0x7FF] : M.attributes[port & 0x7FF];
@@ -576,13 +872,20 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 		unsigned const which = port >> 14;
 		for (unsigned c = 0; c < 3; c++) {
 			if (c + 1 != which) {
-				M.graphics[c][port & 0x3FFF] = value;
+				reached()[c][port & 0x3FFF] = value;
 			}
 		}
 		return;
 	}
 	if (port >= 0x4000) {
-		M.graphics[(port >> 14) - 1][port & 0x3FFF] = value;
+		reached()[(port >> 14) - 1][port & 0x3FFF] = value;
+		return;
+	}
+	if (IS_TURBO && port >= 0x3800) {
+		T.kanji[port & 0x7FF] = value;
+		return;
+	}
+	if (IS_TURBO && port < 0x2000 && turboWrite(port, value, clock)) {
 		return;
 	}
 	if (port >= 0x2000) {
@@ -662,7 +965,7 @@ static inline uint8_t memoryRead(uint16_t address) {
 	// The ROM is slower by a T-state. (Nothing found says so, but its tape routine waits 35 rounds of DEC A, JP NZ to the middle of
 	// a wave, and the same routine copied to RAM by games and BASIC has 46: as long, if each of the ROM's four reads has one more.)
 	M.clock++;
-	return x1.rom[address & 0xFFF];
+	return x1.rom[IS_TURBO ? address : address & 0xFFF];
 }
 
 static inline void memoryWrite(uint16_t address, uint8_t value) {
@@ -677,6 +980,22 @@ static uint8_t portIn(uint16_t port) {
 static void portOut(uint16_t port, uint8_t value) {
 	videoTo(M.clock);
 	portWrite(port, value, M.clock);
+}
+
+static uint8_t dmaRead(uint16_t address) {
+	return memoryRead(address);
+}
+
+static void dmaWrite(uint16_t address, uint8_t value) {
+	memoryWrite(address, value);
+}
+
+static uint8_t dmaIn(uint16_t port) {
+	return portIn(port);
+}
+
+static void dmaOut(uint16_t port, uint8_t value) {
+	portOut(port, value);
 }
 
 #define z80 M.cpu
@@ -705,6 +1024,19 @@ void x1Reset(void) {
 	wd179xReset(&M.disk, &x1.drives);
 	wd179xMotor(&M.disk, false);
 	M.motorLeft = 0;
+	if (IS_TURBO) {
+		T.screen = T.black = T.romRead = 0;
+		T.serialAt[0] = T.serialAt[1] = 0;
+		z80CtcReset(&T.ctc);
+		z80CtcReset(&T.boardCtc);
+		z80DmaPower(&T.dma);
+		x1OpmReset(&T.opm);
+		timersTo(M.clock);
+	}
+}
+
+size_t x1StateSize(unsigned model) {
+	return model == X1_TURBO ? sizeof(struct X1State) : offsetof(struct X1State, turbo);
 }
 
 void x1Key(unsigned key) {
@@ -730,13 +1062,93 @@ void x1Power(unsigned model) {
 	resampleFilter(&filter, X1_HZ / SLOT);
 	z80Power(MOSFET_NMOS);
 	mc6845Power(&M.crtc, MC6845_HD6845S);
+	if (IS_TURBO) {
+		z80CtcPower(&T.ctc);
+		z80CtcPower(&T.boardCtc);
+		x1OpmPower(&T.opm);
+	}
 	x1Reset();
+}
+
+// The chips that may interrupt, the first of them first, and each holding back those after it until its program returns with RETI
+static void turboInterrupts(void) {
+	struct Z80Ctc* const timers[2] = { &T.boardCtc, &T.ctc };
+	for (unsigned i = 0; i < 2; i++) {
+		int const vector = z80CtcAsks(timers[i]);
+		if (vector >= 0) {
+			if (z80Irq((uint8_t) vector)) {
+				z80CtcTaken(timers[i]);
+				timersLook();
+			}
+			return;
+		}
+		if (served(timers[i])) {
+			return;
+		}
+	}
+	int const vector = z80DmaAsks(&T.dma);
+	if (vector >= 0 && z80Irq((uint8_t) vector)) {
+		z80DmaTaken(&T.dma);
+		timersLook();
+	}
+}
+
+static void returned(void) {
+	if (served(&T.boardCtc)) {
+		z80CtcReturned(&T.boardCtc);
+	} else if (served(&T.ctc)) {
+		z80CtcReturned(&T.ctc);
+	} else {
+		z80DmaReturned(&T.dma);
+	}
+	timersLook();
+}
+
+// The DMA has the bus for as long as the disk has bytes for it, or lets the CPU go on after each
+static void dmaRuns(void) {
+	while (!frameOver) {
+		diskTo(M.clock);
+		z80DmaReady(&T.dma, &dmaWiring, !M.disk.drq);
+		unsigned const took = z80DmaStep(&T.dma, &dmaWiring);
+		if (!took) {
+			return;
+		}
+		M.clock += took;
+		videoTo(M.clock);
+		if (z80DmaLetsGo(&T.dma)) {
+			return;
+		}
+	}
+}
+
+static void turboInstruction(void) {
+	uint16_t const pc = M.cpu.pc;
+	bool returns = false;
+	if (timersAsk) {
+		bool const low = pc < 0x7FFF && !M.ramOnly;
+		returns = low ? x1.rom[pc] == 0xED && x1.rom[pc + 1] == 0x4D : M.ram[pc] == 0xED && M.ram[(uint16_t) (pc + 1)] == 0x4D;
+	}
+	z80Instruction();
+	if (returns) {
+		returned();
+	}
+	if (M.clock >= timerNext) {
+		timersTo(M.clock);
+	}
+	if (T.dma.enabled) {
+		dmaRuns();
+		timersLook();
+	}
+	if (timersAsk) {
+		turboInterrupts();
+	}
 }
 
 void x1RunFrame(void) {
 	x1.soundFrames = 0;
 	frameOver = false;
 	M.line = M.shown = 0;
+	x1.height = IS_TURBO && T.screen & SCREEN_FAST ? X1_HEIGHT_MOST : X1_HEIGHT;
 	if (!x1.skipVideo) {
 		memset(x1.picture, 0, sizeof(x1.picture));
 	}
@@ -746,7 +1158,11 @@ void x1RunFrame(void) {
 		if (M.keyInterrupt && z80Irq(M.vector)) {
 			M.keyInterrupt = 0;
 		}
-		z80Instruction();
+		if (IS_TURBO) {
+			turboInstruction();
+		} else {
+			z80Instruction();
+		}
 		videoTo(M.clock);
 	}
 	soundTo(M.clock);
@@ -757,6 +1173,14 @@ void x1RunFrame(void) {
 	M.soundClock -= over;
 	M.diskClock -= over;
 	M.tapeClock -= over;
+	if (IS_TURBO) {
+		timersTo(over);
+		opmTo(over);
+		z80CtcFrame(&T.ctc, over);
+		z80CtcFrame(&T.boardCtc, over);
+		timerNext -= timerNext == INT64_MAX ? 0 : over;
+		T.opmClock -= over;
+	}
 	M.frames++;
 }
 
@@ -783,5 +1207,15 @@ bool x1Loaded(unsigned model) {
 	M.basic = M.basic > BASIC_RUN ? BASIC_NONE : M.basic;
 	M.motorLeft = M.motorLeft > MOTOR_ON ? MOTOR_ON : M.motorLeft;
 	wd179xLoaded(&M.disk, &x1.drives);
+	if (IS_TURBO) {
+		z80CtcLoaded(&T.ctc);
+		z80CtcLoaded(&T.boardCtc);
+		z80DmaLoaded(&T.dma);
+		x1OpmLoaded(&T.opm);
+		T.opmClock = T.opmClock > 64 ? 0 : T.opmClock;
+		T.serialAt[0] &= 7, T.serialAt[1] &= 7;
+		T.romRead &= 1;
+		timersLook();
+	}
 	return true;
 }

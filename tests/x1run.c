@@ -9,6 +9,7 @@
 //   X1RUN_KEYS=1      keys and the joystick are pressed for the second half
 //   X1RUN_AFTER=n     a tape's run ends once its deck has been still for n frames, with keys pressed in the second half of them
 //   X1RUN_EVERY=n     a picture every n frames
+//   X1RUN_TURBO=1     an X1 turbo
 //   X1RUN_CHECK=1     a state is saved and loaded after every frame, which must change nothing
 #include "x1/x1.h"
 
@@ -62,9 +63,10 @@ static void shot(const char* folder, const char* name, int frame) {
 	if (!out) {
 		return;
 	}
-	fprintf(out, "P6\n%d %d\n255\n", X1_WIDTH, X1_HEIGHT * 2);
-	for (int i = 0; i < X1_HEIGHT * 2 * X1_WIDTH; i++) {
-		unsigned const v = x1.picture[i / X1_WIDTH / 2 * X1_WIDTH + i % X1_WIDTH];
+	int const each = X1_HEIGHT_MOST / x1.height;
+	fprintf(out, "P6\n%d %d\n255\n", X1_WIDTH, X1_HEIGHT_MOST);
+	for (int i = 0; i < X1_HEIGHT_MOST * X1_WIDTH; i++) {
+		unsigned const v = x1.picture[i / X1_WIDTH / each * X1_WIDTH + i % X1_WIDTH];
 		uint8_t const rgb[3] = { (uint8_t) (v >> 11 ? 255 : 0), (uint8_t) (v >> 5 & 63 ? 255 : 0), (uint8_t) (v & 31 ? 255 : 0) };
 		fwrite(rgb, 1, 3, out);
 	}
@@ -72,7 +74,16 @@ static void shot(const char* folder, const char* name, int frame) {
 }
 
 int main(int argc, char** argv) {
-	if (argc < 4 || readFile(argv[1], "ipl.x1", x1.rom, sizeof(x1.rom)) != sizeof(x1.rom) ||
+	unsigned const model = getenv("X1RUN_TURBO") ? X1_TURBO : X1_PLAIN;
+	static const char* const kanji[4] = { "kanji4.rom", "kanji2.rom", "kanji3.rom", "kanji1.rom" };
+	for (size_t i = 0; argc > 3 && i < 4; i++) {
+		readFile(argv[1], kanji[i], &x1.kanji[i << 15], 0x8000);
+	}
+	if (argc > 3) {
+		readFile(argv[1], "fnt0816.x1", x1.tallFont, sizeof(x1.tallFont));
+	}
+	size_t const size = model == X1_TURBO ? 0x8000 : X1_ROM_SIZE;
+	if (argc < 4 || readFile(argv[1], model == X1_TURBO ? "ipl.x1t" : "ipl.x1", x1.rom, size) != size ||
 		readFile(argv[1], "fnt0808.x1", x1.font, sizeof(x1.font)) != sizeof(x1.font)) {
 		fprintf(stderr, "x1run <ROMs> <pictures> <disk>...\n");
 		return 2;
@@ -84,7 +95,7 @@ int main(int argc, char** argv) {
 	bool const pressing = getenv("X1RUN_KEYS"), checking = getenv("X1RUN_CHECK");
 	for (int n = 3; n < argc; n++) {
 		x1.drives = (struct Wd179xDrives) { .heads = { 2, 2 }, .cylinders = 42, .kind = WD179X_2793 };
-		x1Power(X1_PLAIN);
+		x1Power(model);
 		const char* const dot = strrchr(argv[n], '.');
 		struct ArqTape* const tape = dot && (!strcasecmp(dot, ".tap") || !strcasecmp(dot, ".wav")) ? openTape(argv[n]) : NULL;
 		const char* const basic = x1TapeInBasic(tape) ? getenv("X1RUN_BASIC") : NULL;
@@ -121,7 +132,7 @@ int main(int argc, char** argv) {
 			x1RunFrame();
 			sound = hash(sound, x1.samples, (size_t) x1.soundFrames * 4);
 			samples += x1.soundFrames;
-			uint32_t const h = hash(2166136261u, x1.picture, sizeof(x1.picture));
+			uint32_t const h = hash(2166136261u, x1.picture, (size_t) x1.height * X1_WIDTH * 2);
 			moved += h != last;
 			last = h;
 			if (checking) {
@@ -129,7 +140,7 @@ int main(int argc, char** argv) {
 				saved = x1.m;
 				memset(&x1.m, 0xA5, sizeof(x1.m));
 				x1.m = saved;
-				x1Loaded(X1_PLAIN);
+				x1Loaded(model);
 			}
 			if (every && !(f % every)) {
 				shot(argv[2], argv[n], f);

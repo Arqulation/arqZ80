@@ -5,6 +5,9 @@
 
 #include "z80.h"
 #include "ay8910.h"
+#include "opm.h"
+#include "z80ctc.h"
+#include "z80dma.h"
 #include "mc6845.h"
 #include "tape.h"
 #include "wd179x.h"
@@ -15,8 +18,11 @@
 //
 // One clock counts the CPU's T-states, 4 to a microsecond, from the frame's start. The 6845 runs from the picture's own crystal
 // (42.954545 MHz), and a frame from one of its vertical syncs to the next.
+//
+// The X1 turbo (1984) is the same with a larger ROM, a second set of graphics, a third byte for each character (kanji and lines under
+// them), characters of 16 lines, 400 lines on a monitor of 24 kHz, a DMA that feeds the disk, timers, and Yamaha's OPM on a board.
 
-enum { X1_WIDTH = 640, X1_HEIGHT = 200 };
+enum { X1_WIDTH = 640, X1_HEIGHT = 200, X1_HEIGHT_MOST = 400 };
 enum { X1_HZ = 4000000, X1_SOUND_MOST = 1200 };
 
 // A key: the byte the sub CPU sends for it alone, up to 7F, and the ones past them
@@ -30,7 +36,7 @@ enum X1Key {
 };
 // The keys that change the others, by their bits in what the sub CPU sends
 enum X1Deck { X1_EJECT, X1_STOP, X1_PLAY, X1_WIND, X1_REWIND, X1_NEXT, X1_BEFORE, X1_RECORD = 10 };
-enum X1Model { X1_PLAIN, X1_MODELS };
+enum X1Model { X1_PLAIN, X1_TURBO, X1_MODELS };
 enum { X1_CONTROL = 1, X1_SHIFT = 2, X1_KANA = 4, X1_CAPS = 8, X1_GRAPH = 16 };
 // A joystick's bits
 // (X1_HOLDS and one of the modifiers, or X1_JOY and one of these, is a key for x1Key)
@@ -79,21 +85,41 @@ struct X1State {
 	uint8_t patterns[3][0x800];
 	uint8_t graphics[3][0x4000];
 	uint8_t ram[0x10000];
+	// The turbo's alone, after all that a save state of a plain X1 has
+	struct X1Turbo {
+		uint8_t screen;          // its screen register: X1Screen's bits
+		uint8_t black;           // which text and graphics are black over the rest
+		uint8_t romRead;         // the kanji ROM's port: the last bit written that latches its address
+		uint8_t spare;
+		uint16_t kanjiNext, kanjiAt;
+		uint8_t serialAt[2], vector;   // the serial chip's register pointers, and its vector
+		uint8_t spares;
+		uint32_t opmClock;       // how far the OPM has run
+		int16_t heard[2];        // its last sample
+		struct Z80Ctc ctc, boardCtc;   // the computer's timers, and the sound board's
+		struct Z80Dma dma;
+		struct Opm opm;
+		uint8_t kanji[0x800];    // each character's third byte
+		uint8_t graphics[3][0x4000];
+	} turbo;
 };
+size_t x1StateSize(unsigned model);
 
 struct X1 {
 	struct X1State m;
 	// What isn't the machine's own state
-	uint8_t rom[0x1000], font[0x800];
+	uint8_t rom[0x8000], font[0x800];
+	uint8_t tallFont[0x1000], kanji[0x20000];   // the turbo's characters of 16 lines, and its kanji (0 where the user has none)
 	struct Wd179xDrives drives;
 	const struct ArqTape* tape;  // in the deck (of samples), or NULL
 	uint8_t keys[X1_KEYS];   // 1 held
 	uint8_t modifiers;       // X1_CONTROL and the others, held or locked
 	uint8_t sticks[2];
-	uint8_t muted;           // bits 0 to 2, the AY's channels
+	uint8_t muted;           // bits 0 to 2, the AY's channels; bit 3 the OPM
 	bool skipVideo;          // no picture wanted from this frame
 	uint16_t palette[8];     // blue 1, red 2, green 4
-	uint16_t picture[X1_WIDTH * X1_HEIGHT];
+	uint16_t picture[X1_WIDTH * X1_HEIGHT_MOST];
+	int height;              // the lines of it there are: 200, or 400 for a 24 kHz monitor
 	int16_t samples[X1_SOUND_MOST * 2];
 	int soundFrames;
 };

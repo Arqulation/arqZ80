@@ -54,6 +54,7 @@ struct X1State {
 	struct Resample sound;
 	struct Wd179x disk;
 	uint32_t diskClock;
+	uint32_t motorLeft;      // T-states until the drive's motor stops, since the machine let it; 0 when it hasn't or it has
 	// The sub CPU: the command that's waiting for its bytes, those it sends, and the keyboard
 	uint8_t command, wants, given[8];
 	uint8_t reply[8], replies, sent;

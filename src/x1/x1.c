@@ -144,11 +144,28 @@ static void soundTo(uint32_t clock) {
 
 // --- The disks ---
 
+// The motor runs on for a while after its bit goes: the ROM lets go of it each time it turns to a disk's first side, and reads
+// all the sectors there before it takes it again. (How long isn't in anything found; MAME has 1.2 seconds.)
+enum { MOTOR_ON = X1_HZ * 6 / 5 };
+
+static void diskRun(uint32_t clocks) {
+	wd179xRun(&M.disk, &x1.drives, clocks * (1000000000 / X1_HZ));
+}
+
 static void diskTo(uint32_t clock) {
-	if (clock > M.diskClock) {
-		wd179xRun(&M.disk, &x1.drives, (clock - M.diskClock) * (1000000000 / X1_HZ));
-		M.diskClock = clock;
+	if (clock <= M.diskClock) {
+		return;
 	}
+	uint32_t clocks = clock - M.diskClock;
+	M.diskClock = clock;
+	if (M.motorLeft && M.motorLeft <= clocks) {
+		diskRun(M.motorLeft);
+		clocks -= M.motorLeft;
+		M.motorLeft = 0;
+		wd179xMotor(&M.disk, false);
+	}
+	M.motorLeft -= M.motorLeft ? clocks : 0;
+	diskRun(clocks);
 }
 
 void x1InsertDisk(unsigned drive, struct ArqDisk* disk) {
@@ -412,7 +429,12 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 			wd179xWrite(&M.disk, &x1.drives, port & 3, value);
 		} else if (port == 0x0FFC) {
 			wd179xSelect(&M.disk, value & 3, value >> 4 & 1);
-			wd179xMotor(&M.disk, value & 0x80);
+			if (value & 0x80) {
+				M.motorLeft = 0;
+				wd179xMotor(&M.disk, true);
+			} else if (M.disk.motor && !M.motorLeft) {
+				M.motorLeft = MOTOR_ON;
+			}
 		}
 		return;
 	}
@@ -504,6 +526,8 @@ void x1Reset(void) {
 	M.vector = M.keyInterrupt = 0;
 	x1AyPower(&M.ay);
 	wd179xReset(&M.disk, &x1.drives);
+	wd179xMotor(&M.disk, false);
+	M.motorLeft = 0;
 }
 
 void x1Power(void) {
@@ -553,5 +577,6 @@ void x1Loaded(void) {
 	M.replies = M.replies > 8 ? 0 : M.replies;
 	M.wants = M.wants > 8 ? 0 : M.wants;
 	M.keyFrames %= 64;
+	M.motorLeft = M.motorLeft > MOTOR_ON ? MOTOR_ON : M.motorLeft;
 	wd179xLoaded(&M.disk, &x1.drives);
 }

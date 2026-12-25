@@ -742,7 +742,7 @@ static bool turboRead(uint16_t port, uint32_t clock, uint8_t* value) {
 		*value = z80CtcRead(&T.ctc, port & 3, clock);
 		break;
 	case 0xF:
-		*value = 0xF0 | !(T.spare & 1);   // its switches: start from an ordinary disk; and whether its monitor is a 15 kHz one
+		*value = 0xF1;   // its switches: start from an ordinary disk, on a 15 kHz monitor
 		break;
 	default:
 		*value = 0xFF;

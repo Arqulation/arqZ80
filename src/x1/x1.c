@@ -547,7 +547,7 @@ void x1Loaded(void) {
 	resampleLoaded(&M.sound, &filter);
 	M.ay.address &= 15;
 	M.clock = M.videoClock = M.diskClock = 0;
-	M.videoRest %= (uint32_t) CHARACTER;
+	M.videoRest %= (uint32_t) (2 * CHARACTER);
 	M.soundClock = M.soundClock > SLOT ? SLOT : M.soundClock;
 	M.key = M.key < X1_KEYS ? M.key : 0;
 	M.replies = M.replies > 8 ? 0 : M.replies;

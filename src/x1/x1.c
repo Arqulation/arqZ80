@@ -966,8 +966,9 @@ static inline uint8_t memoryRead(uint16_t address) {
 		return M.ram[address];
 	}
 	// The ROM is slower by a T-state. (Nothing found says so, but its tape routine waits 35 rounds of DEC A, JP NZ to the middle of
-	// a wave, and the same routine copied to RAM by games and BASIC has 46: as long, if each of the ROM's four reads has one more.)
-	M.clock++;
+	// a wave, and the same routine copied to RAM by games and BASIC has 46: as long, if each of the ROM's four reads has one more. The
+	// turbo's ROM has 47, so that one isn't slower.)
+	M.clock += !IS_TURBO;
 	return x1.rom[IS_TURBO ? address : address & 0xFFF];
 }
 

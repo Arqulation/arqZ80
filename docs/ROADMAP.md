@@ -80,5 +80,6 @@ under `src/`. Arqulators holds what other emulators can use too.
 - How an X1 turbo's two sets of graphics make 400 lines. Here they take turns, a line each; no game tried so far has shown whether that's right.
 - What an X1 turbo's switches read as. Here they ask for an ordinary disk.
 - Whether an X1's ROM is slower than its RAM. Here each read of it takes a T-state more: the ROM's tape routine and the copies
-  of it that run in RAM count differently for the same wait, and recordings of real tapes only load with it.
+  of it that run in RAM count differently for the same wait, and recordings of real tapes only load with it. The turbo's own
+  routine counts as the copies in RAM do, so its ROM is taken to be as fast as its RAM.
 - Where an X1's deck stops when it searches for a program. Here it's after 4 seconds with nothing on the tape, as MAME's notes say.

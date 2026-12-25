@@ -26,6 +26,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 
 // arqZ80 as a libretro core: the ZX Spectrum (src/spectrum), the Amstrad CPC (src/cpc), the ZX81 and ZX80 (src/zx81), and
 // Sharp's X1 (src/x1).
@@ -1275,7 +1276,7 @@ static uint8_t* blankDisk(void) {
 enum { X1_BLANK = 40 * 2 * 16 * 256 };
 
 static struct ArqDisk* openX1Disk(const uint8_t* data, size_t size, const char* name) {
-	return arqHasExtension(name, "2d") || !*name ? arqDiskOpenSectors(data, size, 2, 16, 1) : arqDiskOpen(data, size);
+	return arqHasExtension(name, "2d") || !*name ? arqDiskOpenSectors(data, size, 2, 16, 1) : arqDiskOpenHigh(data, size);
 }
 
 static void insertX1Disk(unsigned drive, struct ArqDisk* disk) {
@@ -1409,11 +1410,24 @@ static bool startZx81(void) {
 	return true;
 }
 
+// The X1's clock has a battery, and is at the time here when it's switched on
+static void setClock(void) {
+	time_t const now = time(NULL);
+	struct tm const* const t = localtime(&now);
+	if (!t || t->tm_year < 80) {
+		return;
+	}
+	unsigned const years = (unsigned) t->tm_year - 80;
+	uint32_t const day = years * 365 + (years + 3) / 4 + (uint32_t) t->tm_yday;
+	x1SetTime(day * 86400 + (uint32_t) (t->tm_hour * 3600 + t->tm_min * 60 + t->tm_sec));
+}
+
 // The machine switched on, and the game in it started
 static bool start(void) {
 	quiet = 0;
 	if (isX1) {
 		x1Power(model);
+		setClock();
 		if (basicDisk) {
 			x1StartBasic();
 		}

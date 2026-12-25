@@ -54,10 +54,12 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [ ] ZX81: high resolution through the refresh address and a ZON X-81's sound are in, but no program has tested them yet
 - [ ] ZX81: the character boards and other graphics add-ons, more memory than 16K, and several tapes for a program
 - [x] Sharp X1: the machine, its two drives and .d88 and .2d disks
+- [x] Sharp X1: its clock, at the time here when it is switched on
 - [x] Sharp X1: tapes, with the deck's winding and its search for the next program, and those in BASIC started by themselves
-- [ ] Sharp X1: recording on a tape, tapes for db-BASIC, the clock set to the day, waits on its video memory, high-density disks
+- [ ] Sharp X1: recording on a tape, tapes for db-BASIC, waits on its video memory
 - [x] Sharp X1 turbo: its timers and DMA, kanji, 400 lines, twice the video memory, and the FM sound board
-- [ ] Sharp X1 turbo: a mouse on its serial chip, and one game that stays black after its maker's logo (in MAME too)
+- [x] Sharp X1 turbo: high-density disks
+- [ ] Sharp X1 turbo: a mouse on its serial chip, the later turbo Z's BASIC, which stops before its prompt, and one game that stays black after its maker's logo (in MAME too)
 
 ## Open questions about the hardware
 

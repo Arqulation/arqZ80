@@ -493,6 +493,62 @@ static void gameKeys(uint8_t to[3]) {
 	}
 }
 
+// The clock, a battery's. A year has two digits: 80 to 99 are the last century's.
+enum { DAY = 86400, YEAR_FIRST = 1980 };
+
+static unsigned monthDays(unsigned year, unsigned month) {
+	static const uint8_t days[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+	return days[month] + (month == 1 && !(year % 4));   // (2000 was a leap year, and it has none after 2079)
+}
+
+static uint8_t twoDigits(unsigned value) {
+	return (uint8_t) (value / 10 % 10 << 4 | value % 10);
+}
+
+static unsigned fromDigits(uint8_t digits) {
+	return (digits >> 4) * 10u + (digits & 15);
+}
+
+static void clockRead(bool date, uint8_t out[3]) {
+	unsigned const second = M.time % DAY;
+	unsigned day = M.time / DAY, year = YEAR_FIRST, month = 0;
+	if (!date) {
+		out[0] = twoDigits(second / 3600);
+		out[1] = twoDigits(second / 60 % 60);
+		out[2] = twoDigits(second % 60);
+		return;
+	}
+	unsigned const weekday = (day + 2) % 7;   // 1 January 1980 was a Tuesday
+	for (; day >= monthDays(year, month); month = (month + 1) % 12, year += !month) {
+		day -= monthDays(year, month);
+	}
+	out[0] = twoDigits(day + 1);
+	out[1] = (uint8_t) ((month + 1) << 4 | weekday);
+	out[2] = twoDigits(year % 100);
+}
+
+static void clockWrite(bool date, const uint8_t in[3]) {
+	if (!date) {
+		M.time = M.time / DAY * DAY + (fromDigits(in[0]) * 3600 + fromDigits(in[1]) * 60 + fromDigits(in[2])) % DAY;
+		M.timeRest = 0;
+		return;
+	}
+	unsigned const digits = fromDigits(in[2]) % 100, last = digits + (digits < YEAR_FIRST % 100 ? 2000 : 1900), months = (in[1] >> 4) + 11u;
+	unsigned day = fromDigits(in[0]);
+	day -= day > 0;
+	for (unsigned year = YEAR_FIRST; year <= last; year++) {
+		for (unsigned month = 0; month < (year == last ? months % 12 : 12); month++) {
+			day += monthDays(year, month);
+		}
+	}
+	M.time = day * DAY + M.time % DAY;
+}
+
+void x1SetTime(uint32_t seconds) {
+	M.time = seconds;
+	M.timeRest = 0;
+}
+
 static void subReply(const uint8_t* bytes, unsigned count) {
 	memcpy(M.reply, bytes, count);
 	M.replies = (uint8_t) count;
@@ -508,6 +564,8 @@ static void subDone(void) {
 		deckCommand(M.given[0]);
 	} else if (c == 0xE7) {
 		M.television = M.given[0];
+	} else if (c == 0xEC || c == 0xEE) {
+		clockWrite(c == 0xEC, M.given);
 	}
 }
 
@@ -557,20 +615,10 @@ static void subWrite(uint8_t value) {
 		case 0xEC: case 0xEE:    // the date and the time set
 			M.wants = 3;
 			break;
-		case 0xED: {             // 1 January 1987, a Thursday
-			static const uint8_t date[3] = { 0x01, 0x14, 0x87 };
-			subReply(date, 3);
-			break;
-		}
-		case 0xEF: {
-			uint32_t const seconds = M.frames / 62;
-			unsigned const parts[3] = { seconds / 3600 % 24, seconds / 60 % 60, seconds % 60 };
-			for (unsigned i = 0; i < 3; i++) {
-				out[i] = (uint8_t) (parts[i] / 10 << 4 | parts[i] % 10);
-			}
+		case 0xED: case 0xEF:    // and read
+			clockRead(value == 0xED, out);
 			subReply(out, 3);
 			break;
-		}
 		default:
 			break;
 		}
@@ -742,6 +790,13 @@ static bool turboRead(uint16_t port, uint32_t clock, uint8_t* value) {
 		*value = M.patterns[(port >> 8) - 0x15][M.text[directAt(true)] * 8 + (port >> 1 & 7)];
 		return true;
 	}
+	if (port == 0x0FFE || port == 0x0FFF) {
+		// Reading these chooses the disks' density
+		diskTo(clock);
+		wd179xDensity(&M.disk, !(port & 1));
+		*value = 0xFF;
+		return true;
+	}
 	if (port >> 8 != 0x1F) {
 		return false;
 	}
@@ -757,7 +812,8 @@ static bool turboRead(uint16_t port, uint32_t clock, uint8_t* value) {
 		*value = z80CtcRead(&T.ctc, port & 3, clock);
 		break;
 	case 0xF:
-		*value = 0xF1;   // its switches: start from an ordinary disk, on a 15 kHz monitor
+		// Its switches: start from an ordinary disk, or a high-density one when that's in, on a 15 kHz monitor
+		*value = x1.drives.disk[0] && arqDiskHigh(x1.drives.disk[0]) ? 0xF5 : 0xF1;
 		break;
 	default:
 		*value = 0xFF;
@@ -1040,6 +1096,7 @@ void x1Reset(void) {
 	M.command = M.wants = M.replies = M.sent = 0;
 	M.vector = M.keyInterrupt = 0;
 	x1AyPower(&M.ay);
+	wd179xDensity(&M.disk, false);
 	wd179xReset(&M.disk, &x1.drives);
 	wd179xMotor(&M.disk, false);
 	M.motorLeft = 0;
@@ -1077,6 +1134,7 @@ void x1Power(unsigned model) {
 	memset(&M, 0, sizeof(M));
 	M.model = model;
 	M.soundClock = SLOT;
+	x1SetTime(2557u * DAY);   // 1 January 1987
 	M.deck = X1_STOP;
 	resampleFilter(&filter, X1_HZ / SLOT);
 	z80Power(MOSFET_NMOS);
@@ -1188,6 +1246,9 @@ void x1RunFrame(void) {
 	diskTo(M.clock);
 	tapeTo(M.clock);
 	uint32_t const over = M.clock;
+	M.timeRest += over;
+	M.time += M.timeRest / X1_HZ;
+	M.timeRest %= X1_HZ;
 	M.clock = M.videoClock = 0;
 	M.soundClock -= over;
 	M.diskClock -= over;

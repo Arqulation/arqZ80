@@ -76,6 +76,7 @@ struct X1State {
 	uint8_t key, modifiers;  // the last one held, as X1Key (0 for none)
 	uint16_t keyFrames;      // how long it has been
 	uint8_t before[X1_KEYS / 8];  // those held in the last frame
+	uint32_t time, timeRest;    // its clock, in seconds since 1980 began, and the T-states since the last
 	uint8_t deck, television;   // the last commands for the cassette deck (enum X1Deck) and the television, which can be asked for
 	uint8_t deckStopped;     // it has stopped, which a bit says until it's read
 	uint32_t tapeAt, tapeRest;  // the sample it's at, and the part of one left over (in samples a second by T-states)
@@ -132,6 +133,8 @@ enum { X1_ROM_SIZE = 0x1000, X1_FONT_SIZE = 0x800, X1_FONT = 0xE3995A57 };
 extern const uint32_t x1Roms[];
 void x1Power(unsigned model);
 void x1Reset(void);
+// The clock set, in seconds since 1980 began, after x1Power, which has it at the start of 1987. It goes by the machine's time then.
+void x1SetTime(uint32_t seconds);
 void x1RunFrame(void);
 // A disk in a drive, or NULL. It stays the caller's: it must be taken out before it's closed.
 void x1InsertDisk(unsigned drive, struct ArqDisk* disk);

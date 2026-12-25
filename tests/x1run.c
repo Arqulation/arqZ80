@@ -36,7 +36,7 @@ static size_t readFile(const char* folder, const char* name, uint8_t* to, size_t
 static struct ArqDisk* openDisk(const char* name) {
 	size_t const size = readFile("", name, file, sizeof(file));
 	const char* const dot = strrchr(name, '.');
-	return dot && !strcasecmp(dot, ".2d") ? arqDiskOpenSectors(file, size, 2, 16, 1) : arqDiskOpen(file, size);
+	return dot && !strcasecmp(dot, ".2d") ? arqDiskOpenSectors(file, size, 2, 16, 1) : arqDiskOpenHigh(file, size);
 }
 
 static struct ArqTape* openTape(const char* name) {

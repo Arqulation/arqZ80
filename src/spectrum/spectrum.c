@@ -836,7 +836,6 @@ static bool loadBlock(void) {
 
 void specInsertTape(struct ArqTape* tape) {
 	specPlayTape(false);
-	arqTapeClose(spec.tapeFile);
 	spec.tapeFile = tape;
 	arqTapeSeek(&M.tape, 0);
 }

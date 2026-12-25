@@ -115,7 +115,7 @@ void cpcInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side);
 void cpcDiskCommand(struct ArqDisk* disk, unsigned side, char command[24]);
 // Types what starts the disk in the first drive, or the tape without one, once BASIC is up
 void cpcStartMedia(void);
-// A tape in the recorder (cpc owns it from then on; NULL to take it out). The machine works its motor.
+// A tape in the recorder (NULL to take it out), the caller's still. The machine works its motor.
 void cpcInsertTape(struct ArqTape* tape);
 void cpcRewindTape(void);
 bool cpcTapeRuns(void);

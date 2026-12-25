@@ -122,7 +122,7 @@ void specReset(void);
 void specRunFrame(void);
 void specKey(unsigned key);
 
-// The tape in the recorder (spec owns it from then on; NULL to take it out)
+// The tape in the recorder (NULL to take it out). It stays the caller's: it must be taken out before it's closed
 void specInsertTape(struct ArqTape* tape);
 // A disk in the +3's drive 0 or 1, with the side that's up, or NULL for none. It stays the caller's: it must be taken out before it's closed.
 void specInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side);

@@ -140,7 +140,9 @@ int main(int argc, char** argv) {
 			return 2;
 		}
 		specPower((unsigned) model);
+		struct ArqTape* const previous = spec.tapeFile;
 		specInsertTape(tape);
+		arqTapeClose(previous);
 		spec.drives = (struct Upd765Drives) { .heads = { 1, 0 }, .cylinders = 42, .clock = 4000000, .disk = { spec.drives.disk[0] } };
 		struct ArqDisk* const before = spec.drives.disk[0];
 		specInsertDisk(0, disk, 0);

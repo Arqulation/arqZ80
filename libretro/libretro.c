@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
 #include "disks.h"
+#include "tapes.h"
 #include "files.h"
 #include "keys.h"
 #include "options.h"
@@ -1003,6 +1004,31 @@ static bool openDisks(const struct retro_game_info* game) {
 	return true;
 }
 
+// --- Tapes ---
+
+static void insertTape(struct ArqTape* tape) {
+	if (isCpc) {
+		cpcInsertTape(tape);
+		return;
+	}
+	specInsertTape(tape);
+	gameIn48 = tape && specTapeIn48(tape, tapesName(tapesSave()));
+}
+
+static bool openTapes(const struct retro_game_info* game) {
+	static const struct TapesGame how = { "tap|tzx|cdt", NULL, insertTape };
+	return tapesOpen(environ_cb, game, &how);
+}
+
+// The model for a tape, and whether it's for the CPC. A .cdt is that one's own, but the same file as a .tzx
+static int tapeModel(const struct retro_game_info* game, const struct ArqTape* tape, const char* name) {
+	const char* const path = game->path ? game->path : "";
+	isCpc = !optionIs(environ_cb, "arq_z80_computer", "spectrum") && (arqHasExtension(name, "cdt") ||
+		optionIs(environ_cb, "arq_z80_computer", "cpc") || computerOfPath(path) == COMPUTER_CPC);
+	int const timex = specTimexNamed(path);
+	return timex >= 0 ? timex : (int) specTapeModel(tape, name);
+}
+
 static bool startCpc(void) {
 	static const struct OptionChoice types[] = { { "0", 0 }, { "1", 1 }, { "2", 2 }, { "4", 4 } };
 	cpcPower(model, (unsigned) optionChoice(environ_cb, "arq_z80_cpc_crtc", types, 4, 0));
@@ -1040,7 +1066,7 @@ static bool start(void) {
 	if (spec.tapeFile) {
 		specRewindTape();
 	}
-	if (!gameData && !gameIsDisk) {
+	if (!gameData && !gameIsDisk && !gameIsTape) {
 		return true;
 	}
 	if (gameIsDock) {
@@ -1097,7 +1123,6 @@ bool retro_load_game(const struct retro_game_info* game) {
 	};
 	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 10, -1);
 	int best = SPEC_128K;
-	struct ArqTape* tape = NULL;
 	gameIsTape = gameIsDisk = gameIsCartridge = gameIsDock = gameIsPlus = false;
 	specInsertDock(NULL, 0);
 	spec.drives.heads[0] = 1;
@@ -1107,12 +1132,16 @@ bool retro_load_game(const struct retro_game_info* game) {
 	cpc.drives.cylinders = 42;
 	cpc.drives.clock = 4000000;
 	memset(cpc.analogue, 63, sizeof(cpc.analogue));
-	if (game && arqHasExtension(game->path ? game->path : "", "m3u")) {
+	bool const isPlaylist = game && arqHasExtension(game->path ? game->path : "", "m3u");
+	if (isPlaylist && openTapes(game)) {
+		gameIsTape = true;
+		best = tapeModel(game, tapesIn(), tapesName(0));
+	} else if (isPlaylist) {
 		gameIsDisk = true;
 		gameIn48 = false;
 		best = SPEC_PLUS3;
 		if (!openDisks(game)) {
-			arqLoadError(environ_cb, log_cb, "arqZ80", "The playlist has no disks in it");
+			arqLoadError(environ_cb, log_cb, "arqZ80", "The playlist has no disks or tapes in it");
 			retro_unload_game();
 			return false;
 		}
@@ -1143,14 +1172,10 @@ bool retro_load_game(const struct retro_game_info* game) {
 			!arqHasExtension(name, "tap") && !arqHasExtension(name, "cdt") && (best = zx81InsertTape(gameData, gameSize, name)) >= 0) {
 			isZx81 = true;
 		} else {
-			tape = arqTapeOpen(gameData, gameSize);
-			gameIsTape = true;
-			gameIn48 = tape && specTapeIn48(tape, name);
-			// A .cdt is the CPC's own, but the same file as a .tzx
-			isCpc = tape && !optionIs(environ_cb, "arq_z80_computer", "spectrum") && (arqHasExtension(name, "cdt") ||
-				optionIs(environ_cb, "arq_z80_computer", "cpc") || computerOfPath(game->path ? game->path : "") == COMPUTER_CPC);
-			int const timex = specTimexNamed(game->path ? game->path : "");
-			best = !tape ? -1 : with48k ? SPEC_48K : timex >= 0 ? timex : (int) specTapeModel(tape, name);
+			struct retro_game_info const file = { .path = name, .data = gameData, .size = gameSize };
+			gameIsTape = openTapes(game) || openTapes(&file);
+			best = !gameIsTape ? -1 : tapeModel(game, tapesIn(), tapesName(0));
+			best = best >= 0 && !isCpc && with48k ? SPEC_48K : best;
 		}
 		if (best < 0) {
 			arqLoadError(environ_cb, log_cb, "arqZ80", "This isn't a file for a computer arqZ80 has");
@@ -1182,8 +1207,11 @@ bool retro_load_game(const struct retro_game_info* game) {
 		model = !gameIsPlus && model == CPC_GX4000 ? CPC_6128PLUS : model;
 	}
 	readOptions();
-	specInsertTape(isCpc ? NULL : tape);
-	cpcInsertTape(isCpc ? tape : NULL);
+	specInsertTape(NULL);
+	cpcInsertTape(NULL);
+	if (gameIsTape) {
+		insertTape(tapesIn());
+	}
 	if (!findRoms(model) || !start()) {
 		retro_unload_game();
 		return false;
@@ -1202,6 +1230,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
+	tapesClose();
 	specInsertTape(NULL);
 	cpcInsertTape(NULL);
 	zx81InsertTape(NULL, 0, "");
@@ -1229,7 +1258,8 @@ static void* machine(size_t* size) {
 size_t retro_serialize_size(void) {
 	size_t size;
 	machine(&size);
-	return loaded ? size + OSK_STATE_SIZE + disksStateSize() : 0;
+	// (and which tape is in, for a game with several)
+	return loaded ? size + OSK_STATE_SIZE + disksStateSize() + (tapesCount() > 1) : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
@@ -1240,6 +1270,9 @@ bool retro_serialize(void* data, size_t size) {
 	const void* const m = machine(&own);
 	memcpy(data, m, own);
 	oskSave((uint8_t*) data + own);
+	if (tapesCount() > 1) {
+		((uint8_t*) data)[retro_serialize_size() - 1] = tapesSave();
+	}
 	return disksSave((uint8_t*) data + own + OSK_STATE_SIZE);
 }
 
@@ -1254,7 +1287,8 @@ bool retro_unserialize(const void* data, size_t size) {
 	if (from != model) {
 		return false;
 	}
-	if (!disksLoad((const uint8_t*) data + own + OSK_STATE_SIZE, disksStateSize())) {
+	if (!disksLoad((const uint8_t*) data + own + OSK_STATE_SIZE, disksStateSize()) ||
+		(tapesCount() > 1 && !tapesLoad(((const uint8_t*) data)[retro_serialize_size() - 1]))) {
 		return false;
 	}
 	memcpy(m, data, own);

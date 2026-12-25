@@ -13,7 +13,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [ ] The whole set: every game starts and answers its input. A few tapes hold only a 48K game but look for a 128K, and crash
   there; they need the 48K chosen in the options
 - [x] Tapes in real time, with loaders of games' own
-- [ ] Cheats, and more than one tape for a game
+- [x] More than one tape for a game: a zip, an .m3u or the files beside a "Side A", changed from the disk menu
+- [ ] Cheats
 
 ## 2. Disks, and the Amstrad CPC
 

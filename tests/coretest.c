@@ -388,6 +388,7 @@ int main(int argc, char** argv) {
 	SYM(retro_serialize_size);
 	SYM(retro_serialize);
 	SYM(retro_unserialize);
+	SYM(retro_reset);
 	SYM(retro_get_system_av_info);
 	SYM(retro_unload_game);
 	SYM(retro_deinit);
@@ -477,6 +478,10 @@ int main(int argc, char** argv) {
 			disk.set_image_index(diskIndex);
 		} else if (diskAt && disk.set_eject_state && frame == diskAt + 60) {
 			disk.set_eject_state(false);
+		}
+		// CORETEST_RESET=frame: the machine reset then
+		if (getenv("CORETEST_RESET") && frame == (unsigned) atoi(getenv("CORETEST_RESET"))) {
+			p_retro_reset();
 		}
 		cheatsAt(frame);
 		p_retro_run();

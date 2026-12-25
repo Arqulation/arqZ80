@@ -5,9 +5,11 @@ It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex rel
 
 ## Games
 
-`.tap`, `.tzx` and `.cdt` tapes, `.dsk` and `.ipf` disks (and `.m3u` lists of them), `.z80` and `.sna` snapshots, 16K `.rom` cartridges and the Timex 2068s' `.dck` ones, and the CPC Plus's and GX4000's `.cpr` (or their bare `.bin`), and the ZX81's `.p`, `.p81` and `.81` and the ZX80's `.o` and `.80` programs, also in a `.zip` or `.7z`. A tape
+`.tap`, `.tzx` and `.cdt` tapes, `.dsk` and `.ipf` disks (and `.m3u` lists of either), `.z80` and `.sna` snapshots, 16K `.rom` cartridges and the Timex 2068s' `.dck` ones, and the CPC Plus's and GX4000's `.cpr` (or their bare `.bin`), and the ZX81's `.p`, `.p81` and `.81` and the ZX80's `.o` and `.80` programs, also in a `.zip` or `.7z`. A tape
 starts by itself, on the model its name or its code asks for. A disk starts on the +3 or the CPC, whichever its folder's
 name or its contents say it's for, and a `.cdt` on the CPC; a folder or a name with Timex, TC2048, TC2068 or TS2068 in it picks that machine; Computer in the options settles it by hand.
+
+A game on several tapes, or both sides of one, is changed from the frontend's disk menu: put them in a zip or an `.m3u`, or start the file named "Side A", "Part 1" or "Tape 1" with the others beside it.
 
 ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN.
 

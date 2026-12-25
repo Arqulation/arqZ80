@@ -317,7 +317,6 @@ void cpcRewindTape(void) {
 }
 
 void cpcInsertTape(struct ArqTape* tape) {
-	arqTapeClose(cpc.tapeFile);
 	cpc.tapeFile = tape;
 	cpcRewindTape();
 }

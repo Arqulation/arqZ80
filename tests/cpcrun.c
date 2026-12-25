@@ -132,7 +132,9 @@ int main(int argc, char** argv) {
 	if (cpc.tapeFile) {
 		printf("tape at block %u of %u, %s\n", cpc.m.tape.block, cpc.tapeFile->count, cpcTapeRuns() ? "running" : "stopped");
 	}
+	struct ArqTape* const last = cpc.tapeFile;
 	cpcInsertTape(NULL);
+	arqTapeClose(last);
 	arqDiskClose(disk);
 	return 0;
 }

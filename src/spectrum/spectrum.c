@@ -279,15 +279,17 @@ static void videoTo(uint32_t clock) {
 	}
 }
 
-// The border, in cells of 4 T-states (8 pixels), 44 a line
-enum { CELLS = SPEC_WIDTH / 8 };
+// The border, counted in T-states (2 dots each), 176 a line. Sinclair's video chip takes a new colour only every fourth;
+// the Pentagon's at once.
+enum { DOTS = 2, CELLS = SPEC_WIDTH / DOTS };
 
 static void borderTo(uint32_t clock) {
 	// (Before the interrupt, for a 60 Hz picture)
-	int32_t const first = (int32_t) (t.delays + 1) - SPEC_BORDER * (int32_t) t.line - SPEC_BORDER / 2;
+	int32_t const first = (int32_t) (t.delays + 1) - SPEC_BORDER * (int32_t) t.line - SPEC_BORDER / DOTS;
 	uint32_t target = 0;
 	if ((int32_t) clock > first) {
-		uint32_t const since = (uint32_t) ((int32_t) clock - first), line = since / t.line, cell = (since % t.line + 3) / 4;
+		uint32_t const since = (uint32_t) ((int32_t) clock - first), line = since / t.line, in = since % t.line;
+		uint32_t const cell = M.model == SPEC_PENTAGON ? in : (in + 3) & ~3u;
 		target = line >= SPEC_HEIGHT ? SPEC_HEIGHT * CELLS : line * CELLS + (cell < CELLS ? cell : CELLS);
 	}
 	uint32_t cell = M.borderCell;
@@ -298,16 +300,23 @@ static void borderTo(uint32_t clock) {
 	if (spec.skipVideo) {
 		return;
 	}
-	uint64_t const colour = spec.palette[M.scld & 4 ? wideInk() ^ 7 : M.border] * 0x0001000100010001ull;
+	enum { LEFT = SPEC_BORDER / DOTS, RIGHT = LEFT + SPEC_SCREEN_WIDTH / DOTS };
+	uint16_t const colour = spec.palette[M.scld & 4 ? wideInk() ^ 7 : M.border];
 	while (cell < target) {
+		// A run of it: to the line's end, or to the screen
 		unsigned const line = cell / CELLS, x = cell % CELLS;
-		if (x == SPEC_BORDER / 8 && line >= SPEC_BORDER && line < SPEC_BORDER + SPEC_SCREEN_HEIGHT) {
-			cell += SPEC_SCREEN_WIDTH / 8;
+		bool const beside = line >= SPEC_BORDER && line < SPEC_BORDER + SPEC_SCREEN_HEIGHT;
+		if (beside && x >= LEFT && x < RIGHT) {
+			cell += RIGHT - x;
 			continue;
 		}
-		uint64_t const pixels[2] = { colour, colour };
-		memcpy(&spec.picture[line * SPEC_WIDTH + x * 8], pixels, sizeof(pixels));
-		cell++;
+		uint32_t end = cell - x + (beside && x < LEFT ? LEFT : CELLS);
+		end = end < target ? end : target;
+		uint16_t* const to = &spec.picture[line * SPEC_WIDTH];
+		for (unsigned i = x * DOTS; i < (x + end - cell) * DOTS; i++) {
+			to[i] = colour;
+		}
+		cell = end;
 	}
 }
 

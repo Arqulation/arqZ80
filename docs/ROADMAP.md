@@ -47,8 +47,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [ ] The Plus's analogue joysticks, the time its DMA takes from the CPU, and a French cartridge's keyboard for a disk's
       typed start
 - [x] The Pentagon 128: its timing, TR-DOS, and the Beta Disk's .trd and .scl disks, started by themselves
-- [ ] The Pentagon's border in steps of 2 dots (it's drawn in 8, the Sinclair machines' step), its second drive, and the
-      later ones with more memory
+- [x] The Pentagon's border in steps of 2 dots (the Sinclair machines' are 8)
+- [ ] The Pentagon's second drive, and the later ones with more memory
 - [x] ZX81 and ZX80: the picture as the CPU draws it, and tapes loaded at once
 - [ ] ZX81: high resolution through the refresh address and a ZON X-81's sound are in, but no program has tested them yet
 - [ ] ZX81: the character boards and other graphics add-ons, more memory than 16K, and several tapes for a program
@@ -57,6 +57,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 
 - What the uPD765 does after a byte is missed. The data sheet says the command ends, not when; here it ends with the sector,
   its other bytes still coming, as that protection needs.
+- Which dot of a Pentagon's border an `OUT` first changes. Here it's the one drawn as the write's I/O cycle begins its
+  second T-state; no test on a real one has checked it.
 - How far a television follows a ZX81 program's own display. Here a frame may have 200 to 380 lines; one game has 354.
 - Whether the refresh address on the bus delays the CPU as any other does. The reference pages leave it out; here it
   does. A hardware test decides.

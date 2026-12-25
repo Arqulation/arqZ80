@@ -60,7 +60,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] Sharp X1 turbo: its timers and DMA, kanji, 400 lines, twice the video memory, and the FM sound board
 - [x] Sharp X1 turbo: high-density disks, and the mouse on its serial chip
 - [ ] Sharp X1 turbo: one game that stays black after its maker's logo (in MAME too)
-- [ ] Sharp X1 turbo Z: its 4,096 colours. Its BASIC stops before its prompt on a turbo, and a paint program for it takes no choice there
+- [x] Sharp X1 turbo Z: its 4,096 colours and the turbo Z II's bank memory. It has no picture from a video camera, mosaics or chroma key
 
 ## Open questions about the hardware
 
@@ -80,11 +80,13 @@ under `src/`. Arqulators holds what other emulators can use too.
 - How long an X1's drive turns once its motor is let go, which its ROM relies on. Here 1.2 seconds, as MAME has it.
 - How long Western Digital's controllers are busy with a RESTORE at the first track. The data sheet ends it at once, but two
   X1 games wait to see it busy: here 32 microseconds.
-- How an X1 turbo's two sets of graphics make 400 lines. Here they take turns, a line each; no game tried so far has shown whether that's right.
+- How an X1 turbo's two sets of graphics make 400 lines. Here they take turns, a line each, as x1center's notes on the computer have it.
 - What an X1 turbo's switches read as. Here they ask for the kind of disk that's in the first drive.
 - Whether an X1's ROM is slower than its RAM. Here each read of it takes a T-state more: the ROM's tape routine and the copies
   of it that run in RAM count differently for the same wait, and recordings of real tapes only load with it. The turbo's own
-  routine counts as the copies in RAM do, so its ROM is taken to be as fast as its RAM.
+  routine counts as the copies in RAM do, so its ROM is taken to be as fast as its RAM. x1center's notes have a wait of one
+  T-state in instruction fetches alone, from Sharp's diagram, but with that about eight tapes no longer load.
+- What an X1 turbo Z shows with the text's place set to 3 and two screens of graphics. Here it's as with 0, in front.
 - Which lines of a kanji of normal height an X1 turbo shows in rows of 8 lines. Here it's every second one, which fits what tall
   ones show there.
 - Where an X1's deck stops when it searches for a program. Here it's after 4 seconds with nothing on the tape, as MAME's notes say.

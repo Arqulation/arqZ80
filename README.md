@@ -1,7 +1,7 @@
 # arqZ80
 
 An emulator of home computers built on the Z80, for ARM and x86 handhelds, as a libretro core and an app of its own.
-It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex relatives the TC2048, TC2068 and TS2068, the Russian Pentagon with its Beta Disk drive, and the Amstrad CPC 464, 664 and 6128, the 464 Plus and 6128 Plus and the GX4000 console, the ZX81 and ZX80, and the Sharp X1 and X1 turbo; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
+It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex relatives the TC2048, TC2068 and TS2068, the Russian Pentagon with its Beta Disk drive, and the Amstrad CPC 464, 664 and 6128, the 464 Plus and 6128 Plus and the GX4000 console, the ZX81 and ZX80, and the Sharp X1, X1 turbo and X1 turbo Z; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
 
 ## Games
 
@@ -14,7 +14,7 @@ A game on several tapes, or both sides of one, is changed from the frontend's di
 ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN.
 
 A Sharp X1's disks are `.d88` and `.2d` ones, started by its own ROM. It has two drives, and many games want a disk in each: the second has the game's second disk by itself, and Second Disk Drive in the options puts another there. A few disks
-only hold programs for Sharp's BASIC, and stop at the ROM's menu with "File mode error". With the X1 turbo's files in the system folder they run on a turbo, as games for it need, and plain X1 games too; Sharp X1 Model in the options chooses. The turbo also reads and writes high-density `.d88` disks, with a blank one
+only hold programs for Sharp's BASIC, and stop at the ROM's menu with "File mode error". With the X1 turbo's files in the system folder they run on a turbo, as games for it need, and plain X1 games too; Sharp X1 Model in the options chooses. The turbo Z there has 4,096 colours and 64 KB more memory, for the few programs made for it. The turbo also reads and writes high-density `.d88` disks, with a blank one
 to save on beside them, and has
 Sharp's mouse: yours moves it, or the right stick, with R2 and L2 as its left and right buttons once a program uses it.
 
@@ -48,7 +48,7 @@ They go in the system folder, and are known by their contents, whatever they're 
 | CPC 6128 | `cpc6128.rom`, `cpc_amsdos.rom` |
 | ZX81 | `zx81.rom` |
 | ZX80 | `zx80.rom` |
-| Sharp X1 turbo | `iplrom.x1t`, `fnt0816.x1`, `fnt0808.x1`; for its kanji MAME's `x1turbo.zip`, or `kanji1.rom` to `kanji4.rom` out of it |
+| Sharp X1 turbo and turbo Z | `iplrom.x1t`, `fnt0816.x1`, `fnt0808.x1`; for its kanji MAME's `x1turbo.zip`, or `kanji1.rom` to `kanji4.rom` out of it |
 | Sharp X1 | `iplrom.x1`, `fnt0808.x1`; for tapes in BASIC `cz8cb01.2d`, a disk with HuBASIC CZ-8CB01 |
 | CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge |
 

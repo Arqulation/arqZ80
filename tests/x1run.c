@@ -10,6 +10,7 @@
 //   X1RUN_AFTER=n     a tape's run ends once its deck has been still for n frames, with keys pressed in the second half of them
 //   X1RUN_EVERY=n     a picture every n frames
 //   X1RUN_TURBO=1     an X1 turbo
+//   X1RUN_Z=1         an X1 turbo Z
 //   X1RUN_MOUSE="f:x,y,b;..."  from frame f on the mouse moves by x and y each frame, with those buttons down (1 left, 2 right)
 //   X1RUN_STATE=file  the machine's state at the end is written there
 //   X1RUN_CHECK=1     a state is saved and loaded after every frame, which must change nothing
@@ -69,14 +70,14 @@ static void shot(const char* folder, const char* name, int frame) {
 	fprintf(out, "P6\n%d %d\n255\n", X1_WIDTH, X1_HEIGHT_MOST);
 	for (int i = 0; i < X1_HEIGHT_MOST * X1_WIDTH; i++) {
 		unsigned const v = x1.picture[i / X1_WIDTH / each * X1_WIDTH + i % X1_WIDTH];
-		uint8_t const rgb[3] = { (uint8_t) (v >> 11 ? 255 : 0), (uint8_t) (v >> 5 & 63 ? 255 : 0), (uint8_t) (v & 31 ? 255 : 0) };
+		uint8_t const rgb[3] = { (uint8_t) ((v >> 11) * 255 / 31), (uint8_t) ((v >> 5 & 63) * 255 / 63), (uint8_t) ((v & 31) * 255 / 31) };
 		fwrite(rgb, 1, 3, out);
 	}
 	fclose(out);
 }
 
 int main(int argc, char** argv) {
-	unsigned const model = getenv("X1RUN_TURBO") ? X1_TURBO : X1_PLAIN;
+	unsigned const model = getenv("X1RUN_Z") ? X1_TURBO_Z : getenv("X1RUN_TURBO") ? X1_TURBO : X1_PLAIN;
 	static const char* const kanji[4] = { "kanji4.rom", "kanji2.rom", "kanji3.rom", "kanji1.rom" };
 	for (size_t i = 0; argc > 3 && i < 4; i++) {
 		readFile(argv[1], kanji[i], &x1.kanji[i << 15], 0x8000);
@@ -84,8 +85,8 @@ int main(int argc, char** argv) {
 	if (argc > 3) {
 		readFile(argv[1], "fnt0816.x1", x1.tallFont, sizeof(x1.tallFont));
 	}
-	size_t const size = model == X1_TURBO ? 0x8000 : X1_ROM_SIZE;
-	if (argc < 4 || readFile(argv[1], model == X1_TURBO ? "ipl.x1t" : "ipl.x1", x1.rom, size) != size ||
+	size_t const size = model != X1_PLAIN ? 0x8000 : X1_ROM_SIZE;
+	if (argc < 4 || readFile(argv[1], model != X1_PLAIN ? "ipl.x1t" : "ipl.x1", x1.rom, size) != size ||
 		readFile(argv[1], "fnt0808.x1", x1.font, sizeof(x1.font)) != sizeof(x1.font)) {
 		fprintf(stderr, "x1run <ROMs> <pictures> <disk>...\n");
 		return 2;

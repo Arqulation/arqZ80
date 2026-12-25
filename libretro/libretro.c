@@ -160,8 +160,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 			{ "gx4000", "GX4000" }, { NULL, NULL } }, "6128" },
 	{ "arq_z80_x1_model", "Sharp X1 Model", "Model",
 		"The turbo needs its own ROM and characters in the system folder (iplrom.x1t and fnt0816.x1), and most of its games its kanji (MAME's x1turbo.zip). "
-		"Auto: a turbo when they're there. Applies when a game is loaded.",
-		NULL, "system", { { "auto", "Auto" }, { "x1", "X1" }, { "turbo", "X1 turbo" }, { NULL, NULL } }, "auto" },
+		"Auto: a turbo when they're there. The turbo Z has 4,096 colours, for the few programs made for it. Applies when a game is loaded.",
+		NULL, "system", { { "auto", "Auto" }, { "x1", "X1" }, { "turbo", "X1 turbo" }, { "turboz", "X1 turbo Z" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_cpc_crtc", "Video Chip", NULL,
 		"Amstrad fitted several makes of the CPC's video chip, and a few games and demos need one of them. The Plus ones have their own. Applies on Restart.",
 		NULL, "system", { { "0", "Type 0 (HD6845S)" }, { "1", "Type 1 (UM6845R)" }, { "2", "Type 2 (MC6845)" }, { "4", "Type 4 (AMS40226)" }, { NULL, NULL } }, "0" },
@@ -596,7 +596,7 @@ static void giveInputs(void) {
 	}
 	list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Joystick" };
 	list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Joystick" };
-	if (isX1 && model == X1_TURBO) {
+	if (isX1 && model != X1_PLAIN) {
 		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Mouse X" };
 		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Mouse Y" };
 	}
@@ -1119,10 +1119,10 @@ static bool findTurboRoms(void) {
 
 static bool findX1Roms(void) {
 	bool found = false;
-	bool const turbo = optionIs(environ_cb, "arq_z80_x1_model", "turbo");
+	bool const z = optionIs(environ_cb, "arq_z80_x1_model", "turboz"), turbo = z || optionIs(environ_cb, "arq_z80_x1_model", "turbo");
 	model = X1_PLAIN;
 	if ((turbo || !optionIs(environ_cb, "arq_z80_x1_model", "x1")) && findTurboRoms()) {
-		model = X1_TURBO;
+		model = z ? X1_TURBO_Z : X1_TURBO;
 		found = true;
 	} else if (turbo) {
 		arqLoadError(environ_cb, log_cb, "arqZ80", "The Sharp X1 turbo needs its ROM and characters in the system folder (iplrom.x1t, fnt0816.x1, fnt0808.x1)");

@@ -20,6 +20,8 @@
 // One clock counts the CPU's T-states, 4 to a microsecond, from the frame's start. The 6845 runs from the picture's own crystal
 // (42.954545 MHz), and a frame from one of its vertical syncs to the next.
 //
+// The X1 turbo Z (1986) is a turbo with 4,096 colours.
+//
 // The X1 turbo (1984) is the same with a larger ROM, a second set of graphics, a third byte for each character (kanji and lines under
 // them), characters of 16 lines, 400 lines on a monitor of 24 kHz, a DMA that feeds the disk, timers, and Yamaha's OPM on a board.
 
@@ -38,7 +40,7 @@ enum X1Key {
 };
 // The keys that change the others, by their bits in what the sub CPU sends
 enum X1Deck { X1_EJECT, X1_STOP, X1_PLAY, X1_WIND, X1_REWIND, X1_NEXT, X1_BEFORE, X1_RECORD = 10 };
-enum X1Model { X1_PLAIN, X1_TURBO, X1_MODELS };
+enum X1Model { X1_PLAIN, X1_TURBO, X1_TURBO_Z, X1_MODELS };
 enum { X1_CONTROL = 1, X1_SHIFT = 2, X1_KANA = 4, X1_CAPS = 8, X1_GRAPH = 16 };
 // A joystick's bits
 // (X1_HOLDS and one of the modifiers, or X1_JOY and one of these, is a key for x1Key)
@@ -105,6 +107,16 @@ struct X1State {
 		uint8_t kanji[0x800];    // each character's third byte
 		uint8_t graphics[3][0x4000];
 	} turbo;
+	// The turbo Z's alone, after a turbo's
+	struct X1TurboZ {
+		uint8_t mode, order, access;   // its ports 1FB0, 1FC0 and 1FC5
+		uint8_t latch;                 // the blue of the colour that's to be read
+		uint8_t text[8];               // the text's colours, two bits each of green, red and blue
+		uint8_t bank;                  // port 0B00: which half of its bank memory is where the RAM's lower half was, if any
+		uint8_t others[8];             // the rest of its ports, for the video it takes in, which read back
+		uint16_t colours[0x1000];      // the graphics', four bits each of green, red and blue
+		uint8_t banks[2][0x8000];
+	} z;
 };
 size_t x1StateSize(unsigned model);
 

@@ -22,7 +22,9 @@ enum { VIDEO_HZ = 42954545, WIDE = 0x40, SEVERAL = 0x20 };
 // reach; the patterns' ports by address; and graphics of 16 lines a character
 enum X1Screen { SCREEN_FAST = 1, SCREEN_TWICE = 2, SCREEN_TALL = 4, SCREEN_SHOWN = 8, SCREEN_REACHED = 16, SCREEN_DIRECT = 32, SCREEN_LONG = 64 };
 #define T x1.m.turbo
-#define IS_TURBO (M.model == X1_TURBO)
+#define IS_TURBO (M.model >= X1_TURBO)
+#define IS_Z (M.model == X1_TURBO_Z)
+#define Z x1.m.z
 // Monitors lock to frames about this long, in T-states
 enum { FRAME_LEAST = 50000, FRAME_MOST = 90000 };
 
@@ -92,6 +94,107 @@ static void textDots(unsigned at, unsigned column, unsigned line, uint8_t dots[3
 	}
 }
 
+// --- The turbo Z's colours (after the tables in x1center's notes on the X1) ---
+
+// Port 1FB0: many colours, and two screens of 64 or 64 alone; port 1FC0: two screens, bank 1's in front, and what the text is behind;
+// port 1FC5: the palette can be reached, and is read
+enum { Z_MANY = 0x80, Z_64 = 0x10, Z_TWO = 0x10, Z_SWAPPED = 8, Z_ORDER = 3, Z_REACHED = 0x80, Z_READ = 8 };
+
+static uint16_t shade(unsigned colour) {
+	unsigned const g = colour >> 8 & 15, r = colour >> 4 & 15, b = colour & 15;
+	return (uint16_t) ((r << 1 | r >> 3) << 11 | (g << 2 | g >> 2) << 5 | b << 1 | b >> 3);
+}
+
+// Eight dots. A colour's number has up to four bits each of green, red and blue, the highest first: from the two halves of a bank's memory
+// with 40 columns, and from both banks where they aren't a line each or a screen each.
+static void drawMany(uint16_t* to, unsigned from, unsigned line, bool second, const uint8_t text[3], unsigned across) {
+	bool const narrow = across == 8, fine = (T.screen & (SCREEN_FAST | SCREEN_TWICE)) == SCREEN_FAST;
+	bool const two = !narrow && !fine && Z.mode & Z_64;
+	const uint8_t* planes[2][4];   // of each screen, the bits from the highest; the colours are 0x4000 bytes apart
+	unsigned bits = 0;
+	from |= (line & 7u) << 11;
+	const uint8_t* const banks[2] = { M.graphics[0], T.graphics[0] };
+	if (narrow) {
+		planes[0][bits++] = &banks[fine && second][from];
+		if (!fine) {
+			planes[0][bits++] = &banks[1][from];
+		}
+	} else {
+		unsigned const half = from & ~0x400u;
+		unsigned const first = two ? (Z.order & (Z_TWO | Z_SWAPPED)) == (Z_TWO | Z_SWAPPED) : fine && second;
+		for (unsigned bank = 0; bank < (two || fine ? 1u : 2u); bank++) {
+			planes[0][bits++] = &banks[first ^ bank][half];
+			planes[0][bits++] = &banks[first ^ bank][half | 0x400];
+		}
+		planes[1][0] = &banks[!first][half];
+		planes[1][1] = &banks[!first][half | 0x400];
+	}
+	unsigned const screens = two && Z.order & Z_TWO ? 2 : 1, order = Z.order & Z_ORDER;
+	// The text is in front, behind the first screen, or behind both
+	unsigned const before = screens == 1 ? order & 1 : order == 1 ? 2 : order == 2;
+	for (int i = 7; i >= 0; i--) {
+		unsigned numbers[2] = { 0, 0 };
+		for (unsigned s = 0; s < screens; s++) {
+			for (unsigned colour = 0; colour < 3; colour++) {
+				// (blue's memory is first and then red's and green's, as their bits are from the lowest)
+				for (unsigned b = 0; b < bits; b++) {
+					numbers[s] |= (planes[s][b][colour * 0x4000] >> i & 1u) << (colour * 4 + 3 - b);
+				}
+			}
+		}
+		unsigned const code = (text[0] >> i & 1u) | (text[1] >> i & 1u) << 1 | (text[2] >> i & 1u) << 2;
+		bool const graphics = numbers[0] || !numbers[1];
+		uint16_t dot;
+		if (code && !(before && numbers[0]) && !(before == 2 && numbers[1])) {
+			unsigned const c = Z.text[code];
+			dot = shade((c >> 4 & 3) * 5 << 8 | (c >> 2 & 3) * 5 << 4 | (c & 3) * 5);
+		} else {
+			dot = shade(Z.colours[numbers[!graphics]]);
+		}
+		*to++ = dot;
+		if (across == 16) {
+			*to++ = dot;
+		}
+	}
+}
+
+// The palette's ports: the address has a colour's green and red, and the byte its blue and how bright it is to be. As three ports, for
+// what they make of blue, red and green.
+static unsigned manyAt(uint16_t port, uint8_t blue) {
+	// (Of 64 colours' numbers the low bits are 0)
+	return ((port & 0xFFu) << 4 | (blue & 15u)) & (Z.mode & Z_64 ? 0xCCC : 0xFFF);
+}
+
+static bool manyReached(void) {
+	return IS_Z && Z.mode & Z_MANY;
+}
+
+static void manyWrite(uint16_t port, uint8_t value) {
+	if (!(Z.access & Z_REACHED)) {
+		return;
+	}
+	if (Z.access & Z_READ) {
+		Z.latch = value >> 4;
+		return;
+	}
+	unsigned const shift = (port >> 8 & 3) * 4;
+	uint16_t* const c = &Z.colours[manyAt(port, value >> 4)];
+	*c = (uint16_t) ((*c & ~(15u << shift)) | (value & 15u) << shift);
+}
+
+static uint8_t manyRead(uint16_t port) {
+	return (Z.access & (Z_REACHED | Z_READ)) != (Z_REACHED | Z_READ) ? 0xFF : (uint8_t) (Z.latch << 4 | (Z.colours[manyAt(port, Z.latch)] >> (port >> 8 & 3) * 4 & 15));
+}
+
+// The turbo Z II's bank memory (a board with Sharp's BASIC for the first Z): port 0B00 has its half, and a bit for the computer's own
+enum { BANK_OWN = 0x10, BANK_BITS = 0x3F };
+
+// Its registers, 1FB0 to 1FC5; NULL for a port that isn't one
+static uint8_t* manyRegister(uint16_t port) {
+	return !IS_Z ? NULL : port == 0x1FB0 ? &Z.mode : port > 0x1FB8 && port < 0x1FC0 ? &Z.text[port & 7] : port == 0x1FC0 ? &Z.order : port == 0x1FC5 ? &Z.access :
+		port > 0x1FC0 && port < 0x1FC5 ? &Z.others[port & 7] : NULL;
+}
+
 static void draw(const struct Mc6845* c) {
 	unsigned const column = c->column, at = c->ma & 0x7FF;
 	if (!column) {
@@ -119,8 +222,9 @@ static void draw(const struct Mc6845* c) {
 		textDots(at, column, c->line, text);
 		uint8_t (*graphics)[0x4000] = M.graphics;
 		unsigned from = at;
+		bool second = false;
 		if (IS_TURBO) {
-			bool second = T.screen & SCREEN_SHOWN;
+			second = T.screen & SCREEN_SHOWN;
 			if ((T.screen & (SCREEN_FAST | SCREEN_TWICE)) == SCREEN_FAST) {
 				// 400 lines: both sets of graphics, a line from each by turns
 				second = line & 1;
@@ -129,12 +233,17 @@ static void draw(const struct Mc6845* c) {
 			graphics = second ? T.graphics : graphics;
 			from |= T.screen & SCREEN_LONG ? (line & 8) << 7 : 0;
 		}
+		uint16_t* to = &x1.picture[y * X1_WIDTH + (column + margin) * across];
+		if (IS_Z && Z.mode & Z_MANY) {
+			drawMany(to, from, line, second, text, across);
+			M.second = wide;
+			return;
+		}
 		from |= (line & 7u) << 11;
 		uint8_t const blue = graphics[0][from], red = graphics[1][from], green = graphics[2][from];
 		uint8_t const black = IS_TURBO ? T.black : 0;
 		uint8_t const look = M.attributes[M.second ? (at - 1) & 0x7FF : at];
 		bool const blackText = black & 8 && !((look ^ black) & 7);
-		uint16_t* to = &x1.picture[y * X1_WIDTH + (column + margin) * across];
 		for (int i = 7; i >= 0; i--) {
 			unsigned const dot = (blue >> i & 1u) | (red >> i & 1u) << 1 | (green >> i & 1u) << 2;
 			unsigned colour = (text[0] >> i & 1u) | (text[1] >> i & 1u) << 1 | (text[2] >> i & 1u) << 2;
@@ -771,6 +880,10 @@ static bool turboRead(uint16_t port, uint32_t clock, uint8_t* value) {
 		*value = M.patterns[(port >> 8) - 0x15][M.text[directAt(true)] * 8 + (port >> 1 & 7)];
 		return true;
 	}
+	if (port == 0x0B00 && IS_Z) {
+		*value = Z.bank;
+		return true;
+	}
 	if (port == 0x0FFE || port == 0x0FFF) {
 		// Reading these chooses the disks' density
 		diskTo(clock);
@@ -781,7 +894,15 @@ static bool turboRead(uint16_t port, uint32_t clock, uint8_t* value) {
 	if (port >> 8 != 0x1F) {
 		return false;
 	}
+	const uint8_t* const many = manyRegister(port);
+	if (many) {
+		*value = *many;
+		return true;
+	}
 	switch (port >> 4 & 15) {
+	case 0xE:
+		*value = IS_Z ? T.black : 0xFF;
+		break;
 	case 0x8:
 		*value = z80DmaRead(&T.dma);
 		break;
@@ -831,12 +952,21 @@ static bool turboWrite(uint16_t port, uint8_t value, uint32_t clock) {
 		}
 		return true;
 	}
+	if (port == 0x0B00 && IS_Z) {
+		Z.bank = value & BANK_BITS;
+		return true;
+	}
 	if (port >= 0x1500 && port < 0x1800 && T.screen & SCREEN_DIRECT) {
 		M.patterns[(port >> 8) - 0x15][M.text[directAt(true)] * 8 + (port >> 1 & 7)] = value;
 		return true;
 	}
 	if (port >> 8 != 0x1F) {
 		return false;
+	}
+	uint8_t* const many = manyRegister(port);
+	if (many) {
+		*many = value;
+		return true;
 	}
 	switch (port >> 4 & 15) {
 	case 0x8:
@@ -900,6 +1030,8 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 		return wd179xRead(&M.disk, &x1.drives, port & 3);
 	}
 	switch (port >> 8) {
+	case 0x10: case 0x11: case 0x12:
+		return manyReached() ? manyRead(port) : 0xFF;
 	case 0x14:
 		return x1.font[patternAt()];
 	case 0x15: case 0x16: case 0x17:
@@ -968,6 +1100,10 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 	}
 	switch (port >> 8) {
 	case 0x10: case 0x11: case 0x12:
+		if (manyReached()) {
+			manyWrite(port, value);
+			break;
+		}
 		M.planes[(port >> 8) - 0x10] = value;
 		break;
 	case 0x13:
@@ -1017,18 +1153,32 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 
 // --- The CPU (its clocks are counted before each access) ---
 
+// (writes to banks there aren't)
+static uint8_t outside;
+
+static uint8_t* banked(uint16_t address) {
+	return (Z.bank & 15) < 2 ? &Z.banks[Z.bank & 1][address] : &outside;
+}
+
 static inline uint8_t memoryRead(uint16_t address) {
+	if (IS_Z && address < 0x8000 && !(Z.bank & BANK_OWN)) {
+		return (Z.bank & 15) < 2 ? *banked(address) : 0xFF;
+	}
 	if (address >= 0x8000 || M.ramOnly) {
 		return M.ram[address];
 	}
-	// The ROM is slower by a T-state. (Nothing found says so, but its tape routine waits 35 rounds of DEC A, JP NZ to the middle of
-	// a wave, and the same routine copied to RAM by games and BASIC has 46: as long, if each of the ROM's four reads has one more. The
-	// turbo's ROM has 47, so that one isn't slower.)
+	// The plain X1's ROM is slower by a T-state. (Its tape routine waits 35 rounds of DEC A, JP NZ to the middle of a wave, and the
+	// same routine copied to RAM by games and BASIC has 46: as long, if each of the ROM's four reads has one more. The turbo's ROM has
+	// 47, so that one isn't slower. Sharp's diagram is said to have a wait in fetches alone, but with that several tapes don't load.)
 	M.clock += !IS_TURBO;
 	return x1.rom[IS_TURBO ? address : address & 0xFFF];
 }
 
 static inline void memoryWrite(uint16_t address, uint8_t value) {
+	if (IS_Z && address < 0x8000 && !(Z.bank & BANK_OWN)) {
+		*banked(address) = value;
+		return;
+	}
 	M.ram[address] = value;
 }
 
@@ -1087,6 +1237,10 @@ void x1Reset(void) {
 	M.motorLeft = 0;
 	if (IS_TURBO) {
 		T.screen = T.black = T.romRead = 0;
+		if (IS_Z) {
+			Z.mode = Z.order = Z.access = Z.latch = 0;
+			Z.bank = BANK_OWN;
+		}
 		x1SerialReset(&T.serial);
 		z80CtcReset(&T.ctc);
 		z80CtcReset(&T.boardCtc);
@@ -1097,7 +1251,7 @@ void x1Reset(void) {
 }
 
 size_t x1StateSize(unsigned model) {
-	return model == X1_TURBO ? sizeof(struct X1State) : offsetof(struct X1State, turbo);
+	return model == X1_TURBO_Z ? sizeof(struct X1State) : model == X1_TURBO ? offsetof(struct X1State, z) : offsetof(struct X1State, turbo);
 }
 
 void x1Key(unsigned key) {
@@ -1132,6 +1286,14 @@ void x1Power(unsigned model) {
 		z80CtcPower(&T.ctc);
 		z80CtcPower(&T.boardCtc);
 		x1OpmPower(&T.opm);
+	}
+	if (IS_Z) {
+		for (unsigned i = 0; i < 0x1000; i++) {
+			Z.colours[i] = (uint16_t) i;
+		}
+		for (unsigned i = 0; i < 8; i++) {
+			Z.text[i] = (uint8_t) ((i >> 2 & 1) * 0x30 | (i >> 1 & 1) * 0x0C | (i & 1) * 3);
+		}
 	}
 	x1Reset();
 }
@@ -1198,8 +1360,7 @@ static void turboInstruction(void) {
 	uint16_t const pc = M.cpu.pc;
 	bool returns = false;
 	if (timersAsk) {
-		bool const low = pc < 0x7FFF && !M.ramOnly;
-		returns = low ? x1.rom[pc] == 0xED && x1.rom[pc + 1] == 0x4D : M.ram[pc] == 0xED && M.ram[(uint16_t) (pc + 1)] == 0x4D;
+		returns = memoryRead(pc) == 0xED && memoryRead((uint16_t) (pc + 1)) == 0x4D;
 	}
 	z80Instruction();
 	if (returns) {
@@ -1300,6 +1461,7 @@ bool x1Loaded(unsigned model) {
 		T.opmClock = T.opmClock > 64 ? 0 : T.opmClock;
 		x1SerialLoaded(&T.serial);
 		T.romRead &= 1;
+		Z.latch &= 15;
 		timersLook();
 	}
 	return true;

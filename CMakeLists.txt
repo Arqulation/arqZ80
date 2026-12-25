@@ -69,6 +69,9 @@ target_link_libraries(x1run arq_z80 m)
 # The X1 turbo's serial chip and mouse
 add_executable(serialtest tests/serialtest.c)
 target_link_libraries(serialtest arq_z80)
+# The X1 turbo Z's colours, palette and bank memory
+add_executable(x1ztest tests/x1ztest.c)
+target_link_libraries(x1ztest arq_z80)
 add_executable(cheatstest tests/cheatstest.c)
 target_link_libraries(cheatstest arq_z80)
 add_executable(whichtest tests/whichtest.c)

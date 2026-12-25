@@ -24,7 +24,9 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] The CPC 464, 664 and 6128 start: the 6845 (Arqulators), the gate array and its waits, the keyboard and AY sound
 - [x] CPC games from disk, started by themselves
 - [x] Which machine a .dsk is for: its folder's name, then its boot sector and its files' headers, or the player's choice
-- [ ] The 6845's types, checked against hardware tests; a protection that reads a sector's gap with interrupts on
+- [ ] The 6845's types, checked against hardware tests
+- [ ] A protection that reads a sector's gap with interrupts on: it passes about one time in five, and otherwise ends 3 bytes
+  past the gap
 
 ## 3. Tapes with their own loaders, and the timing tests
 
@@ -48,6 +50,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 
 ## Open questions about the hardware
 
+- What the uPD765 does after a byte is missed. The data sheet says the command ends, not when; here it ends with the sector,
+  its other bytes still coming, as that protection needs.
 - How far a television follows a ZX81 program's own display. Here a frame may have 200 to 380 lines; one game has 354.
 - Whether the refresh address on the bus delays the CPU as any other does. The reference pages leave it out; here it
   does. A hardware test decides.

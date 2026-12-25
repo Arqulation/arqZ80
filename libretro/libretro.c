@@ -158,7 +158,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "464", "464" }, { "664", "664" }, { "6128", "6128" }, { "464plus", "464 Plus" }, { "6128plus", "6128 Plus" },
 			{ "gx4000", "GX4000" }, { NULL, NULL } }, "6128" },
 	{ "arq_z80_x1_model", "Sharp X1 Model", "Model",
-		"The turbo needs its own ROM and characters in the system folder (iplrom.x1t and fnt0816.x1), and most of its games its kanji (kanji1.rom to kanji4.rom). "
+		"The turbo needs its own ROM and characters in the system folder (iplrom.x1t and fnt0816.x1), and most of its games its kanji (MAME's x1turbo.zip). "
 		"Auto: a turbo when they're there. Applies when a game is loaded.",
 		NULL, "system", { { "auto", "Auto" }, { "x1", "X1" }, { "turbo", "X1 turbo" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_cpc_crtc", "Video Chip", NULL,
@@ -949,11 +949,40 @@ static uint32_t crc(const uint8_t* data, size_t size) {
 	return (uint32_t) crc32(crc32(0, NULL, 0), data, (uInt) size);
 }
 
+static uint8_t* fromArchive(const char* archive, const char* name, size_t* size) {
+	char inner[4096];
+	int const n = snprintf(inner, sizeof(inner), "%s#%s", archive, name);
+	void* data = NULL;
+	int64_t length = 0;
+	if (n < 0 || (size_t) n >= sizeof(inner) || !file_archive_compressed_read(inner, &data, NULL, &length) || length <= 0) {
+		free(data);
+		return NULL;
+	}
+	*size = (size_t) length;
+	return data;
+}
+
+// A file of the system folder, or one in a zip there: x1turbo.zip#kanji1.rom
+static uint8_t* systemFile(const char* name, size_t* size) {
+	const char* const inner = strchr(name, '#');
+	const char* system = NULL;
+	if (!inner) {
+		return arqSystemFile(environ_cb, name, size);
+	}
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system) || !system) {
+		return NULL;
+	}
+	char path[4096];
+	int const n = snprintf(path, sizeof(path), "%s/%.*s", system, (int) (inner - name), name);
+	struct stat s;
+	return n < 0 || (size_t) n >= sizeof(path) || stat(path, &s) ? NULL : fromArchive(path, inner + 1, size);
+}
+
 // A ROM by its CRC-32 from the system folder: under the names it usually has, then any file there of its size
 static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 	static const struct {
 		uint32_t crc;
-		const char* names[4];
+		const char* names[5];
 	} known[] = {
 		{ 0xDDEE531F, { "48.rom", "zx48.rom", "spectrum.rom", NULL } }, { 0xE76799D2, { "128-0.rom", "zx128_0.rom", NULL } },
 		{ 0xB96A36BE, { "128-1.rom", "zx128_1.rom", NULL } }, { 0x5D2E8C66, { "plus2-0.rom", "zxp2_0.rom", NULL } },
@@ -964,14 +993,14 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0x124AD9E0, { "128p-0.rom", "pentagon-0.rom", NULL } }, { 0x10751ABA, { "trdos.rom", "trd503.rom", NULL } },
 		{ 0x7B28D9DE, { "ipl.x1", "iplrom.x1", "xmil/IPLROM.X1", NULL } }, { 0xE70011D3, { "iplrom.x1", "IPLROM.X1", "xmil/IPLROM.X1", NULL } },
 		{ X1_BASIC, { "cz8cb01.2d", NULL } }, { X1_FONT, { "fnt0808.x1", "FNT0808.X1", "xmil/FNT0808.X1", NULL } },
-		{ 0x84A47530, { "fnt0808_turbo.x1", "fnt0808.x1", NULL } }, { 0x2E8B767C, { "iplrom.x1t", "IPLROM.X1T", "ipl.x1t", NULL } },
+		{ 0x84A47530, { "fnt0808_turbo.x1", "fnt0808.x1", "x1turbo.zip#fnt0808_turbo.x1", NULL } }, { 0x2E8B767C, { "iplrom.x1t", "IPLROM.X1T", "ipl.x1t", "x1turbo.zip#ipl.x1t", NULL } },
 		{ 0x112F80A2, { "ipl.bin", NULL } }, { 0x8F9FB213, { "fnt0816.x1", "FNT0816.X1", "xmil/FNT0816.X1", NULL } }, { 0x34818D54, { "ank.fnt", NULL } },
-		{ 0x3E39DE89, { "kanji4.rom", NULL } }, { 0xE710628A, { "kanji2.rom", NULL } }, { 0x8CAE13AE, { "kanji3.rom", NULL } }, { 0x5874F70B, { "kanji1.rom", NULL } },
+		{ 0x3E39DE89, { "x1turbo.zip#kanji4.rom", "kanji4.rom", NULL } }, { 0xE710628A, { "x1turbo.zip#kanji2.rom", "kanji2.rom", NULL } }, { 0x8CAE13AE, { "x1turbo.zip#kanji3.rom", "kanji3.rom", NULL } }, { 0x5874F70B, { "x1turbo.zip#kanji1.rom", "kanji1.rom", NULL } },
 	};
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
 		for (int n = 0; known[i].crc == wanted && known[i].names[n]; n++) {
 			size_t size = 0;
-			uint8_t* const data = arqSystemFile(environ_cb, known[i].names[n], &size);
+			uint8_t* const data = systemFile(known[i].names[n], &size);
 			bool const good = data && size == length && crc(data, size) == wanted;
 			if (good) {
 				memcpy(out, data, length);
@@ -1058,7 +1087,7 @@ static bool findTurboRoms(void) {
 	memset(x1.kanji, 0, sizeof(x1.kanji));
 	for (size_t i = 0; i < 4; i++) {
 		if (!findRom(kanji[i], 0x8000, &x1.kanji[i << 15]) && log_cb) {
-			log_cb(RETRO_LOG_WARN, "arqZ80: the X1 turbo has no kanji without kanji1.rom to kanji4.rom\n");
+			log_cb(RETRO_LOG_WARN, "arqZ80: the X1 turbo has no kanji without x1turbo.zip, or its kanji1.rom to kanji4.rom\n");
 			break;
 		}
 	}
@@ -1130,19 +1159,6 @@ static bool findRoms(unsigned wanted) {
 		}
 	}
 	return true;
-}
-
-static uint8_t* fromArchive(const char* archive, const char* name, size_t* size) {
-	char inner[4096];
-	int const n = snprintf(inner, sizeof(inner), "%s#%s", archive, name);
-	void* data = NULL;
-	int64_t length = 0;
-	if (n < 0 || (size_t) n >= sizeof(inner) || !file_archive_compressed_read(inner, &data, NULL, &length) || length <= 0) {
-		free(data);
-		return NULL;
-	}
-	*size = (size_t) length;
-	return data;
 }
 
 // The game's file and its name. A frontend may hand over a whole archive, or a file from one (archive#file).

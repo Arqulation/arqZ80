@@ -46,7 +46,7 @@ They go in the system folder, and are known by their contents, whatever they're 
 | CPC 6128 | `cpc6128.rom`, `cpc_amsdos.rom` |
 | ZX81 | `zx81.rom` |
 | ZX80 | `zx80.rom` |
-| Sharp X1 turbo | `iplrom.x1t`, `fnt0816.x1`, `fnt0808.x1`; for its kanji `kanji1.rom` to `kanji4.rom`, as MAME's x1turbo has them |
+| Sharp X1 turbo | `iplrom.x1t`, `fnt0816.x1`, `fnt0808.x1`; for its kanji MAME's `x1turbo.zip`, or `kanji1.rom` to `kanji4.rom` out of it |
 | Sharp X1 | `iplrom.x1`, `fnt0808.x1`; for tapes in BASIC `cz8cb01.2d`, a disk with HuBASIC CZ-8CB01 |
 | CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge |
 

@@ -388,7 +388,7 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 	case 0x19:
 		return subRead();
 	case 0x1A:
-		return (port & 3) == 1 ? portB() : (port & 3) == 2 ? M.portC : 0xFF;
+		return (port & 3) == 1 ? portB() : (port & 3) == 2 ? M.portC : (port & 3) ? 0xFF : M.portA;
 	case 0x1B:
 		return x1AyLoad(&M.ay, M.ay.address);
 	default:
@@ -459,10 +459,13 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 		subWrite(value);
 		break;
 	case 0x1A:
-		if ((port & 3) == 2) {
+		if (!(port & 3)) {
+			M.portA = value;
+		} else if ((port & 3) == 2) {
 			portCWritten(value);
 		} else if ((port & 3) == 3) {
 			unsigned const bit = value >> 1 & 7;
+			M.portA = value & 0x80 ? 0 : M.portA;
 			portCWritten(value & 0x80 ? 0 : (uint8_t) ((M.portC & ~(1u << bit)) | (value & 1u) << bit));
 		}
 		break;
@@ -521,7 +524,7 @@ static void portOut(uint16_t port, uint8_t value) {
 
 void x1Reset(void) {
 	z80Reset();
-	M.ramOnly = M.several = M.portC = 0;
+	M.ramOnly = M.several = M.portC = M.portA = 0;
 	M.command = M.wants = M.replies = M.sent = 0;
 	M.vector = M.keyInterrupt = 0;
 	x1AyPower(&M.ay);

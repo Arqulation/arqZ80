@@ -41,6 +41,7 @@ struct X1State {
 	uint8_t several;         // a write to a port goes to more than one colour's memory
 	// The 8255's port C: the tape's output, that mode's switch, and 40 columns
 	uint8_t portC;
+	uint8_t portA;           // the printer's byte, which can be read back
 	uint8_t planes[3];       // for each colour a dot of the picture can be (a bit each): its blue, its red and its green
 	uint8_t priority;        // and whether that colour is over the text
 	struct Mc6845 crtc;

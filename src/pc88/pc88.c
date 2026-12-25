@@ -246,6 +246,10 @@ static void portOut(uint16_t port, uint8_t value) {
 	case 0x53: M.layers = value; break;
 	case 0x54: case 0x55: case 0x56: case 0x57: case 0x58: case 0x59: case 0x5A: case 0x5B: {
 		uint8_t* const colour = M.palette[port - 0x54];
+		if ((M.misc & MISC_ANALOGUE) && (M.cpu.pc >= 0x8000 || (M.control & CONTROL_RAM))) {
+			M.digital |= (uint8_t) (value < 8 ? 1u << (port - 0x54) : 0);
+			M.analogue |= value >= 8;
+		}
 		if (!(M.misc & MISC_ANALOGUE)) {
 			colour[0] = value & 1 ? 7 : 0;
 			colour[1] = value & 2 ? 7 : 0;
@@ -337,6 +341,7 @@ static void clockTo(uint32_t clocks) {
 static void interrupts(void) {
 	bool const line = !(M.misc & MISC_SILENT) && pc88SoundInterrupt();
 	M.pending |= line && !M.soundLine ? 1 << LEVEL_SOUND : 0;
+	M.pending &= (uint8_t) (line ? 0xFF : ~(1 << LEVEL_SOUND));   // (it can take it back)
 	M.soundLine = line;
 	uint8_t const pending = M.pending;
 	if (!M.armed || !pending || !M.cpu.iff1) {
@@ -347,6 +352,10 @@ static void interrupts(void) {
 		M.pending &= (uint8_t) ~(1u << level);
 		M.armed = 0;
 	}
+}
+
+bool pc88WantsV1(void) {
+	return M.mode == PC88_V2 && M.digitalFor == 0xFF;
 }
 
 void pc88RunFrame(void) {
@@ -372,6 +381,8 @@ void pc88RunFrame(void) {
 	M.clock = 0;
 	M.videoClock -= over < M.videoClock ? over : M.videoClock;
 	M.frames++;
+	// (Some set the old colours first, and their own soon after)
+	M.digitalFor = (uint8_t) (M.digital != 0xFF || M.analogue ? 0 : M.digitalFor < 0xFF ? M.digitalFor + 1 : 0xFF);
 }
 
 // A disk of 40 tracks that an 80-track drive made the image of: it has nothing on the first of every two cylinders between

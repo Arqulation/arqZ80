@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
 		pc88InsertDisk(0, disk);
 		pc88InsertDisk(1, second);
 		uint32_t sound = 2166136261u, last = 0;
-		int moved = 0;
+		int moved = 0, wants = 0;
 		long samples = 0, clocks = 0;
 		struct timespec from, to;
 		clock_gettime(CLOCK_MONOTONIC, &from);
@@ -131,6 +131,7 @@ int main(int argc, char** argv) {
 			}
 			uint32_t const before = pc88.m.time * PC88_HZ + pc88.m.timeRest;
 			pc88RunFrame();
+			wants = wants || !pc88WantsV1() ? wants : f;
 			clocks += (long) (pc88.m.time * PC88_HZ + pc88.m.timeRest - before);
 			sound = hash(sound, pc88.samples, (size_t) pc88.soundFrames * 4);
 			samples += pc88.soundFrames;
@@ -170,8 +171,8 @@ int main(int argc, char** argv) {
 		if (!every) {
 			shot(argv[2], argv[n], frames);
 		}
-		printf("%s\t%08x\t%08x\tmoved=%d\tsamples=%.1f\tclocks=%ld\tpc=%04X sub=%04X\tcylinder=%u\tfps=%.0f\n", argv[n], last, sound, moved, (double) samples / frames,
-			clocks / frames, pc88.m.cpu.pc, pc88.m.sub.cpu.pc, pc88.m.sub.disk.drives[0].cylinder, frames / seconds);
+		printf("%s\t%08x\t%08x\tmoved=%d\tsamples=%.1f\tclocks=%ld\tpc=%04X sub=%04X\tcylinder=%u\tV1 from %d\tfps=%.0f\n", argv[n], last, sound, moved, (double) samples / frames,
+			clocks / frames, pc88.m.cpu.pc, pc88.m.sub.cpu.pc, pc88.m.sub.disk.drives[0].cylinder, wants, frames / seconds);
 		pc88InsertDisk(0, NULL);
 		pc88InsertDisk(1, NULL);
 		arqDiskClose(disk);

@@ -46,9 +46,27 @@ enum Computer computerOfPath(const char* path) {
 		if ((length >= 2 && has(name, 2, "x1") && (length == 2 || !isdigit((unsigned char) name[2]))) || has(name, length, "sharp - x1") || has(name, length, "sharpx1")) {
 			return COMPUTER_X1;
 		}
+		if (has(name, length, "pc88") || has(name, length, "pc-88") || has(name, length, "pc8801") || has(name, length, "pc80")) {
+			return COMPUTER_PC88;
+		}
 		end = start;
 	}
 	return COMPUTER_UNKNOWN;
+}
+
+enum Computer computerOfD88(struct ArqDisk* disk) {
+	// An X1's ROM starts what its first sector names, as a file of the kind "Sys"; a PC-88's runs the sector itself
+	uint8_t s[DISK_SECTOR / 2];
+	unsigned first;
+	if (!diskSmallSector(disk, 0, 0, 0, s, &first) || (s[0] == 1 && !memcmp(s + 14, "Sys", 3))) {
+		return COMPUTER_X1;
+	}
+	for (unsigned i = 1; i < sizeof(s); i++) {
+		if (s[i] != s[0]) {
+			return COMPUTER_PC88;
+		}
+	}
+	return COMPUTER_X1;
 }
 
 enum Computer computerOfDisk(struct ArqDisk* disk, unsigned side) {

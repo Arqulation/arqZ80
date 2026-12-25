@@ -71,6 +71,8 @@ struct Pc88State {
 	uint8_t strobe;          // port 40
 	uint8_t background, layers;       // ports 52 and 53
 	uint8_t palette[8][3];   // blue, red and green, three bits each
+	uint8_t digital, analogue;   // which of them a program gave a digital value while they were analogue, and whether it gave any an analogue one
+	uint8_t digitalFor;      // the frames that has been so for, the first alone: up to 255
 	uint32_t videoClock;     // when the line that's under way ends
 	uint32_t videoRest;
 	uint16_t line;
@@ -143,6 +145,9 @@ extern struct Pc88 pc88;
 void pc88Power(unsigned mode, bool line24);
 void pc88Reset(void);
 void pc88RunFrame(void);
+// The program is made for V1, and the machine is in V2: it gives the palette the values of before the mkIISR. (An analogue
+// colour takes two writes, and one of those always has bit 6.)
+bool pc88WantsV1(void);
 void pc88InsertDisk(unsigned drive, struct ArqDisk* disk);
 void pc88SetTime(uint32_t seconds);  // since 1 January 1980
 double pc88FramesPerSecond(bool line24);

@@ -61,6 +61,12 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] Sharp X1 turbo: high-density disks, and the mouse on its serial chip
 - [ ] Sharp X1 turbo: one game that stays black after its maker's logo (in MAME too)
 - [x] Sharp X1 turbo Z: its 4,096 colours and the turbo Z II's bank memory. It has no picture from a video camera, mosaics or chroma key
+- [x] PC-88: the PC-8801mkIISR in V2, V1H, V1S and N modes, its disk unit with a CPU of its own, the FM sound chip, 24 and 15 kHz monitors
+- [x] PC-88: .d88 disks in two drives, with those that an 80-track drive made of a 40-track disk, and protected tracks longer than a turn
+- [x] PC-88: V1 by itself for a game made before the mkIISR. It goes by the palette, so one that sets it from BASIC isn't known
+- [ ] PC-88: tapes (.t88, .cmt), .n80 programs, the mouse
+- [ ] PC-88: the waits on its memory, which are only roughly right
+- [ ] PC-88: later models' 8 MHz, high-density disks, more memory, Sound Board II and CD-ROM
 
 ## Open questions about the hardware
 
@@ -89,4 +95,6 @@ under `src/`. Arqulators holds what other emulators can use too.
 - What an X1 turbo Z shows with the text's place set to 3 and two screens of graphics. Here it's as with 0, in front.
 - Which lines of a kanji of normal height an X1 turbo shows in rows of 8 lines. Here it's every second one, which fits what tall
   ones show there.
+- When a PC-88's interrupt from the sound chip counts. Here once each time the chip starts to ask, and not if it stops before it's
+  taken: two games crash if it's asked for again at once.
 - Where an X1's deck stops when it searches for a program. Here it's after 4 seconds with nothing on the tape, as MAME's notes say.

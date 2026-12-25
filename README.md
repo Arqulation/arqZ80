@@ -1,7 +1,7 @@
 # arqZ80
 
 An emulator of home computers built on the Z80, for ARM and x86 handhelds, as a libretro core and an app of its own.
-It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex relatives the TC2048, TC2068 and TS2068, the Russian Pentagon with its Beta Disk drive, and the Amstrad CPC 464, 664 and 6128, the 464 Plus and 6128 Plus and the GX4000 console, the ZX81 and ZX80, and the Sharp X1, X1 turbo and X1 turbo Z; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
+It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex relatives the TC2048, TC2068 and TS2068, the Russian Pentagon with its Beta Disk drive, and the Amstrad CPC 464, 664 and 6128, the 464 Plus and 6128 Plus and the GX4000 console, the ZX81 and ZX80, the Sharp X1, X1 turbo and X1 turbo Z, and the NEC PC-8801mkIISR; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
 
 ## Games
 
@@ -19,6 +19,10 @@ to save on beside them, and has
 Sharp's mouse: yours moves it, or the right stick, with R2 and L2 as its left and right buttons once a program uses it.
 
 Its tapes are Sharp's `.tap` ones and `.wav` recordings. The ROM starts those in machine code. One in BASIC needs Sharp's BASIC in the system folder, and is given LOAD and RUN by itself.
+
+NEC PC-88 disks are `.d88` ones too. Which of the two computers one is for goes by its folder's name (one with PC88 or PC-88 in it, or X1), then by how the disk starts, and Computer in the options settles it by hand. It has two drives like the X1, with an option of
+their own, and a blank disk to save on. The computer has a switch for the kind of BASIC: V2 for games of 1985 and after, V1 for older ones. Auto, in PC-88 Mode in the options, starts in V2 and again in V1 when a game sets its colours the old way. An older game that
+still stops or has odd colours may need V1S picked by hand, and one that says it wants V2 needs V2.
 
 ## Cheats
 
@@ -50,11 +54,12 @@ They go in the system folder, and are known by their contents, whatever they're 
 | ZX80 | `zx80.rom` |
 | Sharp X1 turbo and turbo Z | `iplrom.x1t`, `fnt0816.x1`, `fnt0808.x1`; for its kanji MAME's `x1turbo.zip`, or `kanji1.rom` to `kanji4.rom` out of it |
 | Sharp X1 | `iplrom.x1`, `fnt0808.x1`; for tapes in BASIC `cz8cb01.2d`, a disk with HuBASIC CZ-8CB01 |
+| NEC PC-8801mkIISR | `n88.rom`, `n88_0.rom` to `n88_3.rom`, `n88sub.rom` (the disk drives'), `n88knj1.rom`; for more kanji `n88knj2.rom`, and for the N mode `n80.rom` |
 | CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge |
 
 ## Controls
 
-Pad 1 is a Kempston joystick on the Spectrum, the first of its own two on a Timex 2068, and the first joystick on the CPC: the D-pad and B. The ZX81 and ZX80 had none, so there they press the arrows' keys, 5 to 8, and 0. On the X1 it's the first joystick, B and A its two triggers. Its other buttons press keys, which the options change. Select opens the
+Pad 1 is a Kempston joystick on the Spectrum, the first of its own two on a Timex 2068, and the first joystick on the CPC: the D-pad and B. The ZX81 and ZX80 had none, so there they press the arrows' keys, 5 to 8, and 0. On the X1 it's the first joystick, B and A its two triggers. On the PC-88 it's a joystick, and also the keys that most games read instead: the number pad's 8, 2, 4 and 6 with Space, or the cursor keys. Its other buttons press keys, which the options change. Select opens the
 on-screen keyboard: B presses a key, Y holds it down, and L and R turn to its other page (the tape's buttons, or the CPC's number pad and cursor keys).
 
 ## Building

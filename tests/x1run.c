@@ -4,7 +4,10 @@
 // Runs a Sharp X1 with no frontend: x1run <folder of ROMs> <folder for pictures, or -> <disk, or ->...
 //   X1RUN_FRAMES=n    how long each runs (1800)
 //   X1RUN_SECOND=file a disk for the second drive
+//   X1RUN_TYPE=text   typed from frame 300 on, a key every 10 frames (~ is RETURN)
+//   X1RUN_BASIC=file a disk with BASIC for a tape, which it's started from
 //   X1RUN_KEYS=1      keys and the joystick are pressed for the second half
+//   X1RUN_AFTER=n     a tape's run ends once its deck has been still for n frames, with keys pressed in the second half of them
 //   X1RUN_EVERY=n     a picture every n frames
 //   X1RUN_CHECK=1     a state is saved and loaded after every frame, which must change nothing
 #include "x1/x1.h"
@@ -15,7 +18,7 @@
 #include <strings.h>
 #include <time.h>
 
-static uint8_t file[4 << 20];
+static uint8_t file[16 << 20];
 
 static size_t readFile(const char* folder, const char* name, uint8_t* to, size_t most) {
 	char path[4096];
@@ -32,6 +35,10 @@ static struct ArqDisk* openDisk(const char* name) {
 	size_t const size = readFile("", name, file, sizeof(file));
 	const char* const dot = strrchr(name, '.');
 	return dot && !strcasecmp(dot, ".2d") ? arqDiskOpenSectors(file, size, 2, 16, 1) : arqDiskOpen(file, size);
+}
+
+static struct ArqTape* openTape(const char* name) {
+	return arqTapeOpen(file, readFile("", name, file, sizeof(file)));
 }
 
 static uint32_t hash(uint32_t h, const void* data, size_t size) {
@@ -78,23 +85,38 @@ int main(int argc, char** argv) {
 	for (int n = 3; n < argc; n++) {
 		x1.drives = (struct Wd179xDrives) { .heads = { 2, 2 }, .cylinders = 42, .kind = WD179X_2793 };
 		x1Power(X1_PLAIN);
-		struct ArqDisk* const disk = strcmp(argv[n], "-") ? openDisk(argv[n]) : NULL;
+		const char* const dot = strrchr(argv[n], '.');
+		struct ArqTape* const tape = dot && (!strcasecmp(dot, ".tap") || !strcasecmp(dot, ".wav")) ? openTape(argv[n]) : NULL;
+		const char* const basic = x1TapeInBasic(tape) ? getenv("X1RUN_BASIC") : NULL;
+		struct ArqDisk* const disk = basic ? openDisk(getenv("X1RUN_BASIC")) : strcmp(argv[n], "-") && !tape ? openDisk(argv[n]) : NULL;
+		x1InsertTape(tape);
+		const char* const typed = getenv("X1RUN_TYPE");
+		if (basic) {
+			x1StartBasic();
+		}
 		struct ArqDisk* const second = getenv("X1RUN_SECOND") ? openDisk(getenv("X1RUN_SECOND")) : NULL;
 		x1InsertDisk(0, disk);
 		x1InsertDisk(1, second);
 		uint32_t sound = 2166136261u, last = 0;
-		int moved = 0;
+		int moved = 0, still = 0, ran = 0;
+		int const after = tape ? number("X1RUN_AFTER", 0) : 0;
 		long samples = 0;
 		struct timespec from, to;
 		clock_gettime(CLOCK_MONOTONIC, &from);
-		for (int f = 1; f <= frames; f++) {
+		for (int f = 1; f <= frames && (!after || still < after); f++) {
+			ran = f;
+			still = x1TapeRuns() || f < 300 ? 0 : still + 1;
 			static const uint8_t press[] = { X1_SPACE, X1_RETURN, '1', X1_F1, 'Y', X1_PAD0 + 6 };
 			uint8_t const key = press[f / 40 % sizeof(press)];
 			memset(x1.keys, 0, sizeof(x1.keys));
 			x1.sticks[0] = 0;
-			if (pressing && f > frames / 2 && f % 40 < 8) {
+			if (pressing && (after ? still > after / 2 : f > frames / 2) && f % 40 < 8) {
 				x1.keys[key] = 1;
 				x1.sticks[0] = X1_TRIGGER1;
+			}
+			unsigned const at = f >= 300 ? (unsigned) (f - 300) : ~0u;
+			if (typed && at / 10 < strlen(typed) && at % 10 < 5) {
+				x1Key(typed[at / 10] == '~' ? X1_RETURN : (unsigned) typed[at / 10]);
 			}
 			x1RunFrame();
 			sound = hash(sound, x1.samples, (size_t) x1.soundFrames * 4);
@@ -116,10 +138,12 @@ int main(int argc, char** argv) {
 		clock_gettime(CLOCK_MONOTONIC, &to);
 		double const seconds = (double) (to.tv_sec - from.tv_sec) + (double) (to.tv_nsec - from.tv_nsec) / 1e9;
 		if (!every) {
-			shot(argv[2], argv[n], frames);
+			shot(argv[2], argv[n], ran);
 		}
-		printf("%s\t%08x\t%08x\tmoved=%d\tsamples=%.1f\tpc=%04X\tcylinder=%u\tfps=%.0f\n", disk ? argv[n] : "no disk", last, sound, moved,
-			(double) samples / frames, x1.m.cpu.pc, x1.m.disk.cylinder[0], frames / seconds);
+		printf("%s\t%08x\t%08x\tmoved=%d\tsamples=%.1f\tpc=%04X\tcylinder=%u\ttape=%u/%u deck=%u basic=%u\tfps=%.0f\n", disk || tape ? argv[n] : "no disk", last, sound, moved,
+			(double) samples / ran, x1.m.cpu.pc, x1.m.disk.cylinder[0], x1.m.tapeAt, arqTapeSamples(tape), x1.m.deck, x1TapeInBasic(tape), ran / seconds);
+		x1InsertTape(NULL);
+		arqTapeClose(tape);
 		x1InsertDisk(0, NULL);
 		x1InsertDisk(1, NULL);
 		arqDiskClose(disk);

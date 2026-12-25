@@ -263,11 +263,11 @@ static bool showOptions(void) {
 		if (loaded && ((other && strstr(d->key, "_spec_")) || (!isCpc && strstr(d->key, "_cpc_")) || (!isZx81 && strstr(d->key, "_zx81_")) || (!isX1 && strstr(d->key, "_x1_")))) {
 			show = false;
 		}
-		// The ZX81's tapes always load at once, and the X1's ROM starts its disks
+		// The ZX81's tapes always load at once, and the X1's ROM starts its games
 		if (loaded && isX1 && !strcmp(d->key, "arq_z80_autostart")) {
 			show = false;
 		}
-		if (loaded && (isZx81 || isX1) && !strcmp(d->key, "arq_z80_tape_loading")) {
+		if (loaded && isZx81 && !strcmp(d->key, "arq_z80_tape_loading")) {
 			show = false;
 		}
 		if (!hasAy && (!strcmp(d->key, "arq_z80_spec_stereo") || !strcmp(d->key, "arq_z80_channel_spec_a") ||
@@ -447,7 +447,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = "tap|tzx|cdt|z80|sna|dsk|ipf|trd|scl|d88|2d|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
+	info->valid_extensions = "tap|tzx|cdt|wav|z80|sna|dsk|ipf|trd|scl|d88|2d|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -814,8 +814,8 @@ static void readInput(void) {
 // --- Running ---
 
 // Frames run for each one shown while a loader reads the tape, with Tape Loading on Fast: what a Cortex-A55 has time
-// for. A CPC's take it longer
-enum { FAST_FRAMES = 12, CPC_FAST_FRAMES = 6 };
+// for. A CPC's and an X1's take it longer
+enum { FAST_FRAMES = 12, CPC_FAST_FRAMES = 6, X1_FAST_FRAMES = 4 };
 
 // Whether the tape and the disk have been still for a while. Cheats wait for it: what's loaded may be checked, unpacked
 // or moved first, and a byte changed too early spoils that
@@ -823,7 +823,7 @@ static bool hasLoaded(void) {
 	enum { QUIET = 250 };
 	static uint32_t before;
 	const struct Upd765* const disk = isCpc ? &cpc.m.disk : &spec.m.disk;
-	uint32_t const now = isX1 ? (uint32_t) (x1.m.disk.motor << 16 | x1.m.disk.cylinder[1] << 8 | x1.m.disk.cylinder[0]) : (isZx81 ? zx81.m.program << 16 ^ zx81.m.at : isCpc ? cpc.m.tape.block << 20 ^ cpc.m.tape.byte : spec.m.tape.block << 20 ^ spec.m.tape.byte) ^
+	uint32_t const now = isX1 ? (x1TapeRuns() ? 1 + x1.m.tapeAt : (uint32_t) (x1.m.disk.motor << 16 | x1.m.disk.cylinder[1] << 8 | x1.m.disk.cylinder[0])) : (isZx81 ? zx81.m.program << 16 ^ zx81.m.at : isCpc ? cpc.m.tape.block << 20 ^ cpc.m.tape.byte : spec.m.tape.block << 20 ^ spec.m.tape.byte) ^
 		(isZx81 ? 0 : disk->moved << 8 ^ disk->drives[0].cylinder);
 	quiet = now != before ? 0 : quiet;
 	before = now;
@@ -864,6 +864,12 @@ void retro_run(void) {
 	spec.skipVideo = cpc.skipVideo = zx81.skipVideo = x1.skipVideo = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
 		environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe;
 	if (isX1) {
+		bool const skip = x1.skipVideo;
+		for (int i = 1; i < X1_FAST_FRAMES && fastTape && x1TapeRuns(); i++) {
+			x1.skipVideo = true;
+			x1RunFrame();
+		}
+		x1.skipVideo = skip;
 		x1RunFrame();
 		disksFrame(x1.m.disk.motor);
 		if (x1.soundFrames) {
@@ -949,7 +955,7 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0xF1B5FA67, { "tc2048.rom", NULL } }, { 0xBF44EC3F, { "tc2068-0.rom", NULL } }, { 0xAE16233A, { "tc2068-1.rom", NULL } },
 		{ 0x124AD9E0, { "128p-0.rom", "pentagon-0.rom", NULL } }, { 0x10751ABA, { "trdos.rom", "trd503.rom", NULL } },
 		{ 0x7B28D9DE, { "ipl.x1", "iplrom.x1", "xmil/IPLROM.X1", NULL } }, { 0xE70011D3, { "iplrom.x1", "IPLROM.X1", "xmil/IPLROM.X1", NULL } },
-		{ X1_FONT, { "fnt0808.x1", "FNT0808.X1", "xmil/FNT0808.X1", NULL } },
+		{ X1_BASIC, { "cz8cb01.2d", NULL } }, { X1_FONT, { "fnt0808.x1", "FNT0808.X1", "xmil/FNT0808.X1", NULL } },
 	};
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
 		for (int n = 0; known[i].crc == wanted && known[i].names[n]; n++) {
@@ -1028,6 +1034,8 @@ static bool findCpcRoms(unsigned wanted) {
 	return true;
 }
 
+static struct ArqDisk* basicDisk;  // Sharp's BASIC, in the X1's drive for a tape that's in it
+
 static bool findX1Roms(void) {
 	bool found = false;
 	for (unsigned i = 0; x1Roms[i] && !found; i++) {
@@ -1036,6 +1044,19 @@ static bool findX1Roms(void) {
 	if (!found || !findRom(X1_FONT, X1_FONT_SIZE, x1.font)) {
 		arqLoadError(environ_cb, log_cb, "arqZ80", "The Sharp X1 needs its %s in the system folder (%s)", found ? "characters" : "ROM", found ? "fnt0808.x1" : "iplrom.x1");
 		return false;
+	}
+	if (gameIsTape && x1TapeInBasic(tapesIn())) {
+		uint8_t* const image = malloc(X1_BASIC_SIZE);
+		if (image && findRom(X1_BASIC, X1_BASIC_SIZE, image)) {
+			basicDisk = arqDiskOpenSectors(image, X1_BASIC_SIZE, 2, 16, 1);
+		}
+		free(image);
+		if (!basicDisk) {
+			arqLoadError(environ_cb, log_cb, "arqZ80", "This tape is a BASIC program, and needs Sharp's BASIC in the system folder (cz8cb01.2d)");
+			return false;
+		}
+		x1InsertDisk(0, basicDisk);
+		x1.drives.protect[0] = true;
 	}
 	return true;
 }
@@ -1095,7 +1116,7 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {
-		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|z80|sna|dsk|ipf|trd|scl|d88|2d|rom|dck|cpr|bin|p|p81|81|o|80");
+		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|wav|z80|sna|dsk|ipf|trd|scl|d88|2d|rom|dck|cpr|bin|p|p81|81|o|80");
 		const char* pick = NULL;
 		for (size_t i = 0; list && i < list->size; i++) {
 			const char* const file = list->elems[i].data;
@@ -1278,6 +1299,10 @@ static bool openDisks(const struct retro_game_info* game) {
 // --- Tapes ---
 
 static void insertTape(struct ArqTape* tape) {
+	x1InsertTape(tape);
+	if (isX1 || (tape && tape->samples)) {
+		return;
+	}
 	if (isCpc) {
 		cpcInsertTape(tape);
 		return;
@@ -1287,13 +1312,18 @@ static void insertTape(struct ArqTape* tape) {
 }
 
 static bool openTapes(const struct retro_game_info* game) {
-	static const struct TapesGame how = { "tap|tzx|cdt", NULL, insertTape };
+	static const struct TapesGame how = { "tap|tzx|cdt|wav", NULL, insertTape };
 	return tapesOpen(environ_cb, game, &how);
 }
 
 // The model for a tape, and whether it's for the CPC. A .cdt is that one's own, but the same file as a .tzx
 static int tapeModel(const struct retro_game_info* game, const struct ArqTape* tape, const char* name) {
 	const char* const path = game->path ? game->path : "";
+	if (tape && tape->samples) {
+		// (A recording says nothing of its computer)
+		isX1 = !optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc") && computerOfPath(path) != COMPUTER_CPC;
+		return isX1 ? X1_PLAIN : -1;
+	}
 	isCpc = !optionIs(environ_cb, "arq_z80_computer", "spectrum") && (arqHasExtension(name, "cdt") ||
 		optionIs(environ_cb, "arq_z80_computer", "cpc") || computerOfPath(path) == COMPUTER_CPC);
 	int const timex = specTimexNamed(path);
@@ -1330,6 +1360,9 @@ static bool start(void) {
 	quiet = 0;
 	if (isX1) {
 		x1Power(model);
+		if (basicDisk) {
+			x1StartBasic();
+		}
 		return true;
 	}
 	if (isZx81) {
@@ -1530,6 +1563,11 @@ void retro_unload_game(void) {
 	zx81InsertTape(NULL, 0, "");
 	disksClose();
 	diskIn = NULL;
+	if (basicDisk) {
+		x1InsertDisk(0, NULL);
+		arqDiskClose(basicDisk);
+		basicDisk = NULL;
+	}
 	free(gameData);
 	gameData = NULL;
 	gameSize = 0;

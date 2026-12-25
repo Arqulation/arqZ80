@@ -176,6 +176,160 @@ void x1InsertDisk(unsigned drive, struct ArqDisk* disk) {
 	wd179xChanged(&M.disk);
 }
 
+// --- The cassette deck ---
+
+// Waiting for BASIC, typing LOAD, waiting for the tape and typing RUN
+enum Basic { BASIC_NONE, BASIC_PROMPT, BASIC_LOAD, BASIC_TAPE, BASIC_RUN };
+
+// Winding is this many times as fast as playing (MAME's), and a search for the next program or the one before stops where nothing
+// has been on the tape for 4 seconds
+enum { WINDING = 16, GAP = 4 };
+
+// From where it is, the end of the first gap after something on the tape, or the tape's end
+static uint32_t gapFrom(uint32_t at, bool back) {
+	uint32_t const most = arqTapeSamples(x1.tape), gap = x1.tape->hz * GAP;
+	uint32_t same = 0;
+	bool some = false, last = false;
+	for (; back ? at > 0 : at < most; at += back ? -1u : 1u) {
+		bool const now = arqTapeSample(x1.tape, back ? at - 1 : at);
+		// (Something is a few edges close together: a click in a gap isn't)
+		some |= now != last && same && same < x1.tape->hz / 500;
+		same = now == last ? same + 1 : 1;
+		last = now;
+		if (some && same >= gap) {
+			return at;
+		}
+	}
+	return at;
+}
+
+static void deckStop(void) {
+	M.deck = X1_STOP;
+	M.deckStopped = 1;
+}
+
+static void tapeTo(uint32_t clock) {
+	if (clock <= M.tapeClock) {
+		return;
+	}
+	uint32_t const clocks = clock - M.tapeClock;
+	M.tapeClock = clock;
+	if (!x1.tape || M.deck < X1_PLAY || M.deck > X1_BEFORE) {
+		return;
+	}
+	bool const playing = M.deck == X1_PLAY, back = M.deck == X1_REWIND || M.deck == X1_BEFORE;
+	uint64_t const have = M.tapeRest + (uint64_t) clocks * x1.tape->hz * (playing ? 1 : WINDING);
+	uint32_t const moved = (uint32_t) (have / X1_HZ), left = back ? M.tapeAt - M.tapeTo : M.tapeTo - M.tapeAt;
+	M.tapeRest = (uint32_t) (have % X1_HZ);
+	if (moved >= left) {
+		M.tapeAt = M.tapeTo;
+		deckStop();
+		return;
+	}
+	M.tapeAt += back ? 0 - moved : moved;
+}
+
+static void deckCommand(uint8_t command) {
+	tapeTo(M.clock);
+	M.deck = command;
+	M.tapeRest = 0;
+	if (!x1.tape) {
+		return;
+	}
+	if (command <= X1_STOP || command == X1_RECORD) {
+		// (There's nothing to record on, and the player takes tapes out)
+		deckStop();
+		return;
+	}
+	bool const back = command == X1_REWIND || command == X1_BEFORE;
+	M.tapeTo = command == X1_NEXT || command == X1_BEFORE ? gapFrom(M.tapeAt, back) : back ? 0 : arqTapeSamples(x1.tape);
+}
+
+void x1InsertTape(const struct ArqTape* tape) {
+	x1.tape = tape && tape->samples ? tape : NULL;
+	M.tapeAt = M.tapeRest = M.tapeTo = 0;
+	M.deck = X1_STOP;
+	M.deckStopped = 0;
+}
+
+bool x1TapeRuns(void) {
+	return x1.tape && (M.deck == X1_PLAY || (M.basic && M.basic != BASIC_TAPE));
+}
+
+// Its first file's kind is the first byte on the tape. Before it are 1000 long waves, 40 short ones and 42 long, and it has a wave for
+// each bit from the highest, long for a 1: about 2 samples of 8000 a second high, and 1 for a 0. It's below 80.
+bool x1TapeInBasic(const struct ArqTape* tape) {
+	uint32_t const most = arqTapeSamples(tape);
+	unsigned high = 0, longs = 0, shorts = 0, bits = 0, byte = 0;
+	for (uint32_t i = 0; i < most; i++) {
+		if (arqTapeSample(tape, i)) {
+			high++;
+			continue;
+		}
+		if (!high) {
+			continue;
+		}
+		bool const one = high * 16000ull > tape->hz * 3ull;
+		high = 0;
+		if (bits) {
+			byte = byte << 1 | one;
+			if (++bits == 8) {
+				return byte == 2;
+			}
+		} else if (one) {
+			longs++;
+		} else if (longs) {
+			// (The byte's highest bit, or the first of the short ones)
+			bits = longs >= 40 && longs <= 44 && shorts >= 38 && shorts <= 42;
+			longs = 0;
+			shorts = 1;
+		} else {
+			shorts++;
+		}
+	}
+	return false;
+}
+
+void x1StartBasic(void) {
+	M.basic = BASIC_PROMPT;
+	M.basicFrames = 0;
+}
+
+// How many lines on the screen BASIC has written Ok on
+static unsigned prompts(void) {
+	unsigned count = 0;
+	for (unsigned at = 0; at < sizeof(M.text); at += 40) {
+		count += M.text[at] == 'O' && M.text[at + 1] == 'k' && M.text[at + 2] <= ' ';
+	}
+	return count;
+}
+
+// Once a frame, before the keyboard is looked at
+static void basicTypes(void) {
+	if (M.basic == BASIC_NONE) {
+		return;
+	}
+	const char* const text = M.basic == BASIC_LOAD ? "LOAD\r" : M.basic == BASIC_RUN ? "RUN\r" : "";
+	bool const waits = !*text;
+	if (M.basic != BASIC_TAPE) {
+		memset(x1.keys, 0, sizeof(x1.keys));
+		x1.modifiers = 0;
+	}
+	if (waits) {
+		bool const ready = M.basic == BASIC_PROMPT ? prompts() > 0 : M.tapeAt && M.deck != X1_PLAY && prompts() > 1;
+		M.basicFrames = ready ? M.basicFrames + 1 : 0;
+		if (M.basicFrames < 30) {
+			return;
+		}
+	} else if (M.basicFrames / 8u < strlen(text)) {
+		x1.keys[(uint8_t) text[M.basicFrames / 8]] = M.basicFrames % 8 < 4;
+		M.basicFrames++;
+		return;
+	}
+	M.basic = M.basic == BASIC_RUN ? BASIC_NONE : M.basic + 1;
+	M.basicFrames = 0;
+}
+
 // --- The sub CPU ---
 
 // What a key gives, by the ones held with it
@@ -255,7 +409,7 @@ static void subDone(void) {
 		M.vector = M.given[0];
 		M.keyInterrupt = 0;
 	} else if (c == 0xE9) {
-		M.deck = M.given[0];
+		deckCommand(M.given[0]);
 	} else if (c == 0xE7) {
 		M.television = M.given[0];
 	}
@@ -295,10 +449,13 @@ static void subWrite(uint8_t value) {
 			subReply(out, 1);
 			break;
 		case 0xEA:
+			tapeTo(M.clock);
 			out[0] = M.deck;
 			subReply(out, 1);
 			break;
-		case 0xEB:               // no tape in the deck
+		case 0xEB:               // whether there's a tape in the deck, not at its end, and it can be recorded on (never)
+			tapeTo(M.clock);
+			out[0] = !x1.tape ? 0 : M.tapeAt < arqTapeSamples(x1.tape) ? 3 : 2;
 			subReply(out, 1);
 			break;
 		case 0xEC: case 0xEE:    // the date and the time set
@@ -367,9 +524,12 @@ static inline unsigned patternAt(void) {
 	return M.text[M.crtc.ma & 0x7FF] * 8 + (M.crtc.line & 7u);
 }
 
-static uint8_t portB(void) {
+static uint8_t portB(uint32_t clock) {
+	tapeTo(clock);
+	bool const heard = x1TapeRuns() && arqTapeSample(x1.tape, M.tapeAt), stopped = M.deckStopped;
+	M.deckStopped = 0;
 	const struct Mc6845* const c = &M.crtc;
-	return (uint8_t) ((c->down ? 0x80 : 0) | (M.sent < M.replies ? 0 : 0x20) | (M.ramOnly ? 0x10 : 0) | (c->vsync ? 4 : 0) | 1);
+	return (uint8_t) ((c->down ? 0x80 : 0) | (M.sent < M.replies ? 0 : 0x20) | (M.ramOnly ? 0x10 : 0) | (c->vsync ? 4 : 0) | (heard ? 2 : 0) | !stopped);
 }
 
 static uint8_t portRead(uint16_t port, uint32_t clock) {
@@ -394,7 +554,7 @@ static uint8_t portRead(uint16_t port, uint32_t clock) {
 	case 0x19:
 		return subRead();
 	case 0x1A:
-		return (port & 3) == 1 ? portB() : (port & 3) == 2 ? M.portC : (port & 3) ? 0xFF : M.portA;
+		return (port & 3) == 1 ? portB(clock) : (port & 3) == 2 ? M.portC : (port & 3) ? 0xFF : M.portA;
 	case 0x1B:
 		return x1AyLoad(&M.ay, M.ay.address);
 	default:
@@ -496,7 +656,13 @@ static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 // --- The CPU (its clocks are counted before each access) ---
 
 static inline uint8_t memoryRead(uint16_t address) {
-	return address < 0x8000 && !M.ramOnly ? x1.rom[address & 0xFFF] : M.ram[address];
+	if (address >= 0x8000 || M.ramOnly) {
+		return M.ram[address];
+	}
+	// The ROM is slower by a T-state. (Nothing found says so, but its tape routine waits 35 rounds of DEC A, JP NZ to the middle of
+	// a wave, and the same routine copied to RAM by games and BASIC has 46: as long, if each of the ROM's four reads has one more.)
+	M.clock++;
+	return x1.rom[address & 0xFFF];
 }
 
 static inline void memoryWrite(uint16_t address, uint8_t value) {
@@ -531,6 +697,8 @@ static void portOut(uint16_t port, uint8_t value) {
 void x1Reset(void) {
 	z80Reset();
 	M.ramOnly = M.several = M.portC = M.portA = 0;
+	M.deck = X1_STOP;
+	M.deckStopped = 0;
 	M.command = M.wants = M.replies = M.sent = 0;
 	M.vector = M.keyInterrupt = 0;
 	x1AyPower(&M.ay);
@@ -558,7 +726,7 @@ void x1Power(unsigned model) {
 	memset(&M, 0, sizeof(M));
 	M.model = model;
 	M.soundClock = SLOT;
-	M.deck = 1;
+	M.deck = X1_STOP;
 	resampleFilter(&filter, X1_HZ / SLOT);
 	z80Power(MOSFET_NMOS);
 	mc6845Power(&M.crtc, MC6845_HD6845S);
@@ -572,6 +740,7 @@ void x1RunFrame(void) {
 	if (!x1.skipVideo) {
 		memset(x1.picture, 0, sizeof(x1.picture));
 	}
+	basicTypes();
 	keyboard();
 	while (!frameOver) {
 		if (M.keyInterrupt && z80Irq(M.vector)) {
@@ -582,10 +751,12 @@ void x1RunFrame(void) {
 	}
 	soundTo(M.clock);
 	diskTo(M.clock);
+	tapeTo(M.clock);
 	uint32_t const over = M.clock;
 	M.clock = M.videoClock = 0;
 	M.soundClock -= over;
 	M.diskClock -= over;
+	M.tapeClock -= over;
 	M.frames++;
 }
 
@@ -598,13 +769,18 @@ bool x1Loaded(unsigned model) {
 	x1AyLoaded(&M.ay);
 	resampleLoaded(&M.sound, &filter);
 	M.ay.address &= 15;
-	M.clock = M.videoClock = M.diskClock = 0;
+	M.clock = M.videoClock = M.diskClock = M.tapeClock = 0;
+	uint32_t const most = arqTapeSamples(x1.tape);
+	M.tapeAt = M.tapeAt < most ? M.tapeAt : most;
+	M.tapeRest %= X1_HZ;
+	M.tapeTo = M.deck == X1_REWIND || M.deck == X1_BEFORE ? (M.tapeTo < M.tapeAt ? M.tapeTo : M.tapeAt) : M.tapeTo < M.tapeAt || M.tapeTo > most ? most : M.tapeTo;
 	M.videoRest %= (uint32_t) (2 * CHARACTER);
 	M.soundClock = M.soundClock > SLOT ? SLOT : M.soundClock;
 	M.key = M.key < X1_KEYS ? M.key : 0;
 	M.replies = M.replies > 8 ? 0 : M.replies;
 	M.wants = M.wants > 8 ? 0 : M.wants;
 	M.keyFrames %= 64;
+	M.basic = M.basic > BASIC_RUN ? BASIC_NONE : M.basic;
 	M.motorLeft = M.motorLeft > MOTOR_ON ? MOTOR_ON : M.motorLeft;
 	wd179xLoaded(&M.disk, &x1.drives);
 	return true;

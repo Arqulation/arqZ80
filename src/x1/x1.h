@@ -6,6 +6,7 @@
 #include "z80.h"
 #include "ay8910.h"
 #include "mc6845.h"
+#include "tape.h"
 #include "wd179x.h"
 #include "resample.h"
 
@@ -28,6 +29,7 @@ enum X1Key {
 	X1_KEYS = 0xA0,
 };
 // The keys that change the others, by their bits in what the sub CPU sends
+enum X1Deck { X1_EJECT, X1_STOP, X1_PLAY, X1_WIND, X1_REWIND, X1_NEXT, X1_BEFORE, X1_RECORD = 10 };
 enum X1Model { X1_PLAIN, X1_MODELS };
 enum { X1_CONTROL = 1, X1_SHIFT = 2, X1_KANA = 4, X1_CAPS = 8, X1_GRAPH = 16 };
 // A joystick's bits
@@ -67,7 +69,12 @@ struct X1State {
 	uint8_t key, modifiers;  // the last one held, as X1Key (0 for none)
 	uint16_t keyFrames;      // how long it has been
 	uint8_t before[X1_KEYS / 8];  // those held in the last frame
-	uint8_t deck, television;   // the last commands for the cassette deck and the television, which can be asked for
+	uint8_t deck, television;   // the last commands for the cassette deck (enum X1Deck) and the television, which can be asked for
+	uint8_t deckStopped;     // it has stopped, which a bit says until it's read
+	uint32_t tapeAt, tapeRest;  // the sample it's at, and the part of one left over (in samples a second by T-states)
+	uint32_t tapeTo;         // where winding ends
+	uint32_t tapeClock;
+	uint8_t basic, basicFrames;  // how far a BASIC program's tape is in being started (enum Basic), and for how long
 	uint8_t text[0x800], attributes[0x800];
 	uint8_t patterns[3][0x800];
 	uint8_t graphics[3][0x4000];
@@ -79,6 +86,7 @@ struct X1 {
 	// What isn't the machine's own state
 	uint8_t rom[0x1000], font[0x800];
 	struct Wd179xDrives drives;
+	const struct ArqTape* tape;  // in the deck (of samples), or NULL
 	uint8_t keys[X1_KEYS];   // 1 held
 	uint8_t modifiers;       // X1_CONTROL and the others, held or locked
 	uint8_t sticks[2];
@@ -100,6 +108,15 @@ void x1Reset(void);
 void x1RunFrame(void);
 // A disk in a drive, or NULL. It stays the caller's: it must be taken out before it's closed.
 void x1InsertDisk(unsigned drive, struct ArqDisk* disk);
+// A tape in the deck, at its start, or NULL. It stays the caller's too.
+void x1InsertTape(const struct ArqTape* tape);
+// Whether it's being played, or is about to be
+bool x1TapeRuns(void);
+// Whether its program is in BASIC, which the machine's ROM can't start; and starts it from a disk of Sharp's in the first drive, by
+// typing LOAD and RUN, after x1Power
+enum { X1_BASIC_SIZE = 327680, X1_BASIC = 0x36719812 };
+bool x1TapeInBasic(const struct ArqTape* tape);
+void x1StartBasic(void);
 // A key held in this frame: an enum X1Key, or X1_HOLDS or X1_JOY with a bit. The caller clears keys, modifiers and sticks first.
 void x1Key(unsigned key);
 // For cheats

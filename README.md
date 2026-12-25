@@ -14,7 +14,9 @@ A game on several tapes, or both sides of one, is changed from the frontend's di
 ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN.
 
 A Sharp X1's disks are `.d88` and `.2d` ones, started by its own ROM. It has two drives, and many games want a disk in each: the second has the game's second disk by itself, and Second Disk Drive in the options puts another there. A few disks
-only hold programs for Sharp's BASIC, and stop at the ROM's menu with "File mode error". Games for the X1 turbo don't run yet, nor do tapes.
+only hold programs for Sharp's BASIC, and stop at the ROM's menu with "File mode error". Games for the X1 turbo don't run yet.
+
+Its tapes are Sharp's `.tap` ones and `.wav` recordings. The ROM starts those in machine code. One in BASIC needs Sharp's BASIC in the system folder, and is given LOAD and RUN by itself.
 
 ## Cheats
 
@@ -44,7 +46,7 @@ They go in the system folder, and are known by their contents, whatever they're 
 | CPC 6128 | `cpc6128.rom`, `cpc_amsdos.rom` |
 | ZX81 | `zx81.rom` |
 | ZX80 | `zx80.rom` |
-| Sharp X1 | `iplrom.x1`, `fnt0808.x1` |
+| Sharp X1 | `iplrom.x1`, `fnt0808.x1`; for tapes in BASIC `cz8cb01.2d`, a disk with HuBASIC CZ-8CB01 |
 | CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge |
 
 ## Controls

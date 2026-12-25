@@ -501,6 +501,14 @@ static inline uint8_t memoryRead(uint16_t address, unsigned clocks) {
 	return page[address & 0x3FFF];
 }
 
+uint8_t* cpcRamAt(int bank, uint16_t address) {
+	if (bank >= 0) {
+		return &M.ram[bank & 7][address & 0x3FFF];
+	}
+	uint8_t* const page = writable[address >> 14];
+	return page == M.plus.page ? NULL : &page[address & 0x3FFF];
+}
+
 static inline void memoryWrite(uint16_t address, uint8_t value) {
 	turn(3, 0);
 	if (writable[address >> 14] < M.ram[4]) {

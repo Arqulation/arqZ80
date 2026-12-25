@@ -13,6 +13,16 @@ A game on several tapes, or both sides of one, is changed from the frontend's di
 
 ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN.
 
+## Cheats
+
+A cheat is a byte of RAM kept at a value, and put back as it was when it's turned off. These are understood, and several can be joined with `+`:
+
+- `POKE 35136,0`, as magazines printed them (hexadecimal after `&`, `#` or `$`)
+- `8940:00`, in hexadecimal, and `3/C000:00` for a bank of a 128K's or a 6128's
+- `Z 8 35136 0 195`, the lines of `.pok` files, which RetroArch's own Spectrum cheats use
+
+They wait until the tape or the disk has been still for five seconds, as many games unpack themselves once they've loaded.
+
 ## System ROMs
 
 They go in the system folder, and are known by their contents, whatever they're called; only the Plus's cartridge goes by its name.

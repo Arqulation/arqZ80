@@ -90,6 +90,8 @@ uint32_t zx81Rom(unsigned model, size_t* size);
 void zx81Power(unsigned model, uint32_t ramSize);
 void zx81Reset(void);
 void zx81RunFrame(void);
+// A byte of RAM, for cheats: in a bank, or what's at the address now (-1). NULL for ROM or nothing.
+uint8_t* zx81RamAt(int bank, uint16_t address);
 void zx81Key(unsigned key);
 // A tape: a .tzx or .p81, or a program's memory alone (.p for the ZX81, .o for the ZX80). It's copied. Returns the
 // model it's for, or -1. NULL takes it out.

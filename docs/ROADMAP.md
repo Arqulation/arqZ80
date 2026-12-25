@@ -14,7 +14,7 @@ under `src/`. Arqulators holds what other emulators can use too.
   there; they need the 48K chosen in the options
 - [x] Tapes in real time, with loaders of games' own
 - [x] More than one tape for a game: a zip, an .m3u or the files beside a "Side A", changed from the disk menu
-- [ ] Cheats
+- [x] Cheats: POKEs, .pok lines and the other arq emulators' form
 
 ## 2. Disks, and the Amstrad CPC
 

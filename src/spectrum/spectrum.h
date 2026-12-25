@@ -124,6 +124,8 @@ void specKey(unsigned key);
 
 // The tape in the recorder (NULL to take it out). It stays the caller's: it must be taken out before it's closed
 void specInsertTape(struct ArqTape* tape);
+// A byte of RAM, for cheats: in a bank, or what's at the address now (-1). NULL for ROM or nothing.
+uint8_t* specRamAt(int bank, uint16_t address);
 // A disk in the +3's drive 0 or 1, with the side that's up, or NULL for none. It stays the caller's: it must be taken out before it's closed.
 void specInsertDisk(unsigned drive, struct ArqDisk* disk, unsigned side);
 // Types what loads a tape, once the machine has started: LOAD "", or the 128's Tape Loader

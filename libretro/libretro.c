@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
+#include "cheats.h"
 #include "disks.h"
 #include "tapes.h"
 #include "files.h"
@@ -39,6 +40,8 @@ static bool isCpc, isZx81;     // the machine is a CPC, or a ZX81 or ZX80; else 
 static unsigned model;         // which of them
 static struct ArqDisk* diskIn; // the disk in the first drive, and the side that's up
 static unsigned diskSide;
+static unsigned quiet;         // frames since anything was loaded
+static int usualBank;
 static uint8_t* gameData;      // the game's file, kept to start it again
 static size_t gameSize;
 static bool gameIsTape, gameIsDisk, gameIsCartridge, gameIsDock, gameIn48;
@@ -680,6 +683,37 @@ static void readInput(void) {
 // for. A CPC's take it longer
 enum { FAST_FRAMES = 12, CPC_FAST_FRAMES = 6 };
 
+// Whether the tape and the disk have been still for a while. Cheats wait for it: what's loaded may be checked, unpacked
+// or moved first, and a byte changed too early spoils that
+static bool hasLoaded(void) {
+	enum { QUIET = 250 };
+	static uint32_t before;
+	const struct Upd765* const disk = isCpc ? &cpc.m.disk : &spec.m.disk;
+	uint32_t const now = (isZx81 ? zx81.m.program << 16 ^ zx81.m.at : isCpc ? cpc.m.tape.block << 20 ^ cpc.m.tape.byte : spec.m.tape.block << 20 ^ spec.m.tape.byte) ^
+		(isZx81 ? 0 : disk->moved << 8 ^ disk->drives[0].cylinder);
+	quiet = now != before ? 0 : quiet;
+	before = now;
+	if (quiet < QUIET) {
+		// The bank that's at a 128K's C000 most often until then is the game's own, where a cheat with no bank belongs:
+		// a frame may start with another there, as for music
+		static unsigned times[8];
+		if (!quiet) {
+			memset(times, 0, sizeof(times));
+			usualBank = 0;
+		}
+		times[spec.m.paging & 7]++;
+		for (int i = 0; i < 8; i++) {
+			usualBank = times[i] > times[usualBank] ? i : usualBank;
+		}
+		quiet++;
+	}
+	return quiet == QUIET;
+}
+
+static uint8_t* specCheatAt(int bank, uint16_t address) {
+	return specRamAt(bank < 0 ? usualBank : bank, address);
+}
+
 void retro_run(void) {
 	input_poll_cb();
 	bool updated = false;
@@ -688,6 +722,9 @@ void retro_run(void) {
 		readOptions();
 	}
 	readInput();
+	if (hasLoaded() && cheatsAny()) {
+		cheatsRun(isZx81 ? zx81RamAt : isCpc ? cpcRamAt : specCheatAt);
+	}
 	int av = RETRO_AV_ENABLE_VIDEO;
 	bool dupe = false;
 	spec.skipVideo = cpc.skipVideo = zx81.skipVideo = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
@@ -1056,6 +1093,7 @@ static bool startZx81(void) {
 
 // The machine switched on, and the game in it started
 static bool start(void) {
+	quiet = 0;
 	if (isZx81) {
 		return startZx81();
 	}
@@ -1230,6 +1268,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
+	cheatsClear();
 	tapesClose();
 	specInsertTape(NULL);
 	cpcInsertTape(NULL);
@@ -1305,10 +1344,12 @@ size_t retro_get_memory_size(unsigned id) {
 }
 
 void retro_cheat_reset(void) {
+	cheatsOff();
 }
 
 void retro_cheat_set(unsigned index, bool enabled, const char* code) {
-	(void) index;
-	(void) enabled;
-	(void) code;
+	if (!cheatsSet(index, enabled, code)) {
+		struct retro_message message = { "arqZ80: a cheat code wasn't understood (POKE 35136,0 or 8940:00)", 240 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+	}
 }

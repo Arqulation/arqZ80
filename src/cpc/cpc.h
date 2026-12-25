@@ -117,6 +117,8 @@ void cpcDiskCommand(struct ArqDisk* disk, unsigned side, char command[24]);
 void cpcStartMedia(void);
 // A tape in the recorder (NULL to take it out), the caller's still. The machine works its motor.
 void cpcInsertTape(struct ArqTape* tape);
+// A byte of RAM, for cheats: in a bank, or what's at the address now (-1). NULL for ROM or nothing.
+uint8_t* cpcRamAt(int bank, uint16_t address);
 void cpcRewindTape(void);
 bool cpcTapeRuns(void);
 // After cpc.m is put back from a save state. False when it's another machine's.

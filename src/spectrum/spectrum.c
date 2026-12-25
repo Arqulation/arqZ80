@@ -87,6 +87,11 @@ static bool colourByLine;          // and whether each line of a cell has its ow
 static uint8_t nowhere[0x2000];   // takes what is written to ROM
 static uint8_t nothing[0x2000];   // what's read where there's no memory
 
+// A 16K has nothing above 7FFF: its bus reads FF there
+static bool absent(uint16_t address) {
+	return M.model == SPEC_16K && address >= 0x8000;
+}
+
 static void map(void) {
 	bitmapAt = (M.scld & 7) == 1 ? 0x2000 : 0;
 	colourByLine = M.scld & 2;
@@ -122,6 +127,14 @@ static void map(void) {
 	}
 }
 
+uint8_t* specRamAt(int bank, uint16_t address) {
+	if (bank >= 0 && has128 && address >= 0xC000) {
+		return &M.ram[bank & 7][address & 0x3FFF];
+	}
+	uint8_t* const page = writable[address >> 13];
+	return page == nowhere || absent(address) ? NULL : &page[address & 0x1FFF];
+}
+
 bool specInsertDock(const uint8_t* data, size_t size) {
 	spec.dockHas = 0;
 	if (!data) {
@@ -151,11 +164,6 @@ bool specInsertDock(const uint8_t* data, size_t size) {
 	memcpy(spec.dock[first], data, size);
 	spec.dockHas = (uint8_t) (((1u << count) - 1) << first);
 	return true;
-}
-
-// A 16K has nothing above 7FFF: its bus reads FF there
-static bool absent(uint16_t address) {
-	return M.model == SPEC_16K && address >= 0x8000;
 }
 
 // --- The picture ---

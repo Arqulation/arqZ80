@@ -198,6 +198,11 @@ static inline uint8_t memoryRead(uint16_t address) {
 	return peek(address);
 }
 
+uint8_t* zx81RamAt(int bank, uint16_t address) {
+	(void) bank;
+	return address & 0x4000 ? &M.ram[address & ramMask] : NULL;
+}
+
 static inline void memoryWrite(uint16_t address, uint8_t value) {
 	hold(3);
 	if (address & 0x4000) {

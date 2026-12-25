@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #pragma once
 
+#include "serial.h"
 #include "z80.h"
 #include "ay8910.h"
 #include "opm.h"
@@ -24,6 +25,7 @@
 
 enum { X1_WIDTH = 640, X1_HEIGHT = 200, X1_HEIGHT_MOST = 400 };
 enum { X1_HZ = 4000000, X1_SOUND_MOST = 1200 };
+enum { X1_CYLINDERS = 42, X1_CYLINDERS_HIGH = 80 };   // how far the drives' heads go, the second with a high-density disk in
 
 // A key: the byte the sub CPU sends for it alone, up to 7F, and the ones past them
 enum X1Key {
@@ -94,8 +96,7 @@ struct X1State {
 		uint8_t romRead;         // the kanji ROM's port: the last bit written that latches its address
 		uint8_t spare;
 		uint16_t kanjiNext, kanjiAt;
-		uint8_t serialAt[2], vector;   // the serial chip's register pointers, and its vector
-		uint8_t spares;
+		struct X1Serial serial;
 		uint32_t opmClock;       // how far the OPM has run
 		int16_t heard[2];        // its last sample
 		struct Z80Ctc ctc, boardCtc;   // the computer's timers, and the sound board's
@@ -117,6 +118,8 @@ struct X1 {
 	uint8_t keys[X1_KEYS];   // 1 held
 	uint8_t modifiers;       // X1_CONTROL and the others, held or locked
 	uint8_t sticks[2];
+	int mouseX, mouseY;      // how far the turbo's mouse moves in this frame, right and down
+	uint8_t mouseButtons;    // 1 the left one, 2 the right
 	uint8_t muted;           // bits 0 to 2, the AY's channels; bit 3 the OPM
 	bool skipVideo;          // no picture wanted from this frame
 	uint16_t palette[8];     // blue 1, red 2, green 4
@@ -149,6 +152,8 @@ bool x1TapeInBasic(const struct ArqTape* tape);
 void x1StartBasic(void);
 // A key held in this frame: an enum X1Key, or X1_HOLDS or X1_JOY with a bit. The caller clears keys, modifiers and sticks first.
 void x1Key(unsigned key);
+// Whether the program uses the mouse
+bool x1MouseUsed(void);
 // For cheats
 uint8_t* x1RamAt(int bank, uint16_t address);
 // After x1.m is put back from a save state: false for another model's, or none

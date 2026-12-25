@@ -575,7 +575,7 @@ static void giveInputs(void) {
 		{ RETRO_DEVICE_ID_JOYPAD_LEFT, "Joystick Left" }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, "Joystick Right" },
 		{ RETRO_DEVICE_ID_JOYPAD_B, "Joystick Fire" },
 	};
-	static struct retro_input_descriptor list[2 * 5 + KEY_BUTTONS + 4];
+	static struct retro_input_descriptor list[2 * 5 + KEY_BUTTONS + 6];
 	static char names[KEY_BUTTONS][24];
 	unsigned n = 0;
 	for (unsigned port = 0; port < 2; port++) {
@@ -596,6 +596,10 @@ static void giveInputs(void) {
 	}
 	list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Joystick" };
 	list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Joystick" };
+	if (isX1 && model == X1_TURBO) {
+		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Mouse X" };
+		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Mouse Y" };
+	}
 	list[n] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
 	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, list);
 }
@@ -770,6 +774,22 @@ static void pressOsk(const struct OskKey* k) {
 	}
 }
 
+// The mouse's move by the right stick, finer near its middle
+static int stickMouse(unsigned axis) {
+	int const v = oskTakesPad() ? 0 : input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, axis) / 328;   // to 100
+	int const past = v > 15 ? v - 15 : v < -15 ? v + 15 : 0;
+	return past ? past * abs(past) * 10 / (85 * 85) + (past > 0 ? 1 : -1) : 0;
+}
+
+// The X1 turbo's, whose buttons are also R2 and L2 once a program uses it
+static void readMouse(void) {
+	bool const pads = x1MouseUsed() && !oskTakesPad();
+	x1.mouseX = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X) + stickMouse(RETRO_DEVICE_ID_ANALOG_X);
+	x1.mouseY = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y) + stickMouse(RETRO_DEVICE_ID_ANALOG_Y);
+	x1.mouseButtons = (input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) || (pads && button(0, RETRO_DEVICE_ID_JOYPAD_R2)) ? 1 : 0) |
+		(input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT) || (pads && button(0, RETRO_DEVICE_ID_JOYPAD_L2)) ? 2 : 0);
+}
+
 static void readInput(void) {
 	memset(spec.keys, 0, sizeof(spec.keys));
 	memset(cpc.keys, 0, sizeof(cpc.keys));
@@ -805,12 +825,14 @@ static void readInput(void) {
 			spec.sticks[0] = (uint8_t) stickBits(0);
 		}
 		for (int i = 0; i < KEY_BUTTONS; i++) {
-			if (buttonKey[i] >= 0 && button(0, keyButtons[i].id)) {
+			bool const mouse = isX1 && x1MouseUsed() && (keyButtons[i].id == RETRO_DEVICE_ID_JOYPAD_L2 || keyButtons[i].id == RETRO_DEVICE_ID_JOYPAD_R2);
+			if (buttonKey[i] >= 0 && !mouse && button(0, keyButtons[i].id)) {
 				pressKey(buttonKey[i]);
 			}
 		}
 	}
 	if (isX1) {
+		readMouse();
 		x1.sticks[1] = x1Stick(stickBits(1)) | (button(1, RETRO_DEVICE_ID_JOYPAD_A) ? X1_TRIGGER2 : 0);
 	} else if (isCpc) {
 		pressCpcStick(1, stickBits(1));
@@ -1279,20 +1301,24 @@ static struct ArqDisk* openX1Disk(const uint8_t* data, size_t size, const char* 
 	return arqHasExtension(name, "2d") || !*name ? arqDiskOpenSectors(data, size, 2, 16, 1) : arqDiskOpenHigh(data, size);
 }
 
+static size_t x1ChangesMost(const struct ArqDisk* disk, unsigned cylinders, unsigned heads) {
+	return arqDiskChangesMost(disk, arqDiskHigh(disk) ? X1_CYLINDERS_HIGH : cylinders, heads);
+}
+
 static void insertX1Disk(unsigned drive, struct ArqDisk* disk) {
 	x1InsertDisk(drive, disk);
 }
 
 static bool openX1Disks(const struct retro_game_info* game) {
 	static const struct DisksKind kind = {
-		openX1Disk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, arqDiskChangesMost, arqDiskChangesSave, arqDiskChangesLoad,
+		openX1Disk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, x1ChangesMost, arqDiskChangesSave, arqDiskChangesLoad,
 	};
 	uint8_t* const blank = malloc(X1_BLANK);
 	if (blank) {
 		memset(blank, 0xE5, X1_BLANK);
 	}
 	struct DisksGame const how = {
-		.extensions = "d88|2d", .cylinders = x1.drives.cylinders, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = blank ? X1_BLANK : 0,
+		.extensions = "d88|2d", .cylinders = X1_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = blank ? X1_BLANK : 0,
 		.kind = &kind, .more = 1, .insertMore = insertX1Disk,
 	};
 	isCpc = isBeta = false;
@@ -1484,7 +1510,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	for (unsigned i = 0; i < 8; i++) {
 		x1.palette[i] = (uint16_t) ((i & 2 ? 0xF800 : 0) | (i & 4 ? 0x07E0 : 0) | (i & 1 ? 0x001F : 0));
 	}
-	x1.drives = (struct Wd179xDrives) { .heads = { 2, 2 }, .cylinders = 42, .kind = WD179X_2793 };
+	x1.drives = (struct Wd179xDrives) { .heads = { 2, 2 }, .cylinders = X1_CYLINDERS, .kind = WD179X_2793 };
 	zx81.paper = 0xFFFF;
 	zx81.ink = 0;
 	for (unsigned i = 0; i < 32; i++) {

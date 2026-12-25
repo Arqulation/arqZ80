@@ -10,6 +10,7 @@
 //   X1RUN_AFTER=n     a tape's run ends once its deck has been still for n frames, with keys pressed in the second half of them
 //   X1RUN_EVERY=n     a picture every n frames
 //   X1RUN_TURBO=1     an X1 turbo
+//   X1RUN_MOUSE="f:x,y,b;..."  from frame f on the mouse moves by x and y each frame, with those buttons down (1 left, 2 right)
 //   X1RUN_STATE=file  the machine's state at the end is written there
 //   X1RUN_CHECK=1     a state is saved and loaded after every frame, which must change nothing
 #include "x1/x1.h"
@@ -95,7 +96,7 @@ int main(int argc, char** argv) {
 	int const frames = number("X1RUN_FRAMES", 1800), every = number("X1RUN_EVERY", 0);
 	bool const pressing = getenv("X1RUN_KEYS"), checking = getenv("X1RUN_CHECK");
 	for (int n = 3; n < argc; n++) {
-		x1.drives = (struct Wd179xDrives) { .heads = { 2, 2 }, .cylinders = 42, .kind = WD179X_2793 };
+		x1.drives = (struct Wd179xDrives) { .heads = { 2, 2 }, .cylinders = X1_CYLINDERS, .kind = WD179X_2793 };
 		x1Power(model);
 		const char* const dot = strrchr(argv[n], '.');
 		struct ArqTape* const tape = dot && (!strcasecmp(dot, ".tap") || !strcasecmp(dot, ".wav")) ? openTape(argv[n]) : NULL;
@@ -129,6 +130,14 @@ int main(int argc, char** argv) {
 			unsigned const at = f >= 300 ? (unsigned) (f - 300) : ~0u;
 			if (typed && at / 10 < strlen(typed) && at % 10 < 5) {
 				x1Key(typed[at / 10] == '~' ? X1_RETURN : (unsigned) typed[at / 10]);
+			}
+			x1.mouseX = x1.mouseY = x1.mouseButtons = 0;
+			for (const char* m = getenv("X1RUN_MOUSE"); m; m = strchr(m, ';') ? strchr(m, ';') + 1 : NULL) {
+				int from, x, y;
+				unsigned buttons;
+				if (sscanf(m, "%d:%d,%d,%u", &from, &x, &y, &buttons) == 4 && f >= from) {
+					x1.mouseX = x, x1.mouseY = y, x1.mouseButtons = (uint8_t) buttons;
+				}
 			}
 			x1RunFrame();
 			sound = hash(sound, x1.samples, (size_t) x1.soundFrames * 4);

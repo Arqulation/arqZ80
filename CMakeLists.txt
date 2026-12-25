@@ -20,6 +20,7 @@ set(CORE_SOURCES
 	src/zx81/zx81.c
 	src/zx81/tape.c
 	src/x1/x1.c
+	src/x1/serial.c
 	src/disksector.c
 	src/computer.c
 	src/cheats.c
@@ -65,6 +66,9 @@ add_executable(zx81run tests/zx81run.c)
 target_link_libraries(zx81run arq_z80 m)
 add_executable(x1run tests/x1run.c)
 target_link_libraries(x1run arq_z80 m)
+# The X1 turbo's serial chip and mouse
+add_executable(serialtest tests/serialtest.c)
+target_link_libraries(serialtest arq_z80)
 add_executable(cheatstest tests/cheatstest.c)
 target_link_libraries(cheatstest arq_z80)
 add_executable(whichtest tests/whichtest.c)

@@ -14,7 +14,8 @@ A game on several tapes, or both sides of one, is changed from the frontend's di
 ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN.
 
 A Sharp X1's disks are `.d88` and `.2d` ones, started by its own ROM. It has two drives, and many games want a disk in each: the second has the game's second disk by itself, and Second Disk Drive in the options puts another there. A few disks
-only hold programs for Sharp's BASIC, and stop at the ROM's menu with "File mode error". With the X1 turbo's files in the system folder they run on a turbo, as games for it need, and plain X1 games too; Sharp X1 Model in the options chooses.
+only hold programs for Sharp's BASIC, and stop at the ROM's menu with "File mode error". With the X1 turbo's files in the system folder they run on a turbo, as games for it need, and plain X1 games too; Sharp X1 Model in the options chooses. The turbo also reads and writes high-density `.d88` disks, and has
+Sharp's mouse: yours moves it, or the right stick, with R2 and L2 as its left and right buttons once a program uses it.
 
 Its tapes are Sharp's `.tap` ones and `.wav` recordings. The ROM starts those in machine code. One in BASIC needs Sharp's BASIC in the system folder, and is given LOAD and RUN by itself.
 

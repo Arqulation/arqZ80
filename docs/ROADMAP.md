@@ -58,8 +58,9 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] Sharp X1: tapes, with the deck's winding and its search for the next program, and those in BASIC started by themselves
 - [ ] Sharp X1: recording on a tape, tapes for db-BASIC, waits on its video memory
 - [x] Sharp X1 turbo: its timers and DMA, kanji, 400 lines, twice the video memory, and the FM sound board
-- [x] Sharp X1 turbo: high-density disks
-- [ ] Sharp X1 turbo: a mouse on its serial chip, the later turbo Z's BASIC, which stops before its prompt, and one game that stays black after its maker's logo (in MAME too)
+- [x] Sharp X1 turbo: high-density disks, and the mouse on its serial chip
+- [ ] Sharp X1 turbo: a blank high-density disk to save on, and one game that stays black after its maker's logo (in MAME too)
+- [ ] Sharp X1 turbo Z: its 4,096 colours. Its BASIC stops before its prompt on a turbo, and a paint program for it takes no choice there
 
 ## Open questions about the hardware
 
@@ -80,7 +81,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - How long Western Digital's controllers are busy with a RESTORE at the first track. The data sheet ends it at once, but two
   X1 games wait to see it busy: here 32 microseconds.
 - How an X1 turbo's two sets of graphics make 400 lines. Here they take turns, a line each; no game tried so far has shown whether that's right.
-- What an X1 turbo's switches read as. Here they ask for an ordinary disk.
+- What an X1 turbo's switches read as. Here they ask for the kind of disk that's in the first drive.
 - Whether an X1's ROM is slower than its RAM. Here each read of it takes a T-state more: the ROM's tape routine and the copies
   of it that run in RAM count differently for the same wait, and recordings of real tapes only load with it. The turbo's own
   routine counts as the copies in RAM do, so its ROM is taken to be as fast as its RAM.

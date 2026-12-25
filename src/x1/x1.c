@@ -268,7 +268,9 @@ static void diskTo(uint32_t clock) {
 }
 
 void x1InsertDisk(unsigned drive, struct ArqDisk* disk) {
+	struct ArqDisk* const* const disks = x1.drives.disk;
 	x1.drives.disk[drive & 1] = disk;
+	x1.drives.cylinders = (disks[0] && arqDiskHigh(disks[0])) || (disks[1] && arqDiskHigh(disks[1])) ? X1_CYLINDERS_HIGH : X1_CYLINDERS;
 	wd179xChanged(&M.disk);
 }
 
@@ -694,12 +696,14 @@ static bool served(const struct Z80Ctc* c) {
 static void timersLook(void) {
 	int64_t const a = z80CtcNext(&T.ctc), b = z80CtcNext(&T.boardCtc);
 	timerNext = a < b ? a : b;
-	timersAsk = z80CtcAsks(&T.ctc) >= 0 || z80CtcAsks(&T.boardCtc) >= 0 || served(&T.ctc) || served(&T.boardCtc) || z80DmaAsks(&T.dma) >= 0 || T.dma.served;
+	timerNext = timerNext < T.serial.due ? timerNext : T.serial.due;
+	timersAsk = x1SerialAsks(&T.serial) >= 0 || x1SerialServed(&T.serial) || z80CtcAsks(&T.ctc) >= 0 || z80CtcAsks(&T.boardCtc) >= 0 || served(&T.ctc) || served(&T.boardCtc) || z80DmaAsks(&T.dma) >= 0 || T.dma.served;
 }
 
 static void timersTo(int64_t now) {
 	z80CtcTo(&T.ctc, now, timerOut);
 	z80CtcTo(&T.boardCtc, now, boardTimerOut);
+	x1SerialTo(&T.serial, now);
 	timersLook();
 }
 
@@ -730,29 +734,6 @@ static unsigned kanjiPortAt(unsigned at) {
 	}
 	unsigned const row = (n - 0x400) / 96, place = (n - 0x400) % 96;
 	return 0x400 + (row >> 4) * 0x600 + (place >> 5) * 0x200 + (row & 15) * 32 + (place & 31);
-}
-
-// The serial chip has nothing plugged in: it has always sent all it was given, and hears nothing
-static uint8_t serialRead(unsigned port) {
-	unsigned const channel = port >> 1 & 1, r = T.serialAt[channel];
-	if (!(port & 1)) {
-		return 0;
-	}
-	T.serialAt[channel] = 0;
-	return r == 0 ? 0x04 : r == 1 ? 0x01 : r == 2 && channel ? T.vector : 0;
-}
-
-static void serialWrite(unsigned port, uint8_t value) {
-	unsigned const channel = port >> 1 & 1;
-	if (!(port & 1)) {
-		return;
-	}
-	if (!T.serialAt[channel]) {
-		T.serialAt[channel] = value & 7;
-	} else {
-		T.vector = channel && T.serialAt[channel] == 2 ? value : T.vector;
-		T.serialAt[channel] = 0;
-	}
 }
 
 // The bytes the DMA moves
@@ -805,7 +786,9 @@ static bool turboRead(uint16_t port, uint32_t clock, uint8_t* value) {
 		*value = z80DmaRead(&T.dma);
 		break;
 	case 0x9:
-		*value = port & 8 ? 0xFF : serialRead(port);
+		timersTo(clock);
+		*value = port & 8 ? 0xFF : x1SerialRead(&T.serial, port);
+		timersLook();
 		break;
 	case 0xA:
 		timersTo(clock);
@@ -862,7 +845,9 @@ static bool turboWrite(uint16_t port, uint8_t value, uint32_t clock) {
 		break;
 	case 0x9:
 		if (!(port & 8)) {
-			serialWrite(port, value);
+			timersTo(clock);
+			x1SerialWrite(&T.serial, port, value, clock);
+			timersLook();
 		}
 		break;
 	case 0xA:
@@ -1102,7 +1087,7 @@ void x1Reset(void) {
 	M.motorLeft = 0;
 	if (IS_TURBO) {
 		T.screen = T.black = T.romRead = 0;
-		T.serialAt[0] = T.serialAt[1] = 0;
+		x1SerialReset(&T.serial);
 		z80CtcReset(&T.ctc);
 		z80CtcReset(&T.boardCtc);
 		z80DmaPower(&T.dma);
@@ -1123,6 +1108,10 @@ void x1Key(unsigned key) {
 	} else if (key < X1_KEYS) {
 		x1.keys[key] = 1;
 	}
+}
+
+bool x1MouseUsed(void) {
+	return IS_TURBO && T.serial.used;
 }
 
 uint8_t* x1RamAt(int bank, uint16_t address) {
@@ -1163,9 +1152,14 @@ static void turboInterrupts(void) {
 			return;
 		}
 	}
-	int const vector = z80DmaAsks(&T.dma);
-	if (vector >= 0 && z80Irq((uint8_t) vector)) {
-		z80DmaTaken(&T.dma);
+	int const vector = z80DmaAsks(&T.dma), serial = x1SerialAsks(&T.serial);
+	if (vector >= 0) {
+		if (z80Irq((uint8_t) vector)) {
+			z80DmaTaken(&T.dma);
+			timersLook();
+		}
+	} else if (serial >= 0 && !T.dma.served && z80Irq((uint8_t) serial)) {
+		x1SerialTaken(&T.serial);
 		timersLook();
 	}
 }
@@ -1175,8 +1169,10 @@ static void returned(void) {
 		z80CtcReturned(&T.boardCtc);
 	} else if (served(&T.ctc)) {
 		z80CtcReturned(&T.ctc);
-	} else {
+	} else if (T.dma.served) {
 		z80DmaReturned(&T.dma);
+	} else {
+		x1SerialReturned(&T.serial);
 	}
 	timersLook();
 }
@@ -1231,6 +1227,14 @@ void x1RunFrame(void) {
 	}
 	basicTypes();
 	keyboard();
+	if (IS_TURBO) {
+		T.serial.x += x1.mouseX;
+		T.serial.y += x1.mouseY;
+		T.serial.buttons = x1.mouseButtons;
+		if (!T.serial.used) {
+			T.serial.x = T.serial.y = 0;
+		}
+	}
 	while (!frameOver) {
 		if (M.keyInterrupt && z80Irq(M.vector)) {
 			M.keyInterrupt = 0;
@@ -1258,6 +1262,7 @@ void x1RunFrame(void) {
 		opmTo(over);
 		z80CtcFrame(&T.ctc, over);
 		z80CtcFrame(&T.boardCtc, over);
+		x1SerialFrame(&T.serial, over);
 		timerNext -= timerNext == INT64_MAX ? 0 : over;
 		T.opmClock -= over;
 	}
@@ -1293,7 +1298,7 @@ bool x1Loaded(unsigned model) {
 		z80DmaLoaded(&T.dma);
 		x1OpmLoaded(&T.opm);
 		T.opmClock = T.opmClock > 64 ? 0 : T.opmClock;
-		T.serialAt[0] &= 7, T.serialAt[1] &= 7;
+		x1SerialLoaded(&T.serial);
 		T.romRead &= 1;
 		timersLook();
 	}

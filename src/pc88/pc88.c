@@ -1,0 +1,426 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+#include "pc88.h"
+
+#include <string.h>
+
+#define M pc88.m
+
+struct Pc88 pc88;
+
+enum { DAY = 86400 };
+enum { LEVEL_SERIAL, LEVEL_BLANK, LEVEL_CLOCK, LEVEL_SOUND = 4 };
+enum { CONTROL_RAM = 2, CONTROL_N = 4 };
+enum { MISC_MAIN = 0x10, MISC_ANALOGUE = 0x20, MISC_ALU = 0x40, MISC_SILENT = 0x80 };
+enum { STROBE_CLOCK_LATCH = 2, STROBE_CLOCK = 4 };
+enum { DOTS_15 = 14318181, DOTS_24 = 21052600 };
+enum { FRAME_MOST = PC88_HZ / 25, GRAPHICS_WAIT = 2 };
+
+static const uint8_t* reads[64];   // by the KB; NULL for what takes more than looking
+static uint8_t* writes[64];
+static bool frameOver;
+
+static uint32_t dotRate(void) {
+	return M.line24 ? DOTS_24 : DOTS_15;
+}
+
+double pc88FramesPerSecond(bool line24) {
+	return line24 ? (double) DOTS_24 / (106 * 8 * 448) : (double) DOTS_15 / (112 * 8 * 256);
+}
+
+// --- Memory ---
+
+static uint8_t* ramAt(uint16_t address) {
+	return address >= 0xF000 && pc88FastText() && !(M.misc & MISC_MAIN) ? &M.fast[address & 0xFFF] : &M.ram[address];
+}
+
+static void mapMemory(void) {
+	bool const ram = M.control & CONTROL_RAM, n = M.control & CONTROL_N;
+	for (unsigned i = 0; i < 32; i++) {
+		unsigned const at = i << 10;
+		reads[i] = ram ? &M.ram[at] : n ? &pc88.nRom[at] : i >= 24 && !(M.extension & 1) ? &pc88.extensions[M.misc & 3][at & 0x1FFF] : &pc88.rom[at];
+		writes[i] = &M.ram[at];
+	}
+	bool const graphics = M.misc & MISC_ALU ? M.alu[1] & 0x80 : M.plane < 3;
+	for (unsigned i = 32; i < 64; i++) {
+		uint8_t* const at = i >= 48 && graphics ? NULL : ramAt((uint16_t) (i << 10));
+		reads[i] = writes[i] = at;
+	}
+	if (!ram && !n) {
+		reads[32] = writes[32] = NULL;   // the window
+	}
+}
+
+static uint8_t specialRead(uint16_t address) {
+	if (address < 0xC000) {
+		return *ramAt((uint16_t) ((address & 0x3FF) + (M.window << 8)));
+	}
+	M.clock += GRAPHICS_WAIT;
+	address &= 0x3FFF;
+	if (!(M.misc & MISC_ALU)) {
+		return M.graphics[M.plane][address];
+	}
+	uint8_t same = 0xFF;
+	for (unsigned i = 0; i < 3; i++) {
+		M.latch[i] = M.graphics[i][address];
+		same &= (uint8_t) (M.alu[1] >> i & 1 ? M.latch[i] : ~M.latch[i]);
+	}
+	return same;
+}
+
+static void specialWrite(uint16_t address, uint8_t value) {
+	if (address < 0xC000) {
+		*ramAt((uint16_t) ((address & 0x3FF) + (M.window << 8))) = value;
+		return;
+	}
+	M.clock += GRAPHICS_WAIT;
+	address &= 0x3FFF;
+	if (!(M.misc & MISC_ALU)) {
+		M.graphics[M.plane][address] = value;
+		return;
+	}
+	switch (M.alu[1] >> 4 & 3) {
+	case 0:
+		for (unsigned i = 0; i < 3; i++) {
+			uint8_t* const at = &M.graphics[i][address];
+			switch (M.alu[0] >> i & 0x11) {
+			case 0x00: *at &= (uint8_t) ~value; break;
+			case 0x01: *at |= value; break;
+			case 0x10: *at ^= value; break;
+			}
+		}
+		break;
+	case 1:
+		for (unsigned i = 0; i < 3; i++) {
+			M.graphics[i][address] = M.latch[i];
+		}
+		break;
+	case 2: M.graphics[0][address] = M.latch[1]; break;
+	case 3: M.graphics[1][address] = M.latch[0]; break;
+	}
+}
+
+static inline uint8_t memoryRead(uint16_t address) {
+	const uint8_t* const page = reads[address >> 10];
+	return page ? page[address & 0x3FF] : specialRead(address);
+}
+
+static inline void memoryWrite(uint16_t address, uint8_t value) {
+	uint8_t* const page = writes[address >> 10];
+	if (page) {
+		page[address & 0x3FF] = value;
+	} else {
+		specialWrite(address, value);
+	}
+}
+
+// --- The clock, a uPD1990A ---
+
+void pc88SetTime(uint32_t seconds) {
+	M.time = seconds;
+	M.timeRest = 0;
+}
+
+static uint8_t bcd(unsigned n) {
+	return (uint8_t) (n / 10 << 4 | n % 10);
+}
+
+static void clockLatch(void) {
+	M.clockCommand = M.portData & 7;
+	if (M.clockCommand != 3) {
+		return;
+	}
+	unsigned days = M.time / DAY, year = 1980, month = 0;
+	unsigned const second = M.time % DAY, weekday = (days + 2) % 7;   // (1980 began on a Tuesday)
+	for (; days >= (year & 3 ? 365u : 366u); year++) {
+		days -= year & 3 ? 365 : 366;
+	}
+	static const uint8_t lengths[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+	for (;; month++) {
+		unsigned const length = lengths[month] + (month == 1 && !(year & 3) ? 1u : 0);
+		if (days < length) {
+			break;
+		}
+		days -= length;
+	}
+	M.clockShift[0] = bcd(second % 60);
+	M.clockShift[1] = bcd(second / 60 % 60);
+	M.clockShift[2] = bcd(second / 3600);
+	M.clockShift[3] = bcd(days + 1);
+	M.clockShift[4] = (uint8_t) ((month + 1) << 4 | weekday);
+}
+
+static void clockShifts(void) {
+	if (M.clockCommand == 1) {
+		for (unsigned i = 0; i < 5; i++) {
+			M.clockShift[i] = (uint8_t) (M.clockShift[i] >> 1 | (i < 4 ? M.clockShift[i + 1] : M.portData >> 3) << 7);
+		}
+	}
+}
+
+// --- Ports ---
+
+static uint8_t switches(unsigned n) {
+	bool const n80 = M.mode == PC88_N;
+	// 30: N88-BASIC, and the rest as they came; 31: 8 bits, no parity, and the mode
+	return n ? (uint8_t) (0x39 | (M.mode == PC88_V2 ? 0 : 0x80) | (M.mode == PC88_V1S || n80 ? 0 : 0x40)) : (uint8_t) (0xF2 | (n80 ? 0 : 1) | (n80 ? 0x04 : 0));
+}
+
+static uint8_t keyRow(unsigned row) {
+	uint8_t held = 0;
+	for (unsigned i = 0; row < 12 && i < 8; i++) {
+		held |= (uint8_t) ((pc88.keys[PC88_AT(row, i)] != 0) << i);
+	}
+	return (uint8_t) ~held;
+}
+
+static void soundTo(void) {
+	pc88SoundTo(M.clock);
+}
+
+static uint8_t portIn(uint16_t port) {
+	port &= 0xFF;
+	switch (port) {
+	case 0x20: return 0xFF;
+	case 0x21: return 0x05;   // nothing to send, and nothing has come
+	case 0x30: return switches(0);
+	case 0x31: return switches(1);
+	case 0x32: return M.misc;
+	case 0x40: return (uint8_t) (0xC0 | (M.blank ? 0x20 : 0) | (M.clockShift[0] & 1) << 4 | (M.line24 ? 0 : 2));
+	case 0x44: case 0x45:
+		soundTo();
+		return pc88SoundRead(port);
+	case 0x50: case 0x51: return pc88TextRead(port);
+	case 0x5C: return (uint8_t) (0xF8 | (M.plane < 3 ? 1u << M.plane : 0));
+	case 0x70: return M.window;
+	case 0x71: return M.extension;
+	case 0xE8: case 0xE9: return pc88.kanji[0][(M.kanji[0] * 2 + (~port & 1)) & (PC88_KANJI_SIZE - 1)];
+	case 0xEC: case 0xED: return pc88.kanji[1][(M.kanji[1] * 2 + (~port & 1)) & (PC88_KANJI_SIZE - 1)];
+	case 0xFC: case 0xFD: case 0xFE: case 0xFF:
+		pc88SubTo(M.clock);
+		return pc88PortRead(&M.port, &M.sub.port, port);
+	}
+	return port < 0x10 ? keyRow(port) : port >= 0x60 && port <= 0x68 ? pc88DmaRead(port) : 0xFF;
+}
+
+static void portOut(uint16_t port, uint8_t value) {
+	port &= 0xFF;
+	switch (port) {
+	case 0x10: M.portData = value; break;
+	case 0x30: M.width = value; break;
+	case 0x31:
+		M.control = value;
+		mapMemory();
+		break;
+	case 0x32:
+		M.misc = value;
+		mapMemory();
+		break;
+	case 0x34: M.alu[0] = value; break;
+	case 0x35:
+		M.alu[1] = value;
+		mapMemory();
+		break;
+	case 0x40: {
+		uint8_t const rises = (uint8_t) (value & ~M.strobe);
+		soundTo();
+		M.strobe = value;
+		if (rises & STROBE_CLOCK_LATCH) {
+			clockLatch();
+		}
+		if (rises & STROBE_CLOCK) {
+			clockShifts();
+		}
+		break;
+	}
+	case 0x44: case 0x45:
+		soundTo();
+		pc88SoundWrite(port, value);
+		break;
+	case 0x50: case 0x51: pc88TextWrite(port, value); break;
+	case 0x52: M.background = value & 0x77; break;
+	case 0x53: M.layers = value; break;
+	case 0x54: case 0x55: case 0x56: case 0x57: case 0x58: case 0x59: case 0x5A: case 0x5B: {
+		uint8_t* const colour = M.palette[port - 0x54];
+		if (!(M.misc & MISC_ANALOGUE)) {
+			colour[0] = value & 1 ? 7 : 0;
+			colour[1] = value & 2 ? 7 : 0;
+			colour[2] = value & 4 ? 7 : 0;
+		} else if (value & 0x40) {
+			colour[2] = value & 7;
+		} else {
+			colour[0] = value & 7;
+			colour[1] = value >> 3 & 7;
+		}
+		break;
+	}
+	case 0x5C: case 0x5D: case 0x5E: case 0x5F:
+		M.plane = port & 3;
+		mapMemory();
+		break;
+	case 0x70: M.window = value; break;
+	case 0x71:
+		M.extension = value;
+		mapMemory();
+		break;
+	case 0x78: M.window++; break;
+	case 0xE4:
+		M.threshold = value & 15;
+		M.armed = 1;
+		break;
+	case 0xE6:
+		M.mask = value & 7;
+		M.pending &= (uint8_t) ((value & 1 ? 1 << LEVEL_CLOCK : 0) | (value & 2 ? 1 << LEVEL_BLANK : 0) | (value & 4 ? 1 << LEVEL_SERIAL : 0));
+		break;
+	case 0xE8: M.kanji[0] = (uint16_t) ((M.kanji[0] & 0xFF00) | value); break;
+	case 0xE9: M.kanji[0] = (uint16_t) ((M.kanji[0] & 0xFF) | value << 8); break;
+	case 0xEC: M.kanji[1] = (uint16_t) ((M.kanji[1] & 0xFF00) | value); break;
+	case 0xED: M.kanji[1] = (uint16_t) ((M.kanji[1] & 0xFF) | value << 8); break;
+	case 0xFC: case 0xFD: case 0xFE: case 0xFF:
+		pc88SubTo(M.clock);
+		pc88PortWrite(&M.port, port, value);
+		break;
+	default:
+		if (port >= 0x60 && port <= 0x68) {
+			pc88DmaWrite(port, value);
+		}
+	}
+}
+
+#define z80 M.cpu
+#define Z80_STEP(n) (M.clock += (n))
+#define Z80_READ(address) memoryRead((address))
+#define Z80_FETCH(address) memoryRead((address))
+#define Z80_WRITE(address, data) memoryWrite((address), (data))
+#define Z80_IN(address) portIn((address))
+#define Z80_OUT(address, data) portOut((address), (data))
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "z80.inc"
+#pragma GCC diagnostic pop
+#undef z80
+
+// --- Time ---
+
+static void videoTo(void) {
+	while (M.clock >= M.videoClock && !frameOver) {
+		// The line before is over
+		unsigned const lines = pc88VideoLines();
+		if (++M.line >= lines + (unsigned) M.text.blanks * M.text.height) {
+			M.line = 0;
+			M.blank = 0;
+			frameOver = true;
+		}
+		if (M.line == lines) {
+			M.blank = 1;
+			M.pending |= M.mask & 2 ? 1 << LEVEL_BLANK : 0;
+		}
+		uint64_t const time = (uint64_t) pc88VideoDots() * PC88_HZ + M.videoRest;
+		M.videoRest = (uint32_t) (time % dotRate());
+		M.videoClock += (uint32_t) (time / dotRate());
+		pc88VideoLine();
+	}
+}
+
+static void clockTo(uint32_t clocks) {
+	M.ticks += clocks * 600;
+	if (M.ticks >= PC88_HZ) {
+		M.ticks -= PC88_HZ;
+		M.pending |= M.mask & 1 ? 1 << LEVEL_CLOCK : 0;
+	}
+}
+
+static void interrupts(void) {
+	uint8_t const pending = (uint8_t) (M.pending | (!(M.misc & MISC_SILENT) && pc88SoundInterrupt() ? 1 << LEVEL_SOUND : 0));
+	if (!M.armed || !pending || !M.cpu.iff1) {
+		return;
+	}
+	unsigned const level = (unsigned) __builtin_ctz(pending);
+	if ((M.threshold & 8 || level < (M.threshold & 7u)) && z80Irq((uint8_t) (level * 2))) {
+		M.pending &= (uint8_t) ~(1u << level);
+		M.armed = 0;
+	}
+}
+
+void pc88RunFrame(void) {
+	pc88.soundFrames = 0;
+	frameOver = false;
+	pc88.height = M.line24 ? PC88_HEIGHT_MOST : PC88_HEIGHT;
+	while (!frameOver && M.clock < FRAME_MOST) {
+		uint32_t const from = M.clock;
+		interrupts();
+		z80Instruction();
+		clockTo(M.clock - from);
+		if (M.clock >= M.sound.clock + 64) {
+			soundTo();
+		}
+		videoTo();
+	}
+	uint32_t const over = M.clock;
+	pc88SoundFrame(over);
+	pc88SubFrame(over);
+	M.timeRest += over;
+	M.time += M.timeRest / PC88_HZ;
+	M.timeRest %= PC88_HZ;
+	M.clock = 0;
+	M.videoClock -= over < M.videoClock ? over : M.videoClock;
+	M.frames++;
+}
+
+void pc88InsertDisk(unsigned drive, struct ArqDisk* disk) {
+	pc88.drives.disk[drive & 1] = disk;
+	upd765Changed(&M.sub.disk, &pc88.drives);
+}
+
+void pc88Reset(void) {
+	z80Reset();
+	M.control = M.mode == PC88_N ? CONTROL_N : 0;
+	M.width = 1;
+	M.misc = MISC_SILENT;
+	M.window = 0x80;
+	M.extension = 0xFF;
+	M.plane = 3;
+	M.alu[0] = M.alu[1] = 0;
+	M.pending = M.threshold = M.armed = M.mask = 0;
+	M.strobe = M.layers = M.background = 0;
+	memset(&M.port, 0, sizeof(M.port));
+	M.port.control = 0x9B;
+	M.line = 0;
+	M.blank = 0;
+	pc88VideoReset();
+	pc88SoundReset();
+	pc88SubReset();
+	mapMemory();
+}
+
+void pc88Power(unsigned mode, bool line24) {
+	memset(&M, 0, sizeof(M));
+	M.mode = mode;
+	M.line24 = line24;
+	pc88SetTime(2557u * DAY);   // 1 January 1987
+	z80Power(MOSFET_NMOS);
+	pc88SubPower();
+	pc88SoundPower();
+	pc88Reset();
+}
+
+bool pc88Loaded(unsigned mode, bool line24) {
+	if (M.mode != mode || M.line24 != line24) {
+		return false;
+	}
+	z80Loaded();
+	M.clock = 0;
+	M.plane &= 3;
+	M.ticks %= PC88_HZ;
+	M.timeRest %= PC88_HZ;
+	M.videoRest %= dotRate();
+	M.videoClock = M.videoClock > 2048 ? 0 : M.videoClock;
+	M.line %= 2304;
+	pc88VideoLoaded();
+	pc88SoundLoaded();
+	pc88SubLoaded();
+	mapMemory();
+	return true;
+}

@@ -1,0 +1,168 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+// Runs a PC-8801mkIISR with no frontend: pc88run <folder of ROMs> <folder for pictures, or -> <disk, or ->...
+//   PC88RUN_FRAMES=n     how long each runs (1800)
+//   PC88RUN_MODE=n       V2 (0), V1H (1), V1S (2) or N (3)
+//   PC88RUN_15=1         a 15 kHz monitor
+//   PC88RUN_SECOND=file  a disk for the second drive; PC88RUN_SIDE=n the image in the file for the first
+//   PC88RUN_TYPE=text    typed from frame PC88RUN_FROM (400) on, a key every 8 frames (~ is RETURN)
+//   PC88RUN_KEYS=1       keys and the joystick are pressed for the second half
+//   PC88RUN_EVERY=n      a picture every n frames
+//   PC88RUN_CHECK=1      a state is saved and loaded after every frame, which must change nothing
+//   PC88RUN_TRACE=1      where both processors are, at each picture
+#include "pc88/pc88.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static uint8_t file[16 << 20];
+
+static size_t readFile(const char* folder, const char* name, uint8_t* to, size_t most) {
+	char path[4096];
+	snprintf(path, sizeof(path), "%s%s%s", folder, *folder ? "/" : "", name);
+	FILE* const f = fopen(path, "rb");
+	size_t const size = f ? fread(to, 1, most, f) : 0;
+	if (f) {
+		fclose(f);
+	}
+	return size;
+}
+
+static struct ArqDisk* openDisk(const char* name, int which) {
+	size_t const size = readFile("", name, file, sizeof(file));
+	size_t at = 0;
+	for (; which > 0 && at + 0x2B0 < size; which--) {   // (a .d88 can hold more than one)
+		at += (size_t) file[at + 0x1C] | (size_t) file[at + 0x1D] << 8 | (size_t) file[at + 0x1E] << 16;
+	}
+	return arqDiskOpenHigh(file + at, size - at);
+}
+
+static uint32_t hash(uint32_t h, const void* data, size_t size) {
+	const uint8_t* const p = data;
+	for (size_t i = 0; i < size; i++) {
+		h = (h ^ p[i]) * 16777619u;
+	}
+	return h;
+}
+
+static int number(const char* name, int otherwise) {
+	const char* const v = getenv(name);
+	return v ? atoi(v) : otherwise;
+}
+
+static void shot(const char* folder, const char* name, int frame) {
+	char path[4096];
+	const char* const slash = strrchr(name, '/');
+	snprintf(path, sizeof(path), "%s/%s-%05d.ppm", folder, slash ? slash + 1 : name, frame);
+	FILE* const out = strcmp(folder, "-") ? fopen(path, "wb") : NULL;
+	if (!out) {
+		return;
+	}
+	int const each = PC88_HEIGHT_MOST / pc88.height;
+	fprintf(out, "P6\n%d %d\n255\n", PC88_WIDTH, PC88_HEIGHT_MOST);
+	for (int i = 0; i < PC88_HEIGHT_MOST * PC88_WIDTH; i++) {
+		unsigned const v = pc88.picture[i / PC88_WIDTH / each * PC88_WIDTH + i % PC88_WIDTH];
+		uint8_t const rgb[3] = { (uint8_t) ((v >> 11) * 255 / 31), (uint8_t) ((v >> 5 & 63) * 255 / 63), (uint8_t) ((v & 31) * 255 / 31) };
+		fwrite(rgb, 1, 3, out);
+	}
+	fclose(out);
+}
+
+static void type(char c) {
+	static const char plain[] = "@abcdefghijklmnopqrstuvwxyz[\\]^-0123456789:;,./_", shifted[] = "~ABCDEFGHIJKLMNOPQRSTUVWXYZ{|}~=~!\"#$%&'()*+<>?";
+	const char* at = c == '~' || !c ? NULL : strchr(plain, c);
+	if (c == '~') {
+		pc88.keys[PC88_RETURN] = 1;
+	} else if (c == ' ') {
+		pc88.keys[PC88_SPACE] = 1;
+	} else if (at) {
+		pc88.keys[PC88_AT_SIGN + (at - plain)] = 1;
+	} else if ((at = strchr(shifted, c))) {
+		pc88.keys[PC88_AT_SIGN + (at - shifted)] = 1;
+		pc88.keys[PC88_SHIFT] = 1;
+	}
+}
+
+int main(int argc, char** argv) {
+	if (argc < 4 || readFile(argv[1], "n88.rom", pc88.rom, sizeof(pc88.rom)) != sizeof(pc88.rom) ||
+		readFile(argv[1], "n88sub.rom", pc88.subRom, sizeof(pc88.subRom)) != sizeof(pc88.subRom) ||
+		readFile(argv[1], "n88knj1.rom", pc88.kanji[0], PC88_KANJI_SIZE) != PC88_KANJI_SIZE) {
+		fprintf(stderr, "pc88run <ROMs> <pictures> <disk>...\n");
+		return 2;
+	}
+	readFile(argv[1], "n88knj2.rom", pc88.kanji[1], PC88_KANJI_SIZE);
+	readFile(argv[1], "n80.rom", pc88.nRom, sizeof(pc88.nRom));
+	for (unsigned i = 0; i < 4; i++) {
+		char name[16];
+		snprintf(name, sizeof(name), "n88_%u.rom", i);
+		readFile(argv[1], name, pc88.extensions[i], 0x2000);
+	}
+	unsigned const mode = (unsigned) number("PC88RUN_MODE", PC88_V2);
+	bool const line24 = !getenv("PC88RUN_15");
+	int const frames = number("PC88RUN_FRAMES", 1800), every = number("PC88RUN_EVERY", 0), typing = number("PC88RUN_FROM", 400);
+	for (int n = 3; n < argc; n++) {
+		pc88.drives = (struct Upd765Drives) { .heads = { 2, 2 }, .cylinders = PC88_CYLINDERS, .clock = 4000000 };
+		pc88Power(mode, line24);
+		struct ArqDisk* const disk = strcmp(argv[n], "-") ? openDisk(argv[n], number("PC88RUN_SIDE", 0)) : NULL;
+		struct ArqDisk* const second = getenv("PC88RUN_SECOND") ? openDisk(getenv("PC88RUN_SECOND"), number("PC88RUN_SECOND_SIDE", 0)) : NULL;
+		pc88InsertDisk(0, disk);
+		pc88InsertDisk(1, second);
+		uint32_t sound = 2166136261u, last = 0;
+		int moved = 0;
+		long samples = 0, clocks = 0;
+		struct timespec from, to;
+		clock_gettime(CLOCK_MONOTONIC, &from);
+		for (int f = 1; f <= frames; f++) {
+			memset(pc88.keys, 0, sizeof(pc88.keys));
+			pc88.stick = 0;
+			static const uint8_t press[] = { PC88_SPACE, PC88_RETURN, PC88_0 + 1, PC88_F1, PC88_A + 24, PC88_PAD0 + 6 };
+			if (getenv("PC88RUN_KEYS") && f > frames / 2 && f % 40 < 8) {
+				pc88.keys[press[f / 40 % sizeof(press)]] = 1;
+				pc88.stick = PC88_JOY_A;
+			}
+			const char* const typed = getenv("PC88RUN_TYPE");
+			unsigned const at = f >= typing ? (unsigned) (f - typing) : ~0u;
+			if (typed && at / 8 < strlen(typed) && at % 8 < 4) {
+				type(typed[at / 8]);
+			}
+			uint32_t const before = pc88.m.time * PC88_HZ + pc88.m.timeRest;
+			pc88RunFrame();
+			clocks += (long) (pc88.m.time * PC88_HZ + pc88.m.timeRest - before);
+			sound = hash(sound, pc88.samples, (size_t) pc88.soundFrames * 4);
+			samples += pc88.soundFrames;
+			uint32_t const h = hash(2166136261u, pc88.picture, (size_t) pc88.height * PC88_WIDTH * 2);
+			moved += h != last;
+			last = h;
+			if (getenv("PC88RUN_CHECK")) {
+				static struct Pc88State saved;
+				saved = pc88.m;
+				memset(&pc88.m, 0xA5, sizeof(pc88.m));
+				pc88.m = saved;
+				pc88Loaded(mode, line24);
+			}
+			if (every && !(f % every)) {
+				shot(argv[2], argv[n], f);
+				if (getenv("PC88RUN_TRACE")) {
+					printf("%d\tpc=%04X sub=%04X cylinder=%u,%u ports 30=%02X 31=%02X 32=%02X 53=%02X text=%02X dma=%02X %ux%u kind=%u\n", f, pc88.m.cpu.pc, pc88.m.sub.cpu.pc,
+						pc88.m.sub.disk.drives[0].cylinder, pc88.m.sub.disk.drives[1].cylinder, pc88.m.width, pc88.m.control, pc88.m.misc, pc88.m.layers, pc88.m.text.status,
+						pc88.m.dma.mode, pc88.m.text.rows, pc88.m.text.height, pc88.m.text.kind);
+				}
+			}
+		}
+		clock_gettime(CLOCK_MONOTONIC, &to);
+		double const seconds = (double) (to.tv_sec - from.tv_sec) + (double) (to.tv_nsec - from.tv_nsec) / 1e9;
+		if (!every) {
+			shot(argv[2], argv[n], frames);
+		}
+		printf("%s\t%08x\t%08x\tmoved=%d\tsamples=%.1f\tclocks=%ld\tpc=%04X sub=%04X\tcylinder=%u\tfps=%.0f\n", argv[n], last, sound, moved, (double) samples / frames,
+			clocks / frames, pc88.m.cpu.pc, pc88.m.sub.cpu.pc, pc88.m.sub.disk.drives[0].cylinder, frames / seconds);
+		pc88InsertDisk(0, NULL);
+		pc88InsertDisk(1, NULL);
+		arqDiskClose(disk);
+		arqDiskClose(second);
+	}
+	return 0;
+}

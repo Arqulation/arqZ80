@@ -1,0 +1,178 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ay8910.h"
+#include "opn.h"
+#include "resample.h"
+#include "upd765.h"
+#include "z80.h"
+
+// NEC's PC-8801mkIISR: a Z80 with three planes of graphics, a uPD3301 for text that an 8257 brings, a YM2203, and
+// a disk unit that is a computer of its own (sub.c), with another Z80 and a uPD765.
+
+enum {
+	PC88_HZ = 3993600,
+	PC88_WIDTH = 640, PC88_HEIGHT = 200, PC88_HEIGHT_MOST = 400,
+	PC88_SOUND_MOST = 4096,
+	PC88_CYLINDERS = 42,
+	PC88_ROM_SIZE = 0x8000, PC88_KANJI_SIZE = 0x20000, PC88_SUB_ROM_SIZE = 0x800,
+};
+
+// The switch on its front
+enum Pc88Mode { PC88_V2, PC88_V1H, PC88_V1S, PC88_N };
+
+// A key: 1 + its row * 8 + its bit
+#define PC88_AT(row, bit) (1 + (row) * 8 + (bit))
+enum Pc88Key {
+	PC88_PAD0 = PC88_AT(0, 0), PC88_PAD8 = PC88_AT(1, 0), PC88_PAD9, PC88_PAD_TIMES, PC88_PAD_PLUS, PC88_PAD_EQUALS, PC88_PAD_COMMA,
+	PC88_PAD_DOT, PC88_RETURN, PC88_AT_SIGN, PC88_A, PC88_Z = PC88_A + 25, PC88_BRACKET, PC88_YEN, PC88_BRACKET_CLOSE, PC88_CARET, PC88_MINUS,
+	PC88_0, PC88_9 = PC88_0 + 9, PC88_COLON, PC88_SEMICOLON, PC88_COMMA, PC88_DOT, PC88_SLASH, PC88_UNDERLINE,
+	PC88_HOME, PC88_UP, PC88_RIGHT, PC88_DEL, PC88_GRAPH, PC88_KANA, PC88_SHIFT, PC88_CONTROL,
+	PC88_STOP, PC88_F1, PC88_F5 = PC88_F1 + 4, PC88_SPACE, PC88_ESC,
+	PC88_TAB, PC88_DOWN, PC88_LEFT, PC88_HELP, PC88_COPY, PC88_PAD_MINUS, PC88_PAD_DIVIDE, PC88_CAPS,
+	PC88_ROLL_UP, PC88_ROLL_DOWN,
+	PC88_KEYS = PC88_AT(12, 0),
+};
+
+// The joystick, active high here
+enum { PC88_JOY_UP = 1, PC88_JOY_DOWN = 2, PC88_JOY_LEFT = 4, PC88_JOY_RIGHT = 8, PC88_JOY_A = 0x10, PC88_JOY_B = 0x20 };
+
+struct Pc88Port {  // an 8255
+	uint8_t a, b, c, control;
+};
+
+// Everything a save state holds: nothing in it points outside.
+struct Pc88State {
+	uint32_t mode;
+	struct Z80 cpu;
+	uint32_t clock;          // T-states since the frame began
+	uint32_t frames;
+	// Memory
+	uint8_t control;         // port 31
+	uint8_t width;           // port 30
+	uint8_t misc;            // port 32
+	uint8_t window, extension;   // ports 70 and 71
+	uint8_t plane;           // which graphics are at C000: 0 to 2, or 3 for the RAM
+	uint8_t alu[2];          // ports 34 and 35
+	uint8_t latch[3];
+	// Interrupts
+	uint8_t pending;         // a bit for each level
+	uint8_t threshold, armed, mask;   // ports E4 and E6
+	uint32_t ticks;          // of the 600 Hz clock: T-states times 600
+	// Video
+	uint8_t line24;          // a 24 kHz monitor
+	uint8_t strobe;          // port 40
+	uint8_t background, layers;       // ports 52 and 53
+	uint8_t palette[8][3];   // blue, red and green, three bits each
+	uint32_t videoClock;     // when the line that's under way ends
+	uint32_t videoRest;
+	uint16_t line;
+	uint8_t blank;
+	struct Pc88Text {
+		uint8_t columns, rows, height, blanks, gap, skip, cursorMode, blink;
+		uint8_t attributes, kind;          // how many pairs a row has, and what they mean
+		uint8_t command, given;
+		uint8_t status, reverse;
+		uint8_t cursor, x, y;
+		uint8_t fetching;                  // the DMA was on when the picture began
+		uint8_t frame, cursorOff, attributeOff;
+		uint8_t colour, decoration;        // the last ones, which go on from row to row
+		uint8_t characters[256];
+		uint8_t styles[2][256];
+	} text;
+	struct Pc88Dma {
+		uint16_t address[4], count[4];
+		uint8_t mode, high, status;
+	} dma;
+	// The rest
+	uint8_t portData;        // port 10
+	uint8_t clockCommand, spare[2];
+	uint8_t clockShift[5];
+	uint32_t time, timeRest; // the clock's, in seconds since 1980 began, and the T-states since the last
+	uint16_t kanji[2];
+	struct Pc88Port port;    // to the disk unit
+	struct Pc88Sound {
+		struct Opn fm;
+		struct Ay8910 ay;
+		struct Resample out;
+		uint32_t clock;      // where the next slot ends
+		uint32_t fm_;        // T-states until the next FM sample
+		uint32_t busy;       // and those it's still busy for
+		int32_t heard;
+		uint32_t beep;
+		uint8_t address, divider, spare[2];
+	} sound;
+	struct Pc88Sub {
+		struct Z80 cpu;
+		uint32_t clock;
+		uint32_t diskClock, diskRest;
+		struct Pc88Port port;
+		uint8_t motor, spare[3];
+		struct Upd765 disk;
+		uint8_t ram[0x4000];
+	} sub;
+	uint8_t ram[0x10000];
+	uint8_t fast[0x1000];    // the text's own RAM, in place of the RAM's last 4 KB
+	uint8_t graphics[3][0x4000];
+};
+
+struct Pc88 {
+	struct Pc88State m;
+	// What isn't the machine's own state
+	uint8_t rom[PC88_ROM_SIZE], extensions[4][0x2000], nRom[PC88_ROM_SIZE];
+	uint8_t kanji[2][PC88_KANJI_SIZE], subRom[PC88_SUB_ROM_SIZE];
+	struct Upd765Drives drives;
+	uint8_t keys[PC88_KEYS];  // 1 held
+	uint8_t stick;
+	uint8_t muted;           // bits 0 to 2 the PSG's channels, 3 the FM
+	bool skipVideo;
+	uint16_t picture[PC88_WIDTH * PC88_HEIGHT_MOST];
+	int height;
+	int16_t samples[PC88_SOUND_MOST * 2];
+	int soundFrames;
+};
+extern struct Pc88 pc88;
+
+void pc88Power(unsigned mode, bool line24);
+void pc88Reset(void);
+void pc88RunFrame(void);
+void pc88InsertDisk(unsigned drive, struct ArqDisk* disk);
+void pc88SetTime(uint32_t seconds);  // since 1 January 1980
+double pc88FramesPerSecond(bool line24);
+// After a save state is put back into m: false when it's another machine's
+bool pc88Loaded(unsigned mode, bool line24);
+
+// Between its parts
+void pc88SubPower(void);
+void pc88SubReset(void);
+void pc88SubTo(uint32_t clock);
+void pc88SubFrame(uint32_t clocks);
+void pc88SubLoaded(void);
+void pc88PortWrite(struct Pc88Port* p, unsigned n, uint8_t value);
+uint8_t pc88PortRead(const struct Pc88Port* p, const struct Pc88Port* other, unsigned n);
+
+void pc88SoundPower(void);
+void pc88SoundReset(void);
+void pc88SoundTo(uint32_t clock);
+void pc88SoundFrame(uint32_t clocks);
+void pc88SoundLoaded(void);
+void pc88SoundWrite(unsigned port, uint8_t value);
+uint8_t pc88SoundRead(unsigned port);
+bool pc88SoundInterrupt(void);
+
+void pc88VideoReset(void);
+void pc88VideoLine(void);       // draws the line that starts now, and brings its text
+uint32_t pc88VideoDots(void);   // how many a line has
+unsigned pc88VideoLines(void);
+void pc88VideoLoaded(void);
+void pc88TextWrite(unsigned port, uint8_t value);
+uint8_t pc88TextRead(unsigned port);
+void pc88DmaWrite(unsigned port, uint8_t value);
+uint8_t pc88DmaRead(unsigned port);
+bool pc88FastText(void);        // the text has RAM of its own

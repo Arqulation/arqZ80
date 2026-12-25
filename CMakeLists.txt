@@ -21,6 +21,10 @@ set(CORE_SOURCES
 	src/zx81/tape.c
 	src/x1/x1.c
 	src/x1/serial.c
+	src/pc88/pc88.c
+	src/pc88/sub.c
+	src/pc88/video.c
+	src/pc88/sound.c
 	src/disksector.c
 	src/computer.c
 	src/cheats.c
@@ -49,7 +53,7 @@ add_subdirectory(arqulators)
 
 add_library(arq_z80 STATIC ${CORE_SOURCES})
 target_include_directories(arq_z80 PUBLIC src)
-target_link_libraries(arq_z80 PUBLIC arqulators-z80 arqulators-ay8910 arqulators-opm arqulators-z80io arqulators-mc6845 arqulators-tape arqulators-floppy m)
+target_link_libraries(arq_z80 PUBLIC arqulators-z80 arqulators-ay8910 arqulators-opm arqulators-opn arqulators-z80io arqulators-mc6845 arqulators-tape arqulators-floppy m)
 target_compile_options(arq_z80 PRIVATE -O3 -falign-functions=64)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo)
@@ -66,6 +70,8 @@ add_executable(zx81run tests/zx81run.c)
 target_link_libraries(zx81run arq_z80 m)
 add_executable(x1run tests/x1run.c)
 target_link_libraries(x1run arq_z80 m)
+add_executable(pc88run tests/pc88run.c)
+target_link_libraries(pc88run arq_z80 m)
 # The X1 turbo's serial chip and mouse
 add_executable(serialtest tests/serialtest.c)
 target_link_libraries(serialtest arq_z80)

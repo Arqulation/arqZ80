@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
 	bool const pressing = getenv("X1RUN_KEYS"), checking = getenv("X1RUN_CHECK");
 	for (int n = 3; n < argc; n++) {
 		x1.drives = (struct Wd179xDrives) { .heads = { 2, 2 }, .cylinders = 42, .kind = WD179X_2793 };
-		x1Power();
+		x1Power(X1_PLAIN);
 		struct ArqDisk* const disk = strcmp(argv[n], "-") ? openDisk(argv[n]) : NULL;
 		struct ArqDisk* const second = getenv("X1RUN_SECOND") ? openDisk(getenv("X1RUN_SECOND")) : NULL;
 		x1InsertDisk(0, disk);
@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
 			memset(x1.keys, 0, sizeof(x1.keys));
 			x1.sticks[0] = 0;
 			if (pressing && f > frames / 2 && f % 40 < 8) {
-				x1.keys[key] = f % 40 ? 1 : 3;
+				x1.keys[key] = 1;
 				x1.sticks[0] = X1_TRIGGER1;
 			}
 			x1RunFrame();
@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
 				saved = x1.m;
 				memset(&x1.m, 0xA5, sizeof(x1.m));
 				x1.m = saved;
-				x1Loaded();
+				x1Loaded(X1_PLAIN);
 			}
 			if (every && !(f % every)) {
 				shot(argv[2], argv[n], f);

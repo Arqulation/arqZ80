@@ -43,6 +43,9 @@ enum Computer computerOfPath(const char* path) {
 		if (has(name, length, "zx81") || has(name, length, "zx80") || has(name, length, "ts1000") || has(name, length, "ts1500")) {
 			return COMPUTER_ZX81;
 		}
+		if ((length >= 2 && has(name, 2, "x1") && (length == 2 || !isdigit((unsigned char) name[2]))) || has(name, length, "sharp - x1") || has(name, length, "sharpx1")) {
+			return COMPUTER_X1;
+		}
 		end = start;
 	}
 	return COMPUTER_UNKNOWN;

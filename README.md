@@ -1,7 +1,7 @@
 # arqZ80
 
 An emulator of home computers built on the Z80, for ARM and x86 handhelds, as a libretro core and an app of its own.
-It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex relatives the TC2048, TC2068 and TS2068, the Russian Pentagon with its Beta Disk drive, and the Amstrad CPC 464, 664 and 6128, the 464 Plus and 6128 Plus and the GX4000 console, and the ZX81 and ZX80; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
+It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex relatives the TC2048, TC2068 and TS2068, the Russian Pentagon with its Beta Disk drive, and the Amstrad CPC 464, 664 and 6128, the 464 Plus and 6128 Plus and the GX4000 console, the ZX81 and ZX80, and the Sharp X1; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
 
 ## Games
 
@@ -12,6 +12,9 @@ name or its contents say it's for, and a `.cdt` on the CPC; a folder or a name w
 A game on several tapes, or both sides of one, is changed from the frontend's disk menu: put them in a zip or an `.m3u`, or start the file named "Side A", "Part 1" or "Tape 1" with the others beside it.
 
 ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN.
+
+A Sharp X1's disks are `.d88` and `.2d` ones, started by its own ROM. It has two drives, and many games want a disk in each: the second has the game's second disk by itself, and Second Disk Drive in the options puts another there. A few disks
+only hold programs for Sharp's BASIC, and stop at the ROM's menu with "File mode error". Games for the X1 turbo don't run yet, nor do tapes.
 
 ## Cheats
 
@@ -41,11 +44,12 @@ They go in the system folder, and are known by their contents, whatever they're 
 | CPC 6128 | `cpc6128.rom`, `cpc_amsdos.rom` |
 | ZX81 | `zx81.rom` |
 | ZX80 | `zx80.rom` |
+| Sharp X1 | `iplrom.x1`, `fnt0808.x1` |
 | CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge |
 
 ## Controls
 
-Pad 1 is a Kempston joystick on the Spectrum, the first of its own two on a Timex 2068, and the first joystick on the CPC: the D-pad and B. The ZX81 and ZX80 had none, so there they press the arrows' keys, 5 to 8, and 0. Its other buttons press keys, which the options change. Select opens the
+Pad 1 is a Kempston joystick on the Spectrum, the first of its own two on a Timex 2068, and the first joystick on the CPC: the D-pad and B. The ZX81 and ZX80 had none, so there they press the arrows' keys, 5 to 8, and 0. On the X1 it's the first joystick, B and A its two triggers. Its other buttons press keys, which the options change. Select opens the
 on-screen keyboard: B presses a key, Y holds it down, and L and R turn to its other page (the tape's buttons, or the CPC's number pad and cursor keys).
 
 ## Building

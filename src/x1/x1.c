@@ -6,6 +6,9 @@
 #include <string.h>
 
 struct X1 x1;
+
+// (Two dumps of the same one, which differ in a byte)
+const uint32_t x1Roms[] = { 0x7B28D9DE, 0xE70011D3, 0 };
 #define M x1.m
 
 // --- The picture ---
@@ -333,12 +336,15 @@ static uint8_t subRead(void) {
 static void keyboard(void) {
 	uint8_t key = M.key && x1.keys[M.key] ? M.key : 0;
 	for (unsigned i = 1; i < X1_KEYS; i++) {
-		if (x1.keys[i] == 3) {
+		if (x1.keys[i] && !(M.before[i / 8] >> i % 8 & 1)) {
 			key = (uint8_t) i;   // pressed since the last frame
 		}
 	}
 	for (unsigned i = 1; !key && i < X1_KEYS; i++) {
 		key = x1.keys[i] ? (uint8_t) i : 0;
+	}
+	for (unsigned i = 0; i < X1_KEYS; i++) {
+		M.before[i / 8] = (uint8_t) ((M.before[i / 8] & ~(1u << i % 8)) | (x1.keys[i] != 0) << i % 8);
 	}
 	bool const changed = key != M.key || M.modifiers != x1.modifiers;
 	M.keyFrames = key && key == M.key ? M.keyFrames + 1 : 0;
@@ -533,8 +539,24 @@ void x1Reset(void) {
 	M.motorLeft = 0;
 }
 
-void x1Power(void) {
+void x1Key(unsigned key) {
+	if (key & X1_JOY) {
+		x1.sticks[0] |= (uint8_t) key;
+	} else if (key & X1_HOLDS) {
+		x1.modifiers |= (uint8_t) key;
+	} else if (key < X1_KEYS) {
+		x1.keys[key] = 1;
+	}
+}
+
+uint8_t* x1RamAt(int bank, uint16_t address) {
+	(void) bank;
+	return &M.ram[address];
+}
+
+void x1Power(unsigned model) {
 	memset(&M, 0, sizeof(M));
+	M.model = model;
 	M.soundClock = SLOT;
 	M.deck = 1;
 	resampleFilter(&filter, X1_HZ / SLOT);
@@ -567,7 +589,10 @@ void x1RunFrame(void) {
 	M.frames++;
 }
 
-void x1Loaded(void) {
+bool x1Loaded(unsigned model) {
+	if (M.model != model) {
+		return false;
+	}
 	z80Loaded();
 	mc6845Loaded(&M.crtc);
 	x1AyLoaded(&M.ay);
@@ -582,4 +607,5 @@ void x1Loaded(void) {
 	M.keyFrames %= 64;
 	M.motorLeft = M.motorLeft > MOTOR_ON ? MOTOR_ON : M.motorLeft;
 	wd179xLoaded(&M.disk, &x1.drives);
+	return true;
 }

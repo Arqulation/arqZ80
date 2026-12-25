@@ -28,12 +28,16 @@ enum X1Key {
 	X1_KEYS = 0xA0,
 };
 // The keys that change the others, by their bits in what the sub CPU sends
+enum X1Model { X1_PLAIN, X1_MODELS };
 enum { X1_CONTROL = 1, X1_SHIFT = 2, X1_KANA = 4, X1_CAPS = 8, X1_GRAPH = 16 };
 // A joystick's bits
+// (X1_HOLDS and one of the modifiers, or X1_JOY and one of these, is a key for x1Key)
+enum { X1_HOLDS = 0x100, X1_JOY = 0x200 };
 enum { X1_UPWARD = 1, X1_DOWNWARD = 2, X1_LEFTWARD = 4, X1_RIGHTWARD = 8, X1_TRIGGER1 = 32, X1_TRIGGER2 = 64 };
 
 // Everything a save state holds, saved as it stands: nothing in it points outside.
 struct X1State {
+	uint32_t model;
 	struct Z80 cpu;
 	uint32_t clock;          // T-states since the frame began
 	uint32_t frames;
@@ -62,6 +66,7 @@ struct X1State {
 	uint8_t vector, keyInterrupt;
 	uint8_t key, modifiers;  // the last one held, as X1Key (0 for none)
 	uint16_t keyFrames;      // how long it has been
+	uint8_t before[X1_KEYS / 8];  // those held in the last frame
 	uint8_t deck, television;   // the last commands for the cassette deck and the television, which can be asked for
 	uint8_t text[0x800], attributes[0x800];
 	uint8_t patterns[3][0x800];
@@ -87,10 +92,17 @@ struct X1 {
 
 extern struct X1 x1;
 
-void x1Power(void);
+// The ROMs a model needs, by their CRC-32: any of those for its own (0 for the end), and its characters'
+enum { X1_ROM_SIZE = 0x1000, X1_FONT_SIZE = 0x800, X1_FONT = 0xE3995A57 };
+extern const uint32_t x1Roms[];
+void x1Power(unsigned model);
 void x1Reset(void);
 void x1RunFrame(void);
 // A disk in a drive, or NULL. It stays the caller's: it must be taken out before it's closed.
 void x1InsertDisk(unsigned drive, struct ArqDisk* disk);
-// After x1.m is put back from a save state
-void x1Loaded(void);
+// A key held in this frame: an enum X1Key, or X1_HOLDS or X1_JOY with a bit. The caller clears keys, modifiers and sticks first.
+void x1Key(unsigned key);
+// For cheats
+uint8_t* x1RamAt(int bank, uint16_t address);
+// After x1.m is put back from a save state: false for another model's, or none
+bool x1Loaded(unsigned model);

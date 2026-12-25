@@ -7,7 +7,7 @@
 
 // Which computer a game is for: the Spectrum +3 and the Amstrad CPC have the same drives and share .dsk images.
 
-enum Computer { COMPUTER_UNKNOWN, COMPUTER_SPECTRUM, COMPUTER_CPC, COMPUTER_ZX81 };
+enum Computer { COMPUTER_UNKNOWN, COMPUTER_SPECTRUM, COMPUTER_CPC, COMPUTER_ZX81, COMPUTER_X1 };
 
 // By the folders a game is in, as frontends name them
 enum Computer computerOfPath(const char* path);

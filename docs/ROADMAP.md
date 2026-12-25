@@ -53,6 +53,9 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] ZX81 and ZX80: the picture as the CPU draws it, and tapes loaded at once
 - [ ] ZX81: high resolution through the refresh address and a ZON X-81's sound are in, but no program has tested them yet
 - [ ] ZX81: the character boards and other graphics add-ons, more memory than 16K, and several tapes for a program
+- [x] Sharp X1: the machine, its two drives and .d88 and .2d disks
+- [ ] Sharp X1: tapes, the clock set to the day, waits on its video memory, high-density disks
+- [ ] Sharp X1 turbo: its timer, DMA and serial chips, kanji, 400 lines, twice the video memory, and the FM sound board
 
 ## Open questions about the hardware
 
@@ -69,3 +72,6 @@ under `src/`. Arqulators holds what other emulators can use too.
 - The AY's levels: GI's data sheet gives steps of 3 dB, which this uses. Measured chips are said to differ.
 - `EX (SP),HL`: the shared Z80 writes the low byte first. The order can matter only where the two bytes are delayed
   differently.
+- How long an X1's drive turns once its motor is let go, which its ROM relies on. Here 1.2 seconds, as MAME has it.
+- How long Western Digital's controllers are busy with a RESTORE at the first track. The data sheet ends it at once, but two
+  X1 games wait to see it busy: here 32 microseconds.

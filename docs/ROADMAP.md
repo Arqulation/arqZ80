@@ -59,7 +59,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [ ] Sharp X1: recording on a tape, tapes for db-BASIC, waits on its video memory
 - [x] Sharp X1 turbo: its timers and DMA, kanji, 400 lines, twice the video memory, and the FM sound board
 - [x] Sharp X1 turbo: high-density disks, and the mouse on its serial chip
-- [ ] Sharp X1 turbo: a blank high-density disk to save on, and one game that stays black after its maker's logo (in MAME too)
+- [ ] Sharp X1 turbo: one game that stays black after its maker's logo (in MAME too)
 - [ ] Sharp X1 turbo Z: its 4,096 colours. Its BASIC stops before its prompt on a turbo, and a paint program for it takes no choice there
 
 ## Open questions about the hardware

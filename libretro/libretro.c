@@ -1296,9 +1296,40 @@ static uint8_t* blankDisk(void) {
 
 // The X1's: a .2d says nothing of itself, and a blank one is 40 tracks of 16 sectors on both sides
 enum { X1_BLANK = 40 * 2 * 16 * 256 };
+// A high-density one is a .d88 with 77 tracks of 26 on both sides
+enum { D88_HEAD = 0x2B0, D88_KIND = 0x1B, D88_SIZE = 0x1C, D88_TRACKS = 0x20, D88_HIGH = 0x20, HIGH_TRACKS = 77 * 2, HIGH_SECTORS = 26, HIGH_SECTOR = 16 + 256 };
+enum { HIGH_TRACK = HIGH_SECTORS * HIGH_SECTOR, HIGH_BLANK = D88_HEAD + HIGH_TRACKS * HIGH_TRACK };
+
+static void put32(uint8_t* p, uint32_t value) {
+	for (int i = 0; i < 4; i++) {
+		p[i] = (uint8_t) (value >> 8 * i);
+	}
+}
+
+static uint8_t* blankHigh(void) {
+	uint8_t* const image = calloc(1, HIGH_BLANK);
+	if (!image) {
+		return NULL;
+	}
+	image[D88_KIND] = D88_HIGH;
+	put32(image + D88_SIZE, HIGH_BLANK);
+	for (unsigned t = 0; t < HIGH_TRACKS; t++) {
+		uint32_t const at = D88_HEAD + t * HIGH_TRACK;
+		put32(image + D88_TRACKS + t * 4, at);
+		for (unsigned s = 0; s < HIGH_SECTORS; s++) {
+			// Its ID, how many the track has, and its size
+			uint8_t* const sector = image + at + s * HIGH_SECTOR;
+			sector[0] = (uint8_t) (t >> 1), sector[1] = t & 1, sector[2] = (uint8_t) (s + 1), sector[3] = 1;
+			sector[4] = HIGH_SECTORS;
+			sector[15] = 256 >> 8;
+			memset(sector + 16, 0xE5, 256);
+		}
+	}
+	return image;
+}
 
 static struct ArqDisk* openX1Disk(const uint8_t* data, size_t size, const char* name) {
-	return arqHasExtension(name, "2d") || !*name ? arqDiskOpenSectors(data, size, 2, 16, 1) : arqDiskOpenHigh(data, size);
+	return arqHasExtension(name, "2d") || (!*name && size == X1_BLANK) ? arqDiskOpenSectors(data, size, 2, 16, 1) : arqDiskOpenHigh(data, size);
 }
 
 static size_t x1ChangesMost(const struct ArqDisk* disk, unsigned cylinders, unsigned heads) {
@@ -1309,16 +1340,12 @@ static void insertX1Disk(unsigned drive, struct ArqDisk* disk) {
 	x1InsertDisk(drive, disk);
 }
 
-static bool openX1Disks(const struct retro_game_info* game) {
+static bool openX1DisksWith(const struct retro_game_info* game, uint8_t* blank, size_t blankSize) {
 	static const struct DisksKind kind = {
 		openX1Disk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, x1ChangesMost, arqDiskChangesSave, arqDiskChangesLoad,
 	};
-	uint8_t* const blank = malloc(X1_BLANK);
-	if (blank) {
-		memset(blank, 0xE5, X1_BLANK);
-	}
 	struct DisksGame const how = {
-		.extensions = "d88|2d", .cylinders = X1_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = blank ? X1_BLANK : 0,
+		.extensions = "d88|2d", .cylinders = X1_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = blank ? blankSize : 0,
 		.kind = &kind, .more = 1, .insertMore = insertX1Disk,
 	};
 	isCpc = isBeta = false;
@@ -1329,6 +1356,20 @@ static bool openX1Disks(const struct retro_game_info* game) {
 		readDrive2();
 	}
 	return isX1;
+}
+
+static bool openX1Disks(const struct retro_game_info* game) {
+	uint8_t* const blank = malloc(X1_BLANK);
+	if (blank) {
+		memset(blank, 0xE5, X1_BLANK);
+	}
+	bool const good = openX1DisksWith(game, blank, X1_BLANK);
+	if (good && x1.drives.disk[0] && arqDiskHigh(x1.drives.disk[0])) {
+		// Again, with a blank disk of its own kind
+		disksForget();
+		return openX1DisksWith(game, blankHigh(), HIGH_BLANK);
+	}
+	return good;
 }
 
 static bool openDisksHere(const struct retro_game_info* game) {
@@ -1358,19 +1399,19 @@ static bool openDisks(const struct retro_game_info* game) {
 	}
 	// (A .2d in a playlist has opened as sectors alone, 80 tracks of 4K, which no other machine here has)
 	if (diskIn && (arqDiskKind(diskIn) == ARQ_DISK_D88 || (arqDiskKind(diskIn) == ARQ_DISK_SECTORS && arqDiskHeads(diskIn) * arqDiskCylinders(diskIn) == 80))) {
-		disksClose();
+		disksForget();
 		return openX1Disks(game);
 	}
 	if (diskIn && arqDiskKind(diskIn) == ARQ_DISK_TRD) {
 		// Again, for the Beta Disk's drive
-		disksClose();
+		disksForget();
 		isCpc = false;
 		isBeta = true;
 		return openDisksHere(game);
 	}
 	if (computer == COMPUTER_UNKNOWN && diskIn && computerOfDisk(diskIn, diskSide) == COMPUTER_CPC) {
 		// Again, with its own blank disk
-		disksClose();
+		disksForget();
 		isCpc = true;
 		return openDisksHere(game);
 	}

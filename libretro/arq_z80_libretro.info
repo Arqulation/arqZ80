@@ -1,6 +1,6 @@
 display_name = "Sinclair - ZX Spectrum (arqZ80)"
 authors = "Magnominus"
-supported_extensions = "tap|tzx|cdt|wav|z80|sna|dsk|ipf|trd|scl|d88|2d|m3u|rom|dck|cpr|bin|p|p81|81|o|80"
+supported_extensions = "tap|tzx|cdt|wav|z80|sna|dsk|ipf|trd|scl|d88|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80"
 corename = "arqZ80"
 manufacturer = "Sinclair"
 categories = "Emulator"

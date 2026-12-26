@@ -23,6 +23,7 @@ set(CORE_SOURCES
 	src/x1/serial.c
 	src/pc88/pc88.c
 	src/pc88/sub.c
+	src/pc88/tape.c
 	src/pc88/video.c
 	src/pc88/sound.c
 	src/disksector.c

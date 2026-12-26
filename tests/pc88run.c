@@ -1,9 +1,11 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-// Runs a PC-8801mkIISR with no frontend: pc88run <folder of ROMs> <folder for pictures, or -> <disk, or ->...
+// Runs a PC-8801mkIISR with no frontend: pc88run <folder of ROMs> <folder for pictures, or -> <disk or tape, or ->...
 //   PC88RUN_FRAMES=n     how long each runs (1800)
 //   PC88RUN_MODE=n       V2 (0), V1H (1), V1S (2) or N (3)
+//   PC88RUN_AFTER=n      end n frames after a tape has been started and has stopped
+//   PC88RUN_SCRIPT=n     how a tape is started (enum Pc88Script), and not by what's on it
 //   PC88RUN_15=1         a 15 kHz monitor
 //   PC88RUN_SECOND=file  a disk for the second drive; PC88RUN_SIDE=n the image in the file for the first
 //   PC88RUN_TYPE=text    typed from frame PC88RUN_FROM (400) on, a key every 8 frames (~ is RETURN)
@@ -39,6 +41,15 @@ static struct ArqDisk* openDisk(const char* name, int which) {
 		at += (size_t) file[at + 0x1C] | (size_t) file[at + 0x1D] << 8 | (size_t) file[at + 0x1E] << 16;
 	}
 	return arqDiskOpenHigh(file + at, size - at);
+}
+
+static struct ArqTape* openTape(const char* name) {
+	struct ArqTape* const tape = arqTapeOpen(file, readFile("", name, file, sizeof(file)));
+	if (tape && !tape->serial) {
+		arqTapeClose(tape);
+		return NULL;
+	}
+	return tape;
 }
 
 static uint32_t hash(uint32_t h, const void* data, size_t size) {
@@ -101,13 +112,22 @@ int main(int argc, char** argv) {
 		snprintf(name, sizeof(name), "n88_%u.rom", i);
 		readFile(argv[1], name, pc88.extensions[i], 0x2000);
 	}
-	unsigned const mode = (unsigned) number("PC88RUN_MODE", PC88_V2);
+	unsigned const asked = (unsigned) number("PC88RUN_MODE", PC88_V2);
 	bool const line24 = !getenv("PC88RUN_15");
 	int const frames = number("PC88RUN_FRAMES", 1800), every = number("PC88RUN_EVERY", 0), typing = number("PC88RUN_FROM", 400);
 	for (int n = 3; n < argc; n++) {
 		pc88.drives = (struct Upd765Drives) { .heads = { 2, 2 }, .cylinders = PC88_CYLINDERS, .clock = 4000000 };
+		bool const memory = strstr(argv[n], ".n80");
+		struct ArqTape* const tape = !memory && strcmp(argv[n], "-") ? openTape(argv[n]) : NULL;
+		enum Pc88Script const script = tape ? (enum Pc88Script) number("PC88RUN_SCRIPT", (int) pc88TapeKind(tape)) : PC88_SCRIPT_NONE;
+		unsigned const mode = memory ? PC88_N : !tape || getenv("PC88RUN_MODE") ? asked : script == PC88_SCRIPT_N_BASIC || script == PC88_SCRIPT_N_MONITOR ? PC88_N : PC88_V1S;
 		pc88Power(mode, line24);
-		struct ArqDisk* const disk = strcmp(argv[n], "-") ? openDisk(argv[n], number("PC88RUN_SIDE", 0)) : NULL;
+		pc88InsertTape(tape);
+		pc88StartTape(script);
+		if (memory) {
+			pc88LoadMemory(file, readFile("", argv[n], file, sizeof(file)));
+		}
+		struct ArqDisk* const disk = strcmp(argv[n], "-") && !tape && !memory ? openDisk(argv[n], number("PC88RUN_SIDE", 0)) : NULL;
 		struct ArqDisk* const second = getenv("PC88RUN_SECOND") ? openDisk(getenv("PC88RUN_SECOND"), number("PC88RUN_SECOND_SIDE", 0)) : NULL;
 		pc88InsertDisk(0, disk);
 		pc88InsertDisk(1, second);
@@ -116,7 +136,11 @@ int main(int argc, char** argv) {
 		long samples = 0, clocks = 0;
 		struct timespec from, to;
 		clock_gettime(CLOCK_MONOTONIC, &from);
-		for (int f = 1; f <= frames; f++) {
+		int const after = number("PC88RUN_AFTER", 0);
+		int idle = 0, f = 0;
+		while (f < frames && !(tape && after && idle > after)) {
+			f++;
+			idle = pc88.m.deck.typing || (pc88.m.width & 8) ? 0 : idle + 1;
 			memset(pc88.keys, 0, sizeof(pc88.keys));
 			pc88.stick = 0;
 			static const uint8_t press[] = { PC88_SPACE, PC88_RETURN, PC88_0 + 1, PC88_F1, PC88_A + 24, PC88_PAD0 + 6 };
@@ -169,10 +193,15 @@ int main(int argc, char** argv) {
 		}
 		double const seconds = (double) (to.tv_sec - from.tv_sec) + (double) (to.tv_nsec - from.tv_nsec) / 1e9;
 		if (!every) {
-			shot(argv[2], argv[n], frames);
+			shot(argv[2], argv[n], f);
 		}
 		printf("%s\t%08x\t%08x\tmoved=%d\tsamples=%.1f\tclocks=%ld\tpc=%04X sub=%04X\tcylinder=%u\tV1 from %d\tfps=%.0f\n", argv[n], last, sound, moved, (double) samples / frames,
-			clocks / frames, pc88.m.cpu.pc, pc88.m.sub.cpu.pc, pc88.m.sub.disk.drives[0].cylinder, wants, frames / seconds);
+			clocks / frames, pc88.m.cpu.pc, pc88.m.sub.cpu.pc, pc88.m.sub.disk.drives[0].cylinder, wants, f / seconds);
+		if (tape) {
+			printf("\ttape %s: script %u, %u of %u blocks, frame %d\n", argv[n], script, pc88.m.deck.block, tape->count, f);
+		}
+		pc88InsertTape(NULL);
+		arqTapeClose(tape);
 		pc88InsertDisk(0, NULL);
 		pc88InsertDisk(1, NULL);
 		arqDiskClose(disk);

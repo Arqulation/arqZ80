@@ -10,6 +10,7 @@
 #include "ay8910.h"
 #include "opn.h"
 #include "resample.h"
+#include "tape.h"
 #include "upd765.h"
 #include "z80.h"
 
@@ -100,6 +101,17 @@ struct Pc88State {
 	uint32_t time, timeRest; // the clock's, in seconds since 1980 began, and the T-states since the last
 	uint16_t kanji[2];
 	struct Pc88Port port;    // to the disk unit
+	struct Pc88Deck {        // the cassette deck, and the 8251
+		uint32_t block, byte, at;   // where the tape is: at is the clocks into the block, or into its byte
+		uint32_t clock, rest;
+		uint8_t data, status, command, wantsMode;
+		uint8_t heard;       // it has given a byte since the last key was typed
+		uint8_t typing, key, shift, spare;   // typing is where it is in text, from 1
+		uint16_t wait;       // frames until the next key
+		uint16_t stuck;      // frames in which the tape gave nothing while a key waited for it
+		uint16_t starting;   // clocks until the motor has the tape up to its speed
+		char text[32];
+	} deck;
 	struct Pc88Sound {
 		struct Opn fm;
 		struct Ay8910 ay;
@@ -131,6 +143,7 @@ struct Pc88 {
 	uint8_t rom[PC88_ROM_SIZE], extensions[4][0x2000], nRom[PC88_ROM_SIZE];
 	uint8_t kanji[2][PC88_KANJI_SIZE], subRom[PC88_SUB_ROM_SIZE];
 	struct Upd765Drives drives;
+	const struct ArqTape* tape;
 	uint8_t keys[PC88_KEYS];  // 1 held
 	uint8_t stick;
 	uint8_t muted;           // bits 0 to 2 the PSG's channels, 3 the FM
@@ -149,6 +162,14 @@ void pc88RunFrame(void);
 // colour takes two writes, and one of those always has bit 6.)
 bool pc88WantsV1(void);
 void pc88InsertDisk(unsigned drive, struct ArqDisk* disk);
+void pc88InsertTape(const struct ArqTape* tape);
+bool pc88TapeRuns(void);        // it's loading, or being started
+// How a tape is started, by the machine it was recorded for (the two of N are for PC88_N), and that done after pc88Power
+enum Pc88Script { PC88_SCRIPT_NONE, PC88_SCRIPT_BASIC, PC88_SCRIPT_BASIC_600, PC88_SCRIPT_N_BASIC, PC88_SCRIPT_MONITOR, PC88_SCRIPT_N_MONITOR };
+enum Pc88Script pc88TapeKind(const struct ArqTape* tape);
+void pc88StartTape(enum Pc88Script script);
+// A .n80, the PC-8001's memory from 8000 to FF3F with a program in it. After pc88Power in PC88_N
+bool pc88LoadMemory(const uint8_t* file, size_t size);
 void pc88SetTime(uint32_t seconds);  // since 1 January 1980
 double pc88FramesPerSecond(bool line24);
 // After a save state is put back into m: false when it's another machine's
@@ -162,6 +183,19 @@ void pc88SubFrame(uint32_t clocks);
 void pc88SubLoaded(void);
 void pc88PortWrite(struct Pc88Port* p, unsigned n, uint8_t value);
 uint8_t pc88PortRead(const struct Pc88Port* p, const struct Pc88Port* other, unsigned n);
+
+enum { PC88_WITH_SHIFT = 1, PC88_WITH_CONTROL };   // the deck's shift, beside its key
+void pc88SerialReset(void);
+uint8_t pc88SerialRead(unsigned port);
+void pc88SerialWrite(unsigned port, uint8_t value);
+void pc88SerialAsks(bool ready);   // for its interrupt, or no more
+void pc88TapeTo(uint32_t clock);
+void pc88TapeFrame(uint32_t clocks);
+void pc88TapeTypes(void);
+void pc88TapeMotor(bool on);
+void pc88TapeAtOnce(void);
+bool pc88TapeCarrier(void);
+void pc88TapeLoaded(void);
 
 void pc88SoundPower(void);
 void pc88SoundReset(void);

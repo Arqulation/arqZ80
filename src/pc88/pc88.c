@@ -169,16 +169,19 @@ static void clockShifts(void) {
 
 static uint8_t switches(unsigned n) {
 	bool const n80 = M.mode == PC88_N;
-	// 30: N88-BASIC, and the rest as they came; 31: 8 bits, no parity, and the mode
-	return n ? (uint8_t) (0x39 | (M.mode == PC88_V2 ? 0 : 0x80) | (M.mode == PC88_V1S || n80 ? 0 : 0x40)) : (uint8_t) (0xF2 | (n80 ? 0 : 1) | (n80 ? 0x04 : 0));
+	// 30: N88-BASIC, and the rest as they came, with DEL kept when it's heard (or a tape's FF is lost); 31: 8 bits, no parity, and the mode
+	return n ? (uint8_t) (0x39 | (M.mode == PC88_V2 ? 0 : 0x80) | (M.mode == PC88_V1S || n80 ? 0 : 0x40)) : (uint8_t) (0xD2 | (n80 ? 0 : 1) | (n80 ? 0x04 : 0));
 }
 
 static uint8_t keyRow(unsigned row) {
 	uint8_t held = 0;
-	for (unsigned i = 0; row < 12 && i < 8; i++) {
+	for (unsigned i = 0; row < 12 && i < 8 && !M.deck.typing; i++) {   // (a pad's keys would get into what's typed)
 		held |= (uint8_t) ((pc88.keys[PC88_AT(row, i)] != 0) << i);
 	}
-	return (uint8_t) ~held;
+	unsigned const at = M.deck.key ? M.deck.key - 1u : 0xFF;
+	unsigned const with = M.deck.shift == PC88_WITH_CONTROL ? PC88_CONTROL - 1 : PC88_SHIFT - 1;
+	held |= (uint8_t) (M.deck.shift && row == with / 8 ? 1u << (with & 7) : 0);
+	return (uint8_t) ~(at / 8 == row ? held | 1u << (at & 7) : held);
 }
 
 static void soundTo(void) {
@@ -188,12 +191,15 @@ static void soundTo(void) {
 static uint8_t portIn(uint16_t port) {
 	port &= 0xFF;
 	switch (port) {
-	case 0x20: return 0xFF;
-	case 0x21: return 0x05;   // nothing to send, and nothing has come
+	case 0x20: case 0x21:
+		pc88TapeTo(M.clock);
+		return pc88SerialRead(port);
 	case 0x30: return switches(0);
 	case 0x31: return switches(1);
 	case 0x32: return M.misc;
-	case 0x40: return (uint8_t) (0xC0 | (M.blank ? 0x20 : 0) | (M.clockShift[0] & 1) << 4 | (M.line24 ? 0 : 2));
+	case 0x40:
+		pc88TapeTo(M.clock);
+		return (uint8_t) (0xC0 | (pc88TapeCarrier() ? 4 : 0) | (M.blank ? 0x20 : 0) | (M.clockShift[0] & 1) << 4 | (M.line24 ? 0 : 2));
 	case 0x44: case 0x45:
 		soundTo();
 		return pc88SoundRead(port);
@@ -214,7 +220,19 @@ static void portOut(uint16_t port, uint8_t value) {
 	port &= 0xFF;
 	switch (port) {
 	case 0x10: M.portData = value; break;
-	case 0x30: M.width = value; break;
+	case 0x00: pc88TapeAtOnce(); break;
+	case 0x20: case 0x21:
+		pc88TapeTo(M.clock);
+		pc88SerialWrite(port, value);
+		break;
+	case 0x30:
+		pc88TapeTo(M.clock);
+		if ((M.width ^ value) & 8) {
+			M.width = value;
+			pc88TapeMotor(value & 8);
+		}
+		M.width = value;
+		break;
 	case 0x31:
 		M.control = value;
 		mapMemory();
@@ -357,6 +375,10 @@ static void interrupts(void) {
 	}
 }
 
+void pc88SerialAsks(bool ready) {
+	M.pending = (uint8_t) (ready && (M.mask & 4) ? M.pending | 1 << LEVEL_SERIAL : M.pending & ~(1 << LEVEL_SERIAL));
+}
+
 bool pc88WantsV1(void) {
 	return M.mode == PC88_V2 && M.digitalFor == 0xFF;
 }
@@ -372,12 +394,15 @@ void pc88RunFrame(void) {
 		clockTo(M.clock - from);
 		if (M.clock >= M.sound.clock + 64) {
 			soundTo();
+			pc88TapeTo(M.clock);
 		}
 		videoTo();
 	}
 	uint32_t const over = M.clock;
 	pc88SoundFrame(over);
 	pc88SubFrame(over);
+	pc88TapeFrame(over);
+	pc88TapeTypes();
 	M.timeRest += over;
 	M.time += M.timeRest / PC88_HZ;
 	M.timeRest %= PC88_HZ;
@@ -420,6 +445,7 @@ void pc88Reset(void) {
 	pc88VideoReset();
 	pc88SoundReset();
 	pc88SubReset();
+	pc88SerialReset();
 	mapMemory();
 }
 
@@ -450,6 +476,7 @@ bool pc88Loaded(unsigned mode, bool line24) {
 	pc88VideoLoaded();
 	pc88SoundLoaded();
 	pc88SubLoaded();
+	pc88TapeLoaded();
 	mapMemory();
 	return true;
 }

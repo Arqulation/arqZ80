@@ -24,6 +24,9 @@ NEC PC-88 disks are `.d88` ones too. Which of the two computers one is for goes 
 their own, and a blank disk to save on. The computer has a switch for the kind of BASIC: V2 for games of 1985 and after, V1 for older ones. Auto, in PC-88 Mode in the options, starts in V2 and again in V1 when a game sets its colours the old way. An older game that
 still stops or has odd colours may need V1S picked by hand, and one that says it wants V2 needs V2.
 
+PC-88 tapes are `.t88` and `.cmt` ones. arqZ80 picks V1 or the older N mode by what's on the tape, and types the commands that load and start it; a few tapes want more typed, as their instructions said, for which there's the on-screen keyboard. Tape Loading on Fast plays
+them four times as fast. A `.n80`, a PC-8001 program's memory, starts at once. N-mode tapes and `.n80` files need `n80.rom`.
+
 ## Cheats
 
 A cheat is a byte of RAM kept at a value, and put back as it was when it's turned off. These are understood, and several can be joined with `+`:

@@ -49,7 +49,7 @@ static int usualBank;
 static uint8_t* gameData;      // the game's file, kept to start it again
 static size_t gameSize;
 static bool isBeta;  // the game's disks are the Pentagon's
-static bool gameIsTape, gameIsDisk, gameIsCartridge, gameIsDock, gameIn48;
+static bool gameIsTape, gameIsDisk, gameIsMemory, gameIsCartridge, gameIsDock, gameIn48;
 static bool gameIsPlus;         // the game is a cartridge for a CPC Plus or a GX4000
 
 // --- Options ---
@@ -321,11 +321,11 @@ static bool showOptions(void) {
 		if (loaded && ((other && strstr(d->key, "_spec_")) || (!isCpc && strstr(d->key, "_cpc_")) || (!isZx81 && strstr(d->key, "_zx81_")) || (!isX1 && strstr(d->key, "_x1_")) || (!isPc88 && strstr(d->key, "_pc88_")))) {
 			show = false;
 		}
-		// The ZX81's tapes always load at once, and the X1's ROM and the PC-88's start their games
-		if (loaded && (isX1 || isPc88) && !strcmp(d->key, "arq_z80_autostart")) {
+		// The ZX81's tapes always load at once, and the X1's ROM and the PC-88's start their games, but for tapes on the latter
+		if (loaded && (isX1 || (isPc88 && !gameIsTape)) && !strcmp(d->key, "arq_z80_autostart")) {
 			show = false;
 		}
-		if (loaded && (isZx81 || isPc88) && !strcmp(d->key, "arq_z80_tape_loading")) {
+		if (loaded && (isZx81 || (isPc88 && !gameIsTape)) && !strcmp(d->key, "arq_z80_tape_loading")) {
 			show = false;
 		}
 		if (!hasAy && (!strcmp(d->key, "arq_z80_spec_stereo") || !strcmp(d->key, "arq_z80_channel_spec_a") ||
@@ -529,7 +529,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = "tap|tzx|cdt|wav|z80|sna|dsk|ipf|trd|scl|d88|2d|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
+	info->valid_extensions = "tap|tzx|cdt|wav|z80|sna|dsk|ipf|trd|scl|d88|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -1004,7 +1004,7 @@ static void readInput(void) {
 
 // Frames run for each one shown while a loader reads the tape, with Tape Loading on Fast: what a Cortex-A55 has time
 // for. A CPC's and an X1's take it longer
-enum { FAST_FRAMES = 12, CPC_FAST_FRAMES = 6, X1_FAST_FRAMES = 4 };
+enum { FAST_FRAMES = 12, CPC_FAST_FRAMES = 6, X1_FAST_FRAMES = 4, PC88_FAST_FRAMES = 4 };
 
 // Whether the tape and the disk have been still for a while. Cheats wait for it: what's loaded may be checked, unpacked
 // or moved first, and a byte changed too early spoils that
@@ -1012,7 +1012,7 @@ static bool hasLoaded(void) {
 	enum { QUIET = 250 };
 	static uint32_t before;
 	const struct Upd765* const disk = isCpc ? &cpc.m.disk : &spec.m.disk;
-	uint32_t const now = isPc88 ? (uint32_t) (pc88.m.sub.motor << 16 | pc88.m.sub.disk.drives[1].cylinder << 8 | pc88.m.sub.disk.drives[0].cylinder) : isX1 ? (x1TapeRuns() ? 1 + x1.m.tapeAt : (uint32_t) (x1.m.disk.motor << 16 | x1.m.disk.cylinder[1] << 8 | x1.m.disk.cylinder[0])) : (isZx81 ? zx81.m.program << 16 ^ zx81.m.at : isCpc ? cpc.m.tape.block << 20 ^ cpc.m.tape.byte : spec.m.tape.block << 20 ^ spec.m.tape.byte) ^
+	uint32_t const now = isPc88 ? pc88.m.deck.block << 20 ^ pc88.m.deck.byte ^ (uint32_t) (pc88.m.sub.motor << 16 | pc88.m.sub.disk.drives[1].cylinder << 8 | pc88.m.sub.disk.drives[0].cylinder) : isX1 ? (x1TapeRuns() ? 1 + x1.m.tapeAt : (uint32_t) (x1.m.disk.motor << 16 | x1.m.disk.cylinder[1] << 8 | x1.m.disk.cylinder[0])) : (isZx81 ? zx81.m.program << 16 ^ zx81.m.at : isCpc ? cpc.m.tape.block << 20 ^ cpc.m.tape.byte : spec.m.tape.block << 20 ^ spec.m.tape.byte) ^
 		(isZx81 ? 0 : disk->moved << 8 ^ disk->drives[0].cylinder);
 	quiet = now != before ? 0 : quiet;
 	before = now;
@@ -1062,6 +1062,12 @@ void retro_run(void) {
 			pc88Found = PC88_V1S;
 			start();
 		}
+		bool const skip = pc88.skipVideo;
+		for (int i = 1; i < PC88_FAST_FRAMES && fastTape && pc88TapeRuns(); i++) {
+			pc88.skipVideo = true;
+			pc88RunFrame();
+		}
+		pc88.skipVideo = skip;
 		pc88RunFrame();
 		disksFrame(pc88.m.sub.motor);
 		if (pc88.soundFrames) {
@@ -1672,6 +1678,10 @@ static bool openDisks(const struct retro_game_info* game) {
 // --- Tapes ---
 
 static void insertTape(struct ArqTape* tape) {
+	if (isPc88 || (tape && tape->serial)) {
+		pc88InsertTape(tape);
+		return;
+	}
 	x1InsertTape(tape);
 	if (isX1 || (tape && tape->samples)) {
 		return;
@@ -1685,13 +1695,17 @@ static void insertTape(struct ArqTape* tape) {
 }
 
 static bool openTapes(const struct retro_game_info* game) {
-	static const struct TapesGame how = { "tap|tzx|cdt|wav", NULL, insertTape };
+	static const struct TapesGame how = { "tap|tzx|cdt|wav|t88|cmt", NULL, insertTape };
 	return tapesOpen(environ_cb, game, &how);
 }
 
 // The model for a tape, and whether it's for the CPC. A .cdt is that one's own, but the same file as a .tzx
 static int tapeModel(const struct retro_game_info* game, const struct ArqTape* tape, const char* name) {
 	const char* const path = game->path ? game->path : "";
+	if (tape && tape->serial) {
+		isPc88 = true;
+		return PC88_V2;
+	}
 	if (tape && tape->samples) {
 		// (A recording says nothing of its computer)
 		isX1 = !optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc") && computerOfPath(path) != COMPUTER_CPC;
@@ -1747,13 +1761,19 @@ static bool start(void) {
 		static const struct OptionChoice modes[] = { { "auto", -1 }, { "v2", PC88_V2 }, { "v1h", PC88_V1H }, { "v1s", PC88_V1S }, { "n", PC88_N } };
 		int const mode = optionChoice(environ_cb, "arq_z80_pc88_mode", modes, 5, -1);
 		pc88Auto = mode < 0;
-		model = (unsigned) (mode >= 0 ? mode : pc88Found >= 0 ? pc88Found : PC88_V2);
+		// (Tapes are from before V2, and say which BASIC they're for)
+		enum Pc88Script const script = gameIsTape ? pc88TapeKind(tapesIn()) : PC88_SCRIPT_NONE;
+		bool const n80 = gameIsMemory || script == PC88_SCRIPT_N_BASIC || script == PC88_SCRIPT_N_MONITOR;
+		model = (unsigned) (gameIsMemory ? PC88_N : mode >= 0 ? mode : pc88Found >= 0 ? pc88Found : n80 ? PC88_N : gameIsTape ? PC88_V1S : PC88_V2);
 		if (!findPc88Roms()) {
 			return false;
 		}
 		pc88Power(model, pc88Monitor);
 		setClock();
-		return true;
+		if (gameIsTape && n80 == (model == PC88_N) && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
+			pc88StartTape(script);
+		}
+		return !gameIsMemory || pc88LoadMemory(gameData, gameSize);
 	}
 	if (isX1) {
 		x1Power(model);
@@ -1838,7 +1858,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	};
 	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 11, -1);
 	int best = SPEC_128K;
-	gameIsTape = gameIsDisk = gameIsCartridge = gameIsDock = gameIsPlus = false;
+	gameIsTape = gameIsDisk = gameIsMemory = gameIsCartridge = gameIsDock = gameIsPlus = false;
 	specInsertDock(NULL, 0);
 	spec.drives.heads[0] = 1;
 	spec.drives.cylinders = 42;
@@ -1888,11 +1908,14 @@ bool retro_load_game(const struct retro_game_info* game) {
 			gameIsDisk = true;
 			gameIn48 = false;
 			best = !openDisks(game) ? -1 : isBeta ? SPEC_PENTAGON : SPEC_PLUS3;
+		} else if (arqHasExtension(name, "n80")) {
+			isPc88 = gameIsMemory = true;
+			best = PC88_N;
 		} else if (arqHasExtension(name, "d88") || arqHasExtension(name, "2d")) {
 			gameIsDisk = true;
 			best = openD88(game) ? X1_PLAIN : -1;
 		} else if (!optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc") &&
-			!arqHasExtension(name, "tap") && !arqHasExtension(name, "cdt") && (best = zx81InsertTape(gameData, gameSize, name)) >= 0) {
+			!arqHasExtension(name, "tap") && !arqHasExtension(name, "cdt") && !arqHasExtension(name, "t88") && !arqHasExtension(name, "cmt") && (best = zx81InsertTape(gameData, gameSize, name)) >= 0) {
 			isZx81 = true;
 		} else {
 			struct retro_game_info const file = { .path = name, .data = gameData, .size = gameSize };
@@ -1940,6 +1963,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	readOptions();
 	specInsertTape(NULL);
 	cpcInsertTape(NULL);
+	pc88InsertTape(NULL);
 	if (gameIsTape) {
 		insertTape(tapesIn());
 	}
@@ -1965,6 +1989,7 @@ void retro_unload_game(void) {
 	tapesClose();
 	specInsertTape(NULL);
 	cpcInsertTape(NULL);
+	pc88InsertTape(NULL);
 	zx81InsertTape(NULL, 0, "");
 	disksClose();
 	diskIn = NULL;
@@ -1976,7 +2001,7 @@ void retro_unload_game(void) {
 	free(gameData);
 	gameData = NULL;
 	gameSize = 0;
-	gameIsTape = gameIsDisk = gameIsCartridge = gameIsDock = gameIsPlus = false;
+	gameIsTape = gameIsDisk = gameIsMemory = gameIsCartridge = gameIsDock = gameIsPlus = false;
 	specInsertDock(NULL, 0);
 	loaded = false;
 	oskUse(NULL, 0);

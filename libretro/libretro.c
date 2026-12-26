@@ -1139,6 +1139,7 @@ void retro_run(void) {
 		}
 		x1.skipVideo = skip;
 		x1RunFrame();
+		tapesFrame(x1TapeRuns());
 		disksFrame(x1.m.disk.motor);
 		if (x1.soundFrames) {
 			audio_batch_cb(x1.samples, (size_t) x1.soundFrames);
@@ -1252,7 +1253,7 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0xF1B5FA67, { "tc2048.rom", NULL } }, { 0xBF44EC3F, { "tc2068-0.rom", NULL } }, { 0xAE16233A, { "tc2068-1.rom", NULL } },
 		{ 0x124AD9E0, { "128p-0.rom", "pentagon-0.rom", NULL } }, { 0x10751ABA, { "trdos.rom", "trd503.rom", NULL } },
 		{ 0x7B28D9DE, { "ipl.x1", "iplrom.x1", "xmil/IPLROM.X1", NULL } }, { 0xE70011D3, { "iplrom.x1", "IPLROM.X1", "xmil/IPLROM.X1", NULL } },
-		{ X1_BASIC, { "cz8cb01.2d", NULL } }, { X1_FONT, { "fnt0808.x1", "FNT0808.X1", "xmil/FNT0808.X1", NULL } },
+		{ X1_BASIC, { "cz8cb01.2d", NULL } }, { X1_DB_BASIC, { "db-basic.2d", NULL } }, { X1_FONT, { "fnt0808.x1", "FNT0808.X1", "xmil/FNT0808.X1", NULL } },
 		{ 0x84A47530, { "fnt0808_turbo.x1", "fnt0808.x1", "x1turbo.zip#fnt0808_turbo.x1", NULL } }, { 0x2E8B767C, { "iplrom.x1t", "IPLROM.X1T", "ipl.x1t", "x1turbo.zip#ipl.x1t", NULL } },
 		{ 0x112F80A2, { "ipl.bin", NULL } }, { 0x8F9FB213, { "fnt0816.x1", "FNT0816.X1", "xmil/FNT0816.X1", NULL } }, { 0x34818D54, { "ank.fnt", NULL } },
 		{ 0x3E39DE89, { "x1turbo.zip#kanji4.rom", "kanji4.rom", NULL } }, { 0xE710628A, { "x1turbo.zip#kanji2.rom", "kanji2.rom", NULL } }, { 0x8CAE13AE, { "x1turbo.zip#kanji3.rom", "kanji3.rom", NULL } }, { 0x5874F70B, { "x1turbo.zip#kanji1.rom", "kanji1.rom", NULL } },
@@ -1345,6 +1346,7 @@ static bool findCpcRoms(unsigned wanted) {
 	return true;
 }
 
+static enum X1Basic tapeBasic;
 static struct ArqDisk* basicDisk;  // Sharp's BASIC, in the X1's drive for a tape that's in it
 
 // A turbo's ROM and characters, and the kanji if they're there
@@ -1383,14 +1385,16 @@ static bool findX1Roms(void) {
 		arqLoadError(environ_cb, log_cb, "arqZ80", "The Sharp X1 needs its %s in the system folder (%s)", found ? "characters" : "ROM", found ? "fnt0808.x1" : "iplrom.x1");
 		return false;
 	}
-	if (gameIsTape && x1TapeInBasic(tapesIn())) {
+	tapeBasic = gameIsTape ? x1TapeBasic(tapesIn()) : X1_NO_BASIC;
+	if (tapeBasic) {
+		bool const sharps = tapeBasic == X1_HU_BASIC;
 		uint8_t* const image = malloc(X1_BASIC_SIZE);
-		if (image && findRom(X1_BASIC, X1_BASIC_SIZE, image)) {
+		if (image && findRom(sharps ? X1_BASIC : X1_DB_BASIC, X1_BASIC_SIZE, image)) {
 			basicDisk = arqDiskOpenSectors(image, X1_BASIC_SIZE, 2, 16, 1);
 		}
 		free(image);
 		if (!basicDisk) {
-			arqLoadError(environ_cb, log_cb, "arqZ80", "This tape is a BASIC program, and needs Sharp's BASIC in the system folder (cz8cb01.2d)");
+			arqLoadError(environ_cb, log_cb, "arqZ80", "This tape is a BASIC program, and needs %s in the system folder (%s)", sharps ? "Sharp's BASIC" : "dB-BASIC", sharps ? "cz8cb01.2d" : "db-basic.2d");
 			return false;
 		}
 		x1InsertDisk(0, basicDisk);
@@ -1832,15 +1836,24 @@ static void insertTape(struct ArqTape* tape) {
 }
 
 static void insertBlankTape(struct ArqTapeRecord* record, struct ArqTape* tape, bool grew) {
-	if (grew) {
+	if (isX1) {
+		if (!grew) {   // (the deck reads what's recorded as it is)
+			x1InsertBlank(record);
+		}
+	} else if (grew) {
 		pc88TapeGrew(tape);
 	} else {
 		pc88InsertBlank(record, tape);
 	}
 }
 
+// Whether a recording is taken for the X1's: it says nothing of its computer itself
+static bool samplesAreX1(const char* path) {
+	return !optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc") && computerOfPath(path ? path : "") != COMPUTER_CPC;
+}
+
 static bool openTapes(const struct retro_game_info* game) {
-	static const struct TapesGame how = { "tap|tzx|cdt|wav|t88|cmt", NULL, insertTape, insertBlankTape };
+	struct TapesGame const how = { "tap|tzx|cdt|wav|t88|cmt", NULL, insertTape, insertBlankTape, samplesAreX1(game->path) ? X1_RECORD_HZ : 0 };
 	return tapesOpen(environ_cb, game, &how);
 }
 
@@ -1852,8 +1865,7 @@ static int tapeModel(const struct retro_game_info* game, const struct ArqTape* t
 		return PC88_V2;
 	}
 	if (tape && tape->samples) {
-		// (A recording says nothing of its computer)
-		isX1 = !optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc") && computerOfPath(path) != COMPUTER_CPC;
+		isX1 = samplesAreX1(path);
 		return isX1 ? X1_PLAIN : -1;
 	}
 	isCpc = !optionIs(environ_cb, "arq_z80_computer", "spectrum") && (arqHasExtension(name, "cdt") ||
@@ -1932,7 +1944,7 @@ static bool start(void) {
 		x1Power(model);
 		setClock();
 		if (basicDisk) {
-			x1StartBasic();
+			x1StartBasic(tapeBasic);
 		}
 		return true;
 	}

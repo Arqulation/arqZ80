@@ -18,7 +18,7 @@ only hold programs for Sharp's BASIC, and stop at the ROM's menu with "File mode
 to save on beside them, and has
 Sharp's mouse: yours moves it, or the right stick, with R2 and L2 as its left and right buttons once a program uses it.
 
-Its tapes are Sharp's `.tap` ones and `.wav` recordings. The ROM starts those in machine code. One in BASIC needs Sharp's BASIC in the system folder, and is given LOAD and RUN by itself.
+Its tapes are Sharp's `.tap` ones and `.wav` recordings. The ROM starts those in machine code. One in BASIC needs Sharp's BASIC in the system folder, or dB-BASIC if it was made for that, and is given LOAD and RUN by itself.
 
 NEC PC-88 disks are `.d88` ones too. Which of the two computers one is for goes by its folder's name (one with PC88 or PC-88 in it, or X1), then by how the disk starts, and Computer in the options settles it by hand. It has two drives like the X1, with an option of
 their own, and a blank disk to save on. The computer has a switch for the kind of BASIC: V2 for games of 1985 and after, V1 for older ones. Auto, in PC-88 Mode in the options, starts in V2 and again in V1 when a game sets its colours the old way. An older game that
@@ -31,7 +31,7 @@ N80 in PC-88 Mode is a PC-8001mkII, for the disks and tapes in its N80-BASIC. It
 
 The later PC-8801s could type in Japanese, with a dictionary in ROM (`n88jisho.rom`). Their Japanese BASIC wants PC-88 Memory Card at 128 KB or more. The keys for it are F6 (convert), F7 (decide), F8 (full width, which turns it on) and F9 (PC), and on the on-screen keyboard's second page.
 
-To save on a PC-88 tape, choose the blank tape in the frontend's disk menu before the game records, and the game's own again after. It's kept in the save folder as `<game>.saved.t88`, which other emulators can read too. Choosing it again winds it back to its start: to load what was saved, and before saving again, which goes over what was there.
+To save on a PC-88 or X1 tape, choose the blank tape in the frontend's disk menu before the game records, and the game's own again after. It's kept in the save folder as `<game>.saved.t88`, or `.saved.tap` for the X1, both formats that other emulators use too. An X1's holds nearly three minutes. Choosing it again winds it back to its start: to load what was saved, and before saving again, which goes over what was there.
 
 The PC-88 runs at 4 MHz. PC-88 Speed in the options makes it 8 MHz, as on the models of 1986 and after: some late programs need it or are smoother with it, and many older games run too fast or don't start.
 
@@ -74,7 +74,7 @@ They go in the system folder, and are known by their contents, whatever they're 
 | ZX81 | `zx81.rom` |
 | ZX80 | `zx80.rom` |
 | Sharp X1 turbo and turbo Z | `iplrom.x1t`, `fnt0816.x1`, `fnt0808.x1`; for its kanji MAME's `x1turbo.zip`, or `kanji1.rom` to `kanji4.rom` out of it |
-| Sharp X1 | `iplrom.x1`, `fnt0808.x1`; for tapes in BASIC `cz8cb01.2d`, a disk with HuBASIC CZ-8CB01 |
+| Sharp X1 | `iplrom.x1`, `fnt0808.x1`; for tapes in BASIC `cz8cb01.2d`, a disk with HuBASIC CZ-8CB01, or `db-basic.2d`, the disk with dB-BASIC |
 | NEC PC-8801mkIISR | `n88.rom`, `n88_0.rom` to `n88_3.rom`, `n88sub.rom` (the disk drives'), `n88knj1.rom`; for more kanji `n88knj2.rom`, for the dictionary of the later models' Japanese BASIC `n88jisho.rom`, for the N mode `n80.rom`, for N80 `n80_2.rom`, and for N80SR `n80_3.rom`, `n80_2sr.rom` (`n80_2.rom` does too) and, for its hiragana, `fonthira.rom` |
 | CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge |
 

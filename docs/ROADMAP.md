@@ -56,7 +56,9 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] Sharp X1: the machine, its two drives and .d88 and .2d disks
 - [x] Sharp X1: its clock, at the time here when it is switched on
 - [x] Sharp X1: tapes, with the deck's winding and its search for the next program, and those in BASIC started by themselves
-- [ ] Sharp X1: recording on a tape, tapes for db-BASIC, waits on its video memory
+- [x] Sharp X1: recording on a tape
+- [x] Sharp X1: tapes for dB-BASIC
+- [ ] Sharp X1: waits on its video memory, once there's a figure for them
 - [x] Sharp X1 turbo: its timers and DMA, kanji, 400 lines, twice the video memory, and the FM sound board
 - [x] Sharp X1 turbo: high-density disks, and the mouse on its serial chip
 - [ ] Sharp X1 turbo: one game that stays black after its maker's logo (in MAME too)
@@ -93,6 +95,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - The AY's levels: GI's data sheet gives steps of 3 dB, which this uses. Measured chips are said to differ.
 - `EX (SP),HL`: the shared Z80 writes the low byte first. The order can matter only where the two bytes are delayed
   differently.
+- How long an X1's processor waits for its video memory. x1center's notes only say that it's a few dots. Here it doesn't.
 - How long an X1's drive turns once its motor is let go, which its ROM relies on. Here 1.2 seconds, as MAME has it.
 - How long Western Digital's controllers are busy with a RESTORE at the first track. The data sheet ends it at once, but two
   X1 games wait to see it busy: here 32 microseconds.

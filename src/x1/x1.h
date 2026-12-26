@@ -10,6 +10,7 @@
 #include "z80ctc.h"
 #include "z80dma.h"
 #include "mc6845.h"
+#include "record.h"
 #include "tape.h"
 #include "wd179x.h"
 #include "resample.h"
@@ -40,6 +41,7 @@ enum X1Key {
 };
 // The keys that change the others, by their bits in what the sub CPU sends
 enum X1Deck { X1_EJECT, X1_STOP, X1_PLAY, X1_WIND, X1_REWIND, X1_NEXT, X1_BEFORE, X1_RECORD = 10 };
+enum { X1_RECORD_HZ = 48000 };   // a tape recorded here has this many samples a second. (Its short waves are up to 167 us, and 187 is read as a long one)
 enum X1Model { X1_PLAIN, X1_TURBO, X1_TURBO_Z, X1_MODELS };
 enum { X1_CONTROL = 1, X1_SHIFT = 2, X1_KANA = 4, X1_CAPS = 8, X1_GRAPH = 16 };
 // A joystick's bits
@@ -127,6 +129,7 @@ struct X1 {
 	uint8_t tallFont[0x1000], kanji[0x20000];   // the turbo's characters of 16 lines, and its kanji (0 where the user has none)
 	struct Wd179xDrives drives;
 	const struct ArqTape* tape;  // in the deck (of samples), or NULL
+	struct ArqTapeRecord* record;   // or one that can be recorded on, and is played from there too
 	uint8_t keys[X1_KEYS];   // 1 held
 	uint8_t modifiers;       // X1_CONTROL and the others, held or locked
 	uint8_t sticks[2];
@@ -155,13 +158,16 @@ void x1RunFrame(void);
 void x1InsertDisk(unsigned drive, struct ArqDisk* disk);
 // A tape in the deck, at its start, or NULL. It stays the caller's too.
 void x1InsertTape(const struct ArqTape* tape);
+// Instead, one of samples that can be recorded on
+void x1InsertBlank(struct ArqTapeRecord* record);
 // Whether it's being played, or is about to be
 bool x1TapeRuns(void);
 // Whether its program is in BASIC, which the machine's ROM can't start; and starts it from a disk of Sharp's in the first drive, by
 // typing LOAD and RUN, after x1Power
-enum { X1_BASIC_SIZE = 327680, X1_BASIC = 0x36719812 };
-bool x1TapeInBasic(const struct ArqTape* tape);
-void x1StartBasic(void);
+enum { X1_BASIC_SIZE = 327680, X1_BASIC = 0x36719812, X1_DB_BASIC = 0x437E3774 };
+enum X1Basic { X1_NO_BASIC, X1_HU_BASIC, X1_DB_BASIC_10, X1_DB_BASIC_12 };  // Sharp's, or one of the two on dB-BASIC's disk
+enum X1Basic x1TapeBasic(const struct ArqTape* tape);
+void x1StartBasic(enum X1Basic which);
 // A key held in this frame: an enum X1Key, or X1_HOLDS or X1_JOY with a bit. The caller clears keys, modifiers and sticks first.
 void x1Key(unsigned key);
 // Whether the program uses the mouse

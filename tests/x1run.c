@@ -4,8 +4,8 @@
 // Runs a Sharp X1 with no frontend: x1run <folder of ROMs> <folder for pictures, or -> <disk, or ->...
 //   X1RUN_FRAMES=n    how long each runs (1800)
 //   X1RUN_SECOND=file a disk for the second drive
-//   X1RUN_TYPE=text   typed from frame 300 on, a key every 10 frames (~ is RETURN)
-//   X1RUN_BASIC=file a disk with BASIC for a tape, which it's started from
+//   X1RUN_TYPE=text   typed from frame 300 on, a key every 10 frames (~ is RETURN, capitals are with SHIFT)
+//   X1RUN_BASIC=file a disk with BASIC for a tape, which it's started from, and X1RUN_DB_BASIC=file dB-BASIC's
 //   X1RUN_KEYS=1      keys and the joystick are pressed for the second half
 //   X1RUN_AFTER=n     a tape's run ends once its deck has been still for n frames, with keys pressed in the second half of them
 //   X1RUN_EVERY=n     a picture every n frames
@@ -13,6 +13,7 @@
 //   X1RUN_Z=1         an X1 turbo Z
 //   X1RUN_MOUSE="f:x,y,b;..."  from frame f on the mouse moves by x and y each frame, with those buttons down (1 left, 2 right)
 //   X1RUN_STATE=file  the machine's state at the end is written there
+//   X1RUN_RECORD=file a blank tape is in the deck, and what's recorded on it is written there
 //   X1RUN_CHECK=1     a state is saved and loaded after every frame, which must change nothing
 #include "x1/x1.h"
 
@@ -101,12 +102,18 @@ int main(int argc, char** argv) {
 		x1Power(model);
 		const char* const dot = strrchr(argv[n], '.');
 		struct ArqTape* const tape = dot && (!strcasecmp(dot, ".tap") || !strcasecmp(dot, ".wav")) ? openTape(argv[n]) : NULL;
-		const char* const basic = x1TapeInBasic(tape) ? getenv("X1RUN_BASIC") : NULL;
-		struct ArqDisk* const disk = basic ? openDisk(getenv("X1RUN_BASIC")) : strcmp(argv[n], "-") && !tape ? openDisk(argv[n]) : NULL;
+		const char* const basic = x1TapeBasic(tape) == X1_HU_BASIC ? getenv("X1RUN_BASIC") : x1TapeBasic(tape) ? getenv("X1RUN_DB_BASIC") : NULL;
+		struct ArqDisk* const disk = basic ? openDisk(basic) : strcmp(argv[n], "-") && !tape ? openDisk(argv[n]) : NULL;
 		x1InsertTape(tape);
+		static uint8_t image[1 << 20];
+		static struct ArqTapeRecord record = { .image = image, .room = sizeof(image) };
+		if (getenv("X1RUN_RECORD")) {
+			arqRecordClearSamples(&record, X1_RECORD_HZ);
+			x1InsertBlank(&record);
+		}
 		const char* const typed = getenv("X1RUN_TYPE");
 		if (basic) {
-			x1StartBasic();
+			x1StartBasic(x1TapeBasic(tape));
 		}
 		struct ArqDisk* const second = getenv("X1RUN_SECOND") ? openDisk(getenv("X1RUN_SECOND")) : NULL;
 		x1InsertDisk(0, disk);
@@ -123,6 +130,7 @@ int main(int argc, char** argv) {
 			static const uint8_t press[] = { X1_SPACE, X1_RETURN, '1', X1_F1, 'Y', X1_PAD0 + 6 };
 			uint8_t const key = press[f / 40 % sizeof(press)];
 			memset(x1.keys, 0, sizeof(x1.keys));
+			x1.modifiers = 0;
 			x1.sticks[0] = 0;
 			if (pressing && (after ? still > after / 2 : f > frames / 2) && f % 40 < 8) {
 				x1.keys[key] = 1;
@@ -131,6 +139,9 @@ int main(int argc, char** argv) {
 			unsigned const at = f >= 300 ? (unsigned) (f - 300) : ~0u;
 			if (typed && at / 10 < strlen(typed) && at % 10 < 5) {
 				x1Key(typed[at / 10] == '~' ? X1_RETURN : (unsigned) typed[at / 10]);
+				if (typed[at / 10] >= 'A' && typed[at / 10] <= 'Z') {
+					x1Key(X1_HOLDS | X1_SHIFT);
+				}
 			}
 			x1.mouseX = x1.mouseY = x1.mouseButtons = 0;
 			for (const char* m = getenv("X1RUN_MOUSE"); m; m = strchr(m, ';') ? strchr(m, ';') + 1 : NULL) {
@@ -168,7 +179,15 @@ int main(int argc, char** argv) {
 			shot(argv[2], argv[n], ran);
 		}
 		printf("%s\t%08x\t%08x\tmoved=%d\tsamples=%.1f\tpc=%04X\tcylinder=%u\ttape=%u/%u deck=%u basic=%u\tfps=%.0f\n", disk || tape ? argv[n] : "no disk", last, sound, moved,
-			(double) samples / ran, x1.m.cpu.pc, x1.m.disk.cylinder[0], x1.m.tapeAt, arqTapeSamples(tape), x1.m.deck, x1TapeInBasic(tape), ran / seconds);
+			(double) samples / ran, x1.m.cpu.pc, x1.m.disk.cylinder[0], x1.m.tapeAt, arqTapeSamples(tape), x1.m.deck, x1TapeBasic(tape), ran / seconds);
+		size_t recorded = 0;
+		uint8_t* const kept = getenv("X1RUN_RECORD") ? arqRecordFile(&record, &recorded) : NULL;
+		FILE* const tapeFile = kept ? fopen(getenv("X1RUN_RECORD"), "wb") : NULL;
+		if (tapeFile) {
+			fwrite(kept, 1, recorded, tapeFile);
+			fclose(tapeFile);
+		}
+		free(kept);
 		x1InsertTape(NULL);
 		arqTapeClose(tape);
 		x1InsertDisk(0, NULL);

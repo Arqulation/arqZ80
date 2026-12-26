@@ -39,7 +39,7 @@ PC-88 CD-ROM games are `.cue`, `.chd` or `.ccd` ones, and need `cdbios.rom`, or 
 
 The PC-88 has a Sound Board II, with a YM2608, beside its own sound chip; PC-88 Sound Chip in the options takes it out, or builds the YM2608 in as in the later models: six FM channels in stereo, drums and samples, for the games and music disks that look for one. Its drums need `ym2608_adpcm_rom.bin`, which may be in MAME's `ym2608.zip`.
 
-A PC-88 mouse goes in the joystick's socket, and Joystick Socket in the options says which is there. On Auto it's a joystick until a program looks for a mouse. Yours moves it, or the right stick, with R2 and L2 as its left and right buttons then.
+A PC-88 mouse goes in the joystick's socket, and Joystick Socket in the options says which is there. On Auto it's a joystick until a program looks for a mouse. Yours moves it, or the right stick, with R2 and L2 as its left and right buttons then. For the few games that ask for a serial (RS-232C) mouse, one is always there as well: choose it in the game, and leave PC-88 Speed at 4 MHz if it says so.
 
 ## Cheats
 

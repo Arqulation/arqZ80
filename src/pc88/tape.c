@@ -12,7 +12,7 @@
 
 enum { WIDTH_1200 = 0x10, WIDTH_RS232 = 0x20, WIDTH_MOTOR = 8 };
 enum { STATUS_SENDS = 1, STATUS_SENT = 4, STATUS_READY = 2, STATUS_OVERRUN = 0x10 };
-enum { COMMAND_SEND = 1, COMMAND_RECEIVE = 4, COMMAND_FORGIVE = 0x10, COMMAND_RESET = 0x40 };
+enum { COMMAND_SEND = 1, COMMAND_RECEIVE = 4, COMMAND_FORGIVE = 0x10, COMMAND_RTS = 0x20, COMMAND_RESET = 0x40 };
 enum { BYTE_1200 = 44, BYTE_600 = 88, START_CLOCKS = 480, RECORDS_ON = 5 * ARQ_RECORD_HZ };
 
 static bool runs(void) {
@@ -56,16 +56,28 @@ static void nextBlock(void) {
 	D.byte = D.at = 0;
 }
 
+static void receive(uint8_t byte) {
+	D.status |= D.status & STATUS_READY ? STATUS_OVERRUN : STATUS_READY;
+	D.data = byte;
+	pc88SerialAsks(true);
+}
+
+bool pc88SerialMouse(void) {
+	return D.seven && (pc88.m.width & WIDTH_RS232) && (D.command & (COMMAND_RECEIVE | COMMAND_RTS)) == (COMMAND_RECEIVE | COMMAND_RTS);
+}
+
+void pc88SerialHears(uint8_t byte) {
+	receive(byte);
+}
+
 static void hear(uint8_t byte, bool right) {
 	if (D.starting || !(D.command & COMMAND_RECEIVE) || (pc88.m.width & WIDTH_RS232) || !right) {
 		return;
 	}
-	D.status |= D.status & STATUS_READY ? STATUS_OVERRUN : STATUS_READY;
-	D.data = byte;
+	receive(byte);
 	D.heard = 1;
 	D.fromBlock = D.block;
 	D.fromByte = D.byte + 1;
-	pc88SerialAsks(true);
 }
 
 // The tape goes on by one of its clocks
@@ -104,7 +116,8 @@ void pc88TapeTo(uint32_t clock) {
 	}
 	uint32_t const clocks = clock - D.clock;
 	D.clock = clock;
-	if (!runs() && !canRecord()) {
+	bool const mouse = pc88SerialMouse();
+	if (!runs() && !canRecord() && !mouse) {
 		return;
 	}
 	for (D.rest += clocks * ARQ_RECORD_HZ; D.rest >= PC88_HZ; D.rest -= PC88_HZ) {
@@ -113,6 +126,9 @@ void pc88TapeTo(uint32_t clock) {
 		}
 		if (runs()) {
 			tick();
+		}
+		if (mouse) {
+			pc88MouseTick();
 		}
 	}
 	D.rest %= PC88_HZ;
@@ -199,10 +215,12 @@ void pc88SerialWrite(unsigned port, uint8_t value) {
 	}
 	if (D.wantsMode) {
 		D.wantsMode = 0;
+		D.seven = (value & 0x0C) == 8;
 		return;
 	}
 	if (value & COMMAND_RESET) {
 		D.wantsMode = 1;
+		D.seven = 0;
 		value = 0;
 		if ((D.status & STATUS_READY) && runs() && !pc88.tape->blocks[D.block].number && D.byte) {
 			D.byte--;   // (it wasn't read, and such an image has no gap to lose it in)
@@ -214,10 +232,13 @@ void pc88SerialWrite(unsigned port, uint8_t value) {
 		D.status &= (uint8_t) ~STATUS_OVERRUN;
 	}
 	D.command = value;
+	if (pc88SerialMouse()) {
+		pc88MouseListened();
+	}
 }
 
 void pc88SerialReset(void) {
-	D.status = D.command = 0;
+	D.status = D.command = D.seven = 0;
 	D.wantsMode = 1;
 }
 

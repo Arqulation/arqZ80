@@ -11,6 +11,7 @@
 //   PC88RUN_PCM=file     the sound is written there: 48,000 Hz, left and right, 16 bits
 //   PC88RUN_PAD=1        its digits are the number pad's
 //   PC88RUN_MOUSE=n      the mouse moves n right and down a frame, for 60 frames in each 120, and back
+//   PC88RUN_CLICK=n      its left button is pressed for 10 frames in each 120 from frame n on
 //   PC88RUN_AFTER=n      end n frames after a tape has been started and has stopped
 //   PC88RUN_SCRIPT=n     how a tape is started (enum Pc88Script), and not by what's on it
 //   PC88RUN_15=1         a 15 kHz monitor
@@ -190,6 +191,7 @@ int main(int argc, char** argv) {
 			memset(pc88.keys, 0, sizeof(pc88.keys));
 			pc88.stick = 0;
 			pc88.mouseX = pc88.mouseY = number("PC88RUN_MOUSE", 0) * (f % 120 < 60 ? 1 : -1);
+			pc88.mouseButtons = (uint8_t) (getenv("PC88RUN_CLICK") && f >= number("PC88RUN_CLICK", 0) && (f - number("PC88RUN_CLICK", 0)) % 120 < 10);
 			static const uint8_t press[] = { PC88_SPACE, PC88_RETURN, PC88_0 + 1, PC88_F1, PC88_A + 24, PC88_PAD0 + 6 };
 			if (getenv("PC88RUN_KEYS") && f > frames / 2 && f % 40 < 8) {
 				pc88.keys[press[f / 40 % sizeof(press)]] = 1;

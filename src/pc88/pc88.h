@@ -122,7 +122,8 @@ struct Pc88State {
 		uint32_t clock, rest;
 		uint8_t data, status, command, wantsMode;
 		uint8_t heard;       // it has given a byte since the last key was typed
-		uint8_t typing, key, shift, spare;   // typing is where it is in text, from 1
+		uint8_t typing, key, shift;   // typing is where it is in text, from 1
+		uint8_t seven;       // the 8251 is set for bytes of 7 bits
 		uint16_t wait;       // frames until the next key
 		uint16_t stuck;      // frames in which the tape gave nothing while a key waited for it
 		uint16_t starting;   // clocks until the motor has the tape up to its speed
@@ -139,7 +140,10 @@ struct Pc88State {
 		int16_t moveX, moveY;   // still to be told
 		uint8_t x, y, step;  // what's being told, and which half byte of it
 		uint8_t looked, reads;   // which of them the program has seen, and how often it has seen all
-		uint8_t spare[3];
+		// The other kind, on the serial port: the bytes of a report still to go, their clocks, and the buttons last told
+		uint8_t left, wait, report[3], told;
+		uint8_t listened;    // a program has set the port up for it
+		uint8_t spare[2];
 	} mouse;
 	struct Pc88Sound {
 		struct Opn fm;
@@ -265,6 +269,10 @@ void pc88TapeTypes(void);
 void pc88TapeMotor(bool on);
 void pc88TapeAtOnce(void);
 bool pc88TapeCarrier(void);
+bool pc88SerialMouse(void);          // whether the port is set as a mouse needs it
+void pc88SerialHears(uint8_t byte);  // from the RS-232C's side
+void pc88MouseListened(void);
+void pc88MouseTick(void);            // the serial mouse goes on by one of the tape's clocks
 void pc88TapeLoaded(void);
 
 void pc88SoundPower(void);

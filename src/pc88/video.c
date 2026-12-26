@@ -20,6 +20,7 @@ enum { DMA_TEXT = 2, DMA_TEXT_ON = 1 << DMA_TEXT, DMA_STOPS = 0x40, DMA_AGAIN = 
 // A character's style: the first byte its colour (bits 5 to 7) and whether it's of blocks, the second how it's shown
 enum { STYLE_BLOCKS = 0x10, STYLE_COLOUR = 0x08 };
 enum { N80_ONE = 4, N80_GRAPHICS = 8, N80_FOUR = 0x10 };   // the PC-8001mkII's port 31: with N80_FOUR, N80_ONE is for its other colours
+enum { SR_320 = 4, SR_COLOURS = 0x10 };   // and the PC-8001mkIISR's
 enum { STYLE_SECRET = 1, STYLE_BLINKS = 2, STYLE_REVERSE = 4, STYLE_OVER = 0x10, STYLE_UNDER = 0x20, STYLE_MONO_BLOCKS = 0x80 };
 enum { FIXED = 8, BACKGROUND = 16 };   // in a line's dots: the palette's colours, the eight fixed ones, and the one behind
 
@@ -259,8 +260,35 @@ static void drawN80(uint8_t* dots, unsigned y) {
 	}
 }
 
+// The PC-8001mkIISR's three planes: in the palette's colours, one screen of 640 dots or two of 320, one over the other; or all three
+// as one in the text's, also with six for 320
+static void drawSr(uint8_t* dots, unsigned y) {
+	bool const wide = M.control & SR_320;
+	for (unsigned n = 0; n < (wide ? 2u : 1u); n++) {
+		unsigned const screen = wide && !(M.sr & PC88_SR_SECOND) ? 1 - n : n;   // the one that's behind first
+		unsigned const from = wide ? y * 40 + screen * 0x2000 : y * 80;
+		unsigned const hidden = M.control & SR_COLOURS ? (M.layers >> (1 + screen) & 1) * 7u : M.layers >> (1 + screen * 3) & 7;
+		for (unsigned i = 0; i < (wide ? 40u : 80u); i++) {
+			unsigned byte[3];
+			for (unsigned p = 0; p < 3; p++) {
+				byte[p] = hidden >> p & 1 ? 0 : M.graphics[p][from + i];
+			}
+			unsigned const any = byte[0] | byte[1] | byte[2];
+			for (unsigned x = 0; any && x < 8; x++) {
+				if (!(any << x & 0x80)) {
+					continue;
+				}
+				unsigned const at = wide ? i * 16 + x * 2 : i * 8 + x;
+				uint8_t const dot = M.control & SR_COLOURS ? (uint8_t) ((byte[0] << x >> 7 & 1) | (byte[1] << x >> 6 & 2) | (byte[2] << x >> 5 & 4)) : (uint8_t) (FIXED + colourAt(at / 8));
+				dots[at] = dot;
+				dots[at + wide] = dot;
+			}
+		}
+	}
+}
+
 static void drawText(uint8_t* dots, unsigned row, unsigned y) {
-	const uint8_t* const font = &pc88.kanji[0][0x1000];
+	const uint8_t* const font = M.mode == PC88_N80SR && (M.sr & PC88_SR_HIRAGANA) ? pc88.hiragana : &pc88.kanji[0][0x1000];
 	bool const wide = !(M.width & 1);
 	unsigned const fontRow = M.line24 ? y / 2 : y, blocks = M.line24 ? y / 4 : y / 2;
 	for (unsigned i = 0; i < 80 && i < T.columns; i += wide ? 2 : 1) {
@@ -323,20 +351,28 @@ void pc88VideoLine(void) {
 		return;
 	}
 	uint8_t dots[PC88_WIDTH];
-	bool const graphics = M.control & 8, n80 = M.mode == PC88_N80;
+	bool const graphics = M.control & 8, sr = M.mode == PC88_N80SR && (M.sr & PC88_SR_ON), n80 = M.mode >= PC88_N80 && !sr;
 	memset(dots, (n80 || graphics) && (M.control & (n80 ? N80_FOUR | N80_ONE : 0x10)) ? 0 : BACKGROUND, sizeof(dots));
 	if (graphics) {
-		(n80 ? drawN80 : drawGraphics)(dots, y);
+		(sr ? drawSr : n80 ? drawN80 : drawGraphics)(dots, y);
 	}
 	if (T.fetching && (T.status & TEXT_ON) && shown && within < T.height && !(M.layers & 1)) {
+		uint8_t behind[PC88_WIDTH];
+		bool const over = sr && graphics && (M.sr & PC88_SR_OVER);
+		if (over) {
+			memcpy(behind, dots, sizeof(behind));
+		}
 		drawText(dots, row, within);
+		for (unsigned x = 0; over && x < PC88_WIDTH; x++) {
+			dots[x] = behind[x] && behind[x] != BACKGROUND ? behind[x] : dots[x];
+		}
 	}
 	uint16_t colours[BACKGROUND + 1];
 	for (unsigned i = 0; i < 8; i++) {
 		colours[i] = colourOf(M.palette[i][1], M.palette[i][2], M.palette[i][0]);
 		colours[FIXED + i] = colourOf(i & 2 ? 7 : 0, i & 4 ? 7 : 0, i & 1 ? 7 : 0);
 	}
-	unsigned const back = n80 ? M.control >> 5 : M.background >> 4;
+	unsigned const back = n80 || sr ? M.control >> 5 : M.background >> 4;
 	colours[BACKGROUND] = colourOf(back & 2 ? 7 : 0, back & 4 ? 7 : 0, back & 1 ? 7 : 0);
 	if (n80) {   // no palette: black, red, green and the background's, or blue, magenta, cyan and that
 		bool const four = M.control & N80_FOUR;

@@ -26,12 +26,13 @@ enum {
 	PC88_WIDTH = 640, PC88_HEIGHT = 200, PC88_HEIGHT_MOST = 400,
 	PC88_SOUND_MOST = 4096,
 	PC88_CYLINDERS = 42,
-	PC88_ROM_SIZE = 0x8000, PC88_KANJI_SIZE = 0x20000, PC88_SUB_ROM_SIZE = 0x800, PC88_LATER_ROM_SIZE = 0x2000, PC88_CYLINDERS_LATER = 84,
+	PC88_ROM_SIZE = 0x8000, PC88_SR_ROM_SIZE = 0xA000, PC88_FONT_SIZE = 0x800, PC88_KANJI_SIZE = 0x20000, PC88_SUB_ROM_SIZE = 0x800, PC88_LATER_ROM_SIZE = 0x2000, PC88_CYLINDERS_LATER = 84,
 };
 
-// The switch on its front. The last is another computer, the PC-8001mkII, in its N80 mode: it has that one's ROM, one plane of
-// graphics at 8000 and other meanings for port 31, and the rest as in N
-enum Pc88Mode { PC88_V2, PC88_V1H, PC88_V1S, PC88_N, PC88_N80 };
+// The switch on its front. The last two are other computers. The PC-8001mkII in its N80 mode has that one's ROM, one plane of
+// graphics at 8000 and other meanings for port 31, and the rest as in N. The PC-8001mkIISR in its N80SR mode has three planes there
+// and a palette, and port 33 for what a PC-8801 has in port 32. It can leave the mode for the mkII's
+enum Pc88Mode { PC88_V2, PC88_V1H, PC88_V1S, PC88_N, PC88_N80, PC88_N80SR };
 
 // A key: 1 + its row * 8 + its bit
 #define PC88_AT(row, bit) (1 + (row) * 8 + (bit))
@@ -81,6 +82,7 @@ struct Pc88State {
 	uint8_t pending;         // a bit for each level
 	uint8_t threshold, armed, mask;   // ports E4 and E6
 	uint8_t soundLine;       // the YM2203 is asking for one: only when it starts to is it a request
+	uint8_t sr;              // port 33, the PC-8001mkIISR's
 	uint32_t ticks;          // of the 600 Hz clock: T-states times 600
 	// Video
 	uint8_t line24;          // a 24 kHz monitor
@@ -189,7 +191,9 @@ struct Pc88State {
 struct Pc88 {
 	struct Pc88State m;
 	// What isn't the machine's own state
-	uint8_t rom[PC88_ROM_SIZE], extensions[4][0x2000], nRom[PC88_ROM_SIZE], n80Rom[PC88_ROM_SIZE];
+	uint8_t rom[PC88_ROM_SIZE], extensions[4][0x2000], nRom[PC88_ROM_SIZE];
+	uint8_t n80Rom[PC88_ROM_SIZE], srRom[PC88_SR_ROM_SIZE];   // (the PC-8001mkIISR's first is a later one than the mkII's)
+	uint8_t hiragana[PC88_FONT_SIZE];   // its other characters, 8 by 8
 	uint8_t kanji[2][PC88_KANJI_SIZE], subRom[PC88_LATER_ROM_SIZE];   // (the mkIISR's disk unit has 2 KB)
 	bool later;             // the next pc88Power puts in the later models' disk unit, for high density and 80 tracks; subRom is its own
 	struct Upd765Drives drives;
@@ -233,17 +237,19 @@ bool pc88TapeRuns(void);        // it's loading, or being started
 // How a tape is started, by the machine it was recorded for (the two of N are for PC88_N or PC88_N80), and that done after pc88Power
 enum Pc88Script { PC88_SCRIPT_NONE, PC88_SCRIPT_BASIC, PC88_SCRIPT_BASIC_600, PC88_SCRIPT_N_BASIC, PC88_SCRIPT_MONITOR, PC88_SCRIPT_N_MONITOR };
 enum Pc88Script pc88TapeKind(const struct ArqTape* tape);
-bool pc88DiskWantsN(struct ArqDisk* disk);   // it starts in N-BASIC, without looking which BASIC it's in
+int pc88DiskWants(struct ArqDisk* disk);   // PC88_N or PC88_N80SR, when it only starts there and doesn't change to it by itself; or -1
 bool pc88TapeWantsN80(const struct ArqTape* tape);   // it's in N80-BASIC, for PC88_N80
 void pc88StartTape(enum Pc88Script script);
 // A .n80, the PC-8001's memory from 8000 to FF3F with a program in it. After pc88Power in PC88_N
 bool pc88LoadMemory(const uint8_t* file, size_t size);
+bool pc88Is24(unsigned mode, bool line24);   // the monitor there really is: the PC-8001s have a 15 kHz one
 void pc88SetTime(uint32_t seconds);  // since 1 January 1980
 double pc88FramesPerSecond(bool line24);
 // After a save state is put back into m: false when it's another machine's
 bool pc88Loaded(unsigned mode, bool line24);
 
 // Between its parts
+enum { PC88_SR_ON = 0x80, PC88_SR_ALU = 0x40, PC88_SR_HIRAGANA = 0x10, PC88_SR_OVER = 8, PC88_SR_SECOND = 4, PC88_SR_SILENT = 2 };   // port 33
 void pc88SubPower(void);
 void pc88SubReset(void);
 void pc88SubTo(uint32_t clock);

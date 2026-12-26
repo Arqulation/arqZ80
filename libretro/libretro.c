@@ -191,8 +191,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "auto", "Auto" }, { "x1", "X1" }, { "turbo", "X1 turbo" }, { "turboz", "X1 turbo Z" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_pc88_mode", "PC-88 Mode", "Mode",
 		"The switch on the front of the PC-8801mkIISR. V2 is for games of 1985 and after, and V1S or V1H for those made for the PC-8801s before it. Auto starts in V2, "
-		"and again in V1S if the game sets its colours as those did; pick V1S for an older game that still doesn't run. N is for the PC-8001's programs, and N80 for the PC-8001mkII's, with that computer's ROM (n80_2.rom). Applies on Restart.",
-		NULL, "system", { { "auto", "Auto" }, { "v2", "V2" }, { "v1h", "V1H (Fast)" }, { "v1s", "V1S (Standard)" }, { "n", "N" }, { "n80", "N80 (PC-8001mkII)" }, { NULL, NULL } }, "auto" },
+		"and again in V1S if the game sets its colours as those did; pick V1S for an older game that still doesn't run. N is for the PC-8001's programs, and N80 for the PC-8001mkII's, with that computer's ROM (n80_2.rom); N80SR for the PC-8001mkIISR's (n80_3.rom). Applies on Restart.",
+		NULL, "system", { { "auto", "Auto" }, { "v2", "V2" }, { "v1h", "V1H (Fast)" }, { "v1s", "V1S (Standard)" }, { "n", "N" }, { "n80", "N80 (PC-8001mkII)" }, { "n80sr", "N80SR (PC-8001mkIISR)" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_pc88_speed", "PC-88 Speed", "Speed",
 		"The processor's. 8 MHz is as on the models of 1986 and after, for programs that are slow or need one of those: many games run too fast with it. Auto: 8 MHz for a CD-ROM, which is made for it. Applies on Restart.",
 		NULL, "system", { { "auto", "Auto" }, { "4", "4 MHz" }, { "8", "8 MHz" }, { NULL, NULL } }, "auto" },
@@ -372,7 +372,7 @@ static bool pc88Auto;
 static bool start(void);
 // (The PC-8001mkII has a 15 kHz one)
 static bool pc88Tall(void) {
-	return pc88Monitor && model != PC88_N80;
+	return pc88Is24(model, pc88Monitor);
 }
 static bool monitorChanged;      // by a restart in or out of N80: retro_run tells the frontend
 static int buttonKey[KEY_BUTTONS];
@@ -1255,7 +1255,8 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0x112F80A2, { "ipl.bin", NULL } }, { 0x8F9FB213, { "fnt0816.x1", "FNT0816.X1", "xmil/FNT0816.X1", NULL } }, { 0x34818D54, { "ank.fnt", NULL } },
 		{ 0x3E39DE89, { "x1turbo.zip#kanji4.rom", "kanji4.rom", NULL } }, { 0xE710628A, { "x1turbo.zip#kanji2.rom", "kanji2.rom", NULL } }, { 0x8CAE13AE, { "x1turbo.zip#kanji3.rom", "kanji3.rom", NULL } }, { 0x5874F70B, { "x1turbo.zip#kanji1.rom", "kanji1.rom", NULL } },
 		{ 0xA0FC0473, { "n88.rom", "N88.ROM", "quasi88/n88.rom", "pc8801mk2sr.zip#mk2sr_n88.rom", NULL } }, { 0x27E1857D, { "n80.rom", "N80.ROM", "quasi88/n80.rom", "pc8801mk2sr.zip#mk2sr_n80.rom", NULL } },
-		{ 0x03CCE7B6, { "n80_2.rom", "N80_2.ROM", "quasi88/n80_2.rom", "pc8001mk2.zip#n80_2.rom", NULL } },
+		{ 0x03CCE7B6, { "n80_2.rom", "N80_2.ROM", "quasi88/n80_2.rom", "pc8001mk2.zip#n80_2.rom", NULL } }, { 0xDCB71282, { "n80_2sr.rom", "pc8001mk2sr.zip#n80_2sr.rom", NULL } },
+		{ 0xD99EF247, { "n80_3.rom", "N80_3.ROM", "quasi88/n80_3.rom", "pc8001mk2sr.zip#n80_3.rom", NULL } }, { 0xFE7059D5, { "fonthira.rom", "pc8001mk2sr.zip#fonthira.rom", NULL } },
 		{ 0x710A63EC, { "n88_0.rom", "N88_0.ROM", "quasi88/n88_0.rom", "pc8801mk2sr.zip#mk2sr_n88_0.rom", NULL } }, { 0xC0BD2AA6, { "n88_1.rom", "N88_1.ROM", "quasi88/n88_1.rom", "pc8801mk2sr.zip#n88_1.rom", NULL } },
 		{ 0xAF2B6EFA, { "n88_2.rom", "N88_2.ROM", "quasi88/n88_2.rom", "pc8801mk2sr.zip#n88_2.rom", NULL } }, { 0x7713C519, { "n88_3.rom", "N88_3.ROM", "quasi88/n88_3.rom", "pc8801mk2sr.zip#n88_3.rom", NULL } },
 		{ 0x6178BD43, { "n88knj1.rom", "N88KNJ1.ROM", "quasi88/n88knj1.rom", "pc8801mk2sr.zip#kanji1.rom", NULL } }, { 0x154803CC, { "n88knj2.rom", "N88KNJ2.ROM", "quasi88/n88knj2.rom", "pc8801mk2sr.zip#kanji2.rom", NULL } },
@@ -1421,6 +1422,13 @@ static bool openCd(const char* path) {
 	return gameDisc;
 }
 
+static bool findSrRoms(void) {
+	if (!findRom(0xFE7059D5, PC88_FONT_SIZE, pc88.hiragana)) {
+		memcpy(pc88.hiragana, &pc88.kanji[0][0x1000], PC88_FONT_SIZE);
+	}
+	return findRom(0xD99EF247, PC88_SR_ROM_SIZE, pc88.srRom) && (findRom(0xDCB71282, PC88_ROM_SIZE, pc88.n80Rom) || findRom(0x03CCE7B6, PC88_ROM_SIZE, pc88.n80Rom));
+}
+
 static bool findPc88Roms(void) {
 	static const uint32_t extensions[4] = { 0x710A63EC, 0xC0BD2AA6, 0xAF2B6EFA, 0x7713C519 };
 	static const char* const names[] = { "n88.rom", "n88_0.rom", "n88_1.rom", "n88_2.rom", "n88_3.rom", "n88sub.rom", "n88knj1.rom" };
@@ -1455,6 +1463,10 @@ static bool findPc88Roms(void) {
 	}
 	if (model == PC88_N80 && !findRom(0x03CCE7B6, PC88_ROM_SIZE, pc88.n80Rom)) {
 		arqLoadError(environ_cb, log_cb, "arqZ80", "The PC-88's N80 mode needs the PC-8001mkII's ROM in the system folder (n80_2.rom, or MAME's pc8001mk2.zip)");
+		return false;
+	}
+	if (model == PC88_N80SR && !findSrRoms()) {
+		arqLoadError(environ_cb, log_cb, "arqZ80", "The PC-88's N80SR mode needs the PC-8001mkIISR's ROM in the system folder (n80_3.rom, or MAME's pc8001mk2sr.zip)");
 		return false;
 	}
 	return true;
@@ -1887,15 +1899,16 @@ static void setClock(void) {
 static bool start(void) {
 	quiet = 0;
 	if (isPc88) {
-		static const struct OptionChoice modes[] = { { "auto", -1 }, { "v2", PC88_V2 }, { "v1h", PC88_V1H }, { "v1s", PC88_V1S }, { "n", PC88_N }, { "n80", PC88_N80 } };
-		int const mode = optionChoice(environ_cb, "arq_z80_pc88_mode", modes, 6, -1);
+		static const struct OptionChoice modes[] = { { "auto", -1 }, { "v2", PC88_V2 }, { "v1h", PC88_V1H }, { "v1s", PC88_V1S }, { "n", PC88_N }, { "n80", PC88_N80 }, { "n80sr", PC88_N80SR } };
+		int const mode = optionChoice(environ_cb, "arq_z80_pc88_mode", modes, 7, -1);
 		pc88Auto = mode < 0;
 		// (Tapes are from before V2, and say which BASIC they're for)
 		enum Pc88Script const script = gameIsTape ? pc88TapeKind(tapesIn()) : PC88_SCRIPT_NONE;
+		int const disk = gameIsDisk && !gameDisc && mode < 0 ? pc88DiskWants(diskIn) : -1;
 		bool const wantsN = script == PC88_SCRIPT_N_BASIC || script == PC88_SCRIPT_N_MONITOR ||
-			(gameIsDisk && !gameDisc && mode < 0 && pc88DiskWantsN(diskIn) && findRom(0x27E1857D, PC88_ROM_SIZE, pc88.nRom));
+			(disk == PC88_N && findRom(0x27E1857D, PC88_ROM_SIZE, pc88.nRom));
 		bool const mk2 = gameIsTape && mode < 0 && pc88TapeWantsN80(tapesIn()) && findRom(0x03CCE7B6, PC88_ROM_SIZE, pc88.n80Rom);
-		model = (unsigned) (gameIsMemory ? PC88_N : mode >= 0 ? mode : pc88Found >= 0 ? pc88Found : mk2 ? PC88_N80 : wantsN ? PC88_N : gameIsTape ? PC88_V1S : PC88_V2);
+		model = (unsigned) (gameIsMemory ? PC88_N : mode >= 0 ? mode : pc88Found >= 0 ? pc88Found : mk2 ? PC88_N80 : disk == PC88_N80SR && findSrRoms() ? PC88_N80SR : wantsN ? PC88_N : gameIsTape ? PC88_V1S : PC88_V2);
 		if (!findPc88Roms()) {
 			return false;
 		}

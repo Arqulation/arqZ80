@@ -135,6 +135,11 @@ int main(int argc, char** argv) {
 	readFile(argv[1], "n88knj2.rom", pc88.kanji[1], PC88_KANJI_SIZE);
 	readFile(argv[1], "n80.rom", pc88.nRom, sizeof(pc88.nRom));
 	readFile(argv[1], "n80_2.rom", pc88.n80Rom, sizeof(pc88.n80Rom));
+	if (number("PC88RUN_MODE", 0) == PC88_N80SR) {
+		readFile(argv[1], "n80_2sr.rom", pc88.n80Rom, sizeof(pc88.n80Rom));
+	}
+	readFile(argv[1], "n80_3.rom", pc88.srRom, sizeof(pc88.srRom));
+	readFile(argv[1], "fonthira.rom", pc88.hiragana, sizeof(pc88.hiragana));
 	pc88.hasDrums = readFile(argv[1], "ym2608_adpcm_rom.bin", pc88.drums, sizeof(pc88.drums)) == sizeof(pc88.drums);
 	FILE* const pcm = getenv("PC88RUN_PCM") ? fopen(getenv("PC88RUN_PCM"), "wb") : NULL;
 	for (unsigned i = 0; i < 4; i++) {

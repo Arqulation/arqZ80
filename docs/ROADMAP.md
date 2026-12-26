@@ -75,7 +75,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] PC-88: the later models' disk drives, for high-density and 80-track disks
 - [x] PC-88: the PC-8801MC's CD-ROM drive, with its music and faders, and floppy disks beside it
 - [x] PC-88: the PC-8001mkII's N80 mode, and the PC-8001's disks in the N mode by themselves
-- [ ] PC-88: the PC-8001mkIISR's mode, which a few disks and tapes ask for
+- [x] PC-88: the PC-8001mkIISR's N80SR mode, by itself for disks made with its system disk
 - [ ] PC-88: the PC-8801MC's dictionary ROM, and the level meters of its CD player
 
 ## Open questions about the hardware

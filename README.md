@@ -27,7 +27,7 @@ still stops or has odd colours may need V1S picked by hand, and one that says it
 PC-88 tapes are `.t88` and `.cmt` ones. arqZ80 picks V1 or the older N mode by what's on the tape, and types the commands that load and start it; a few tapes want more typed, as their instructions said, for which there's the on-screen keyboard. Tape Loading on Fast plays
 them four times as fast. A `.n80`, a PC-8001 program's memory, starts at once. N-mode tapes and `.n80` files need `n80.rom`.
 
-N80 in PC-88 Mode is a PC-8001mkII, for the disks and tapes in its N80-BASIC. It needs `n80_2.rom`, or MAME's `pc8001mk2.zip`, in the system folder. Auto picks it for a tape that uses that BASIC's own commands; for a disk pick it by hand. The PC-8001's own disks and tapes run in the N mode, which Auto finds too; if a disk of its doesn't start, pick N by hand.
+N80 in PC-88 Mode is a PC-8001mkII, for the disks and tapes in its N80-BASIC. It needs `n80_2.rom`, or MAME's `pc8001mk2.zip`, in the system folder. Auto picks it for a tape that uses that BASIC's own commands; for a disk pick it by hand. N80SR is a PC-8001mkIISR, with `n80_3.rom` and `n80_2sr.rom`, or MAME's `pc8001mk2sr.zip`; Auto picks it for disks made with that computer's system disk. The PC-8001's own disks and tapes run in the N mode, which Auto finds too; if a disk of its doesn't start, pick N by hand.
 
 To save on a PC-88 tape, choose the blank tape in the frontend's disk menu before the game records, and the game's own again after. It's kept in the save folder as `<game>.saved.t88`, which other emulators can read too. Choosing it again winds it back to its start: to load what was saved, and before saving again, which goes over what was there.
 
@@ -73,7 +73,7 @@ They go in the system folder, and are known by their contents, whatever they're 
 | ZX80 | `zx80.rom` |
 | Sharp X1 turbo and turbo Z | `iplrom.x1t`, `fnt0816.x1`, `fnt0808.x1`; for its kanji MAME's `x1turbo.zip`, or `kanji1.rom` to `kanji4.rom` out of it |
 | Sharp X1 | `iplrom.x1`, `fnt0808.x1`; for tapes in BASIC `cz8cb01.2d`, a disk with HuBASIC CZ-8CB01 |
-| NEC PC-8801mkIISR | `n88.rom`, `n88_0.rom` to `n88_3.rom`, `n88sub.rom` (the disk drives'), `n88knj1.rom`; for more kanji `n88knj2.rom`, for the N mode `n80.rom`, and for N80 `n80_2.rom` |
+| NEC PC-8801mkIISR | `n88.rom`, `n88_0.rom` to `n88_3.rom`, `n88sub.rom` (the disk drives'), `n88knj1.rom`; for more kanji `n88knj2.rom`, for the N mode `n80.rom`, for N80 `n80_2.rom`, and for N80SR `n80_3.rom`, `n80_2sr.rom` (`n80_2.rom` does too) and, for its hiragana, `fonthira.rom` |
 | CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge |
 
 ## Controls

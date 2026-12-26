@@ -67,7 +67,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] PC-88: tapes (.t88, .cmt), started by typing what they need, and .n80 programs
 - [x] PC-88: the mouse in the joystick's socket, there by itself once a program looks for it
 - [ ] PC-88: saving to tape, the serial mouse
-- [ ] PC-88: the waits on its memory, which are only roughly right
+- [x] PC-88: the waits on its memory, by mode, by whether the picture is being drawn, and with quick access to the graphics
 - [ ] PC-88: later models' 8 MHz, high-density disks, more memory, Sound Board II and CD-ROM
 
 ## Open questions about the hardware
@@ -102,3 +102,6 @@ under `src/`. Arqulators holds what other emulators can use too.
 - Whether a PC-88's disk controller tells of a drive that becomes ready. Here it doesn't: the disk unit's ROM would then find
   the first drive faulty at every start, and one game stops at a black screen after its opening.
 - Where an X1's deck stops when it searches for a program. Here it's after 4 seconds with nothing on the tape, as MAME's notes say.
+- The PC-88's waits are M88's figures, measured by others: nothing here has been compared with the real computer. In V1S its
+  notes give 42 T-states for each access to the graphics while the picture is drawn, and its table 30 for every access
+  anywhere; here it's 42, for the graphics alone. The time that bringing the text takes from the processor is counted by itself.

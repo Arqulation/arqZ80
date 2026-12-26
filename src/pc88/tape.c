@@ -176,7 +176,7 @@ bool pc88TapeRuns(void) {
 
 // --- Starting it ---
 
-enum { PROMPT_FRAMES = 330, KEY_FRAMES = 10, KEY_HELD = 5, STOPPED_FRAMES = 20, STUCK_FRAMES = 1200 };
+enum { PROMPT_FRAMES = 330, KEY_FRAMES = 10, KEY_HELD = 5, STOPPED_FRAMES = 60, STUCK_FRAMES = 1200 };
 
 // The byte so far into the tape's files, or -1
 static int byteAt(const struct ArqTape* t, uint32_t n) {

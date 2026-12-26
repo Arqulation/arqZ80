@@ -16,12 +16,13 @@ enum { DAY = 86400 };
 enum { LEVEL_SERIAL, LEVEL_BLANK, LEVEL_CLOCK, LEVEL_SOUND = 4 };
 enum { CONTROL_RAM = 2, CONTROL_N = 4 };
 enum { MISC_MAIN = 0x10, MISC_ANALOGUE = 0x20, MISC_ALU = 0x40, MISC_SILENT = 0x80 };
-enum { STROBE_CLOCK_LATCH = 2, STROBE_CLOCK = 4, STROBE_SOCKET = 0x40 };
+enum { STROBE_CLOCK_LATCH = 2, STROBE_CLOCK = 4, STROBE_QUICK = 0x10, STROBE_SOCKET = 0x40 };
 enum { DOTS_15 = 14318181, DOTS_24 = 21052600 };
-enum { FRAME_MOST = PC88_HZ / 25, GRAPHICS_WAIT = 2 };
+enum { FRAME_MOST = PC88_HZ / 25 };
 
 static const uint8_t* reads[64];   // by the KB; NULL for what takes more than looking
 static uint8_t* writes[64];
+static uint8_t waits[64];           // and the T-states that each access takes longer there
 static bool frameOver;
 
 static uint32_t dotRate(void) {
@@ -36,6 +37,22 @@ double pc88FramesPerSecond(bool line24) {
 
 static uint8_t* ramAt(uint16_t address) {
 	return address >= 0xF000 && pc88FastText() && !(M.misc & MISC_MAIN) ? &M.fast[address & 0xFFF] : &M.ram[address];
+}
+
+// How long the CPU waits for its memory: a T-state for each access in V1S and N, as in the first PC-8801, and none in the
+// others. The graphics are shared with the picture, and in V1S wait for it to end unless the program asks for quick access
+static void setWaits(void) {
+	bool const slow = M.mode == PC88_V1S || M.mode == PC88_N, quick = M.strobe & STROBE_QUICK;
+	uint8_t const graphics = slow ? (quick ? (M.blank ? 3 : 4) : M.blank ? 1 : 42) : M.blank ? 1 : 2;
+	memset(waits, slow, sizeof(waits));
+	for (unsigned i = 48; i < 64; i++) {
+		waits[i] = reads[i] ? waits[i] : graphics;
+	}
+	if (!slow && !M.blank && !(M.misc & MISC_MAIN) && pc88TextShared()) {
+		for (unsigned i = 60; i < 64; i++) {
+			waits[i] = reads[i] ? 1 : waits[i];
+		}
+	}
 }
 
 static void mapMemory(void) {
@@ -56,13 +73,13 @@ static void mapMemory(void) {
 	if (!ram && !n) {
 		reads[32] = writes[32] = NULL;   // the window
 	}
+	setWaits();
 }
 
 static uint8_t specialRead(uint16_t address) {
 	if (address < 0xC000) {
 		return *ramAt((uint16_t) ((address & 0x3FF) + (M.window << 8)));
 	}
-	M.clock += GRAPHICS_WAIT;
 	address &= 0x3FFF;
 	if (!(M.misc & MISC_ALU)) {
 		return M.graphics[M.plane][address];
@@ -80,7 +97,6 @@ static void specialWrite(uint16_t address, uint8_t value) {
 		*ramAt((uint16_t) ((address & 0x3FF) + (M.window << 8))) = value;
 		return;
 	}
-	M.clock += GRAPHICS_WAIT;
 	address &= 0x3FFF;
 	if (!(M.misc & MISC_ALU)) {
 		M.graphics[M.plane][address] = value;
@@ -109,11 +125,13 @@ static void specialWrite(uint16_t address, uint8_t value) {
 
 static inline uint8_t memoryRead(uint16_t address) {
 	const uint8_t* const page = reads[address >> 10];
+	M.clock += waits[address >> 10];
 	return page ? page[address & 0x3FF] : specialRead(address);
 }
 
 static inline void memoryWrite(uint16_t address, uint8_t value) {
 	uint8_t* const page = writes[address >> 10];
+	M.clock += waits[address >> 10];
 	if (page) {
 		page[address & 0x3FF] = value;
 	} else {
@@ -253,6 +271,7 @@ static void portOut(uint16_t port, uint8_t value) {
 		}
 		soundTo();
 		M.strobe = value;
+		setWaits();
 		if (rises & STROBE_CLOCK_LATCH) {
 			clockLatch();
 		}
@@ -351,6 +370,7 @@ static void videoTo(void) {
 		M.videoRest = (uint32_t) (time % dotRate());
 		M.videoClock += (uint32_t) (time / dotRate());
 		pc88VideoLine();
+		setWaits();
 	}
 }
 

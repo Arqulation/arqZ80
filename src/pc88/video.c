@@ -22,6 +22,10 @@ enum { STYLE_BLOCKS = 0x10, STYLE_COLOUR = 0x08 };
 enum { STYLE_SECRET = 1, STYLE_BLINKS = 2, STYLE_REVERSE = 4, STYLE_OVER = 0x10, STYLE_UNDER = 0x20, STYLE_MONO_BLOCKS = 0x80 };
 enum { FIXED = 8, BACKGROUND = 16 };   // in a line's dots: the palette's colours, the eight fixed ones, and the one behind
 
+bool pc88TextShared(void) {
+	return pc88FastText() && T.fetching;
+}
+
 bool pc88FastText(void) {
 	return M.mode == PC88_V2 || M.mode == PC88_V1H;
 }

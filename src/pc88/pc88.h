@@ -236,4 +236,5 @@ void pc88TextWrite(unsigned port, uint8_t value);
 uint8_t pc88TextRead(unsigned port);
 void pc88DmaWrite(unsigned port, uint8_t value);
 uint8_t pc88DmaRead(unsigned port);
+bool pc88TextShared(void);      // it's being brought from that RAM
 bool pc88FastText(void);        // the text has RAM of its own

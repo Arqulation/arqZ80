@@ -11,7 +11,7 @@ name or its contents say it's for, and a `.cdt` on the CPC; a folder or a name w
 
 A game on several tapes, or both sides of one, is changed from the frontend's disk menu: put them in a zip or an `.m3u`, or start the file named "Side A", "Part 1" or "Tape 1" with the others beside it.
 
-ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN.
+ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN. The `.tzx` files of a zip play one after another, for a game whose characters are on a tape of their own. Quicksilva's character and sound boards are there for the games that use them.
 
 A Sharp X1's disks are `.d88` and `.2d` ones, started by its own ROM. It has two drives, and many games want a disk in each: the second has the game's second disk by itself, and Second Disk Drive in the options puts another there. A few disks
 only hold programs for Sharp's BASIC, and stop at the ROM's menu with "File mode error". With the X1 turbo's files in the system folder they run on a turbo, as games for it need, and plain X1 games too; Sharp X1 Model in the options chooses. The turbo Z there has 4,096 colours and 64 KB more memory, for the few programs made for it. The turbo also reads and writes high-density `.d88` disks, with a blank one

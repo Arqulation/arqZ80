@@ -51,13 +51,18 @@ struct Zx81State {
 	uint8_t refresh;         // the last refresh address's low byte
 	uint16_t beamY;
 	uint32_t ramSize;
-	struct Ay8910 ay;        // the ZON X-81's
+	struct Ay8910 ay;        // the ZON X-81's, or Quicksilva's
 	int32_t soundClock;
 	struct Resample sound;
 	// The tape: which of its programs, and how much of it has been read
 	uint32_t program, at;
 	uint8_t typing;
 	uint16_t typingFrames, runWait;
+	// Quicksilva's boards: patterns for 128 characters at 8400, and a sound chip at 7FFE. The first is in use from the
+	// first write to it, as nothing else is there; the second once a program selects one of its registers, see soundBoard
+	uint8_t patterned;
+	uint8_t selected;
+	uint8_t patterns[0x400];
 	uint8_t ram[0x4000];
 };
 

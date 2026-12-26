@@ -52,7 +52,8 @@ under `src/`. Arqulators holds what other emulators can use too.
   Pentagon of 1024K start on this one, so a second drive and the later models wait for a program that needs them.
 - [x] ZX81 and ZX80: the picture as the CPU draws it, and tapes loaded at once
 - [ ] ZX81: high resolution through the refresh address and a ZON X-81's sound are in, but no program has tested them yet
-- [ ] ZX81: the character boards and other graphics add-ons, more memory than 16K, and several tapes for a program
+- [x] ZX81: Quicksilva's character and sound boards, and a program's several tapes in one zip
+- [ ] ZX81: other character boards and graphics add-ons, more memory than 16K, and several tapes in a playlist
 - [x] Sharp X1: the machine, its two drives and .d88 and .2d disks
 - [x] Sharp X1: its clock, at the time here when it is switched on
 - [x] Sharp X1: tapes, with the deck's winding and its search for the next program, and those in BASIC started by themselves
@@ -95,6 +96,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - The AY's levels: GI's data sheet gives steps of 3 dB, which this uses. Measured chips are said to differ.
 - `EX (SP),HL`: the shared Z80 writes the low byte first. The order can matter only where the two bytes are delayed
   differently.
+- The clock of the sound chip on Quicksilva's board for the ZX81. Here it's the ZON X-81's, half the CPU's.
 - How long an X1's processor waits for its video memory. x1center's notes only say that it's a few dots. Here it doesn't.
 - How long an X1's drive turns once its motor is let go, which its ROM relies on. Here 1.2 seconds, as MAME has it.
 - How long Western Digital's controllers are busy with a RESTORE at the first track. The data sheet ends it at once, but two

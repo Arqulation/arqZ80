@@ -21,6 +21,10 @@ static inline uint8_t peek(uint32_t address) {
 	return address & 0x4000 ? M.ram[address & ramMask] : zx81.rom[address & romMask];
 }
 
+static inline bool inPatterns(uint16_t address) {
+	return (address & 0xFC00) == 0x8400 && M.model == ZX_81;
+}
+
 // --- The lines and the beam ---
 
 // The counter's horizontal sync, from its start; the beam's place at the picture's top left corner
@@ -91,6 +95,10 @@ static void showCharacter(uint8_t code, uint8_t refresh) {
 	unsigned const i = M.cpu.ir.byte.hi;
 	// The ROM's patterns are found by the character. In the RAM the refresh address is left as the CPU gives it
 	uint8_t bits = i & 0x40 ? peek((unsigned) i << 8 | refresh) : peek((i & 0xFEu) << 8 | (code & 63u) << 3 | M.row);
+	if (M.patterned && !(i & 0x40)) {
+		// (The inverse characters have patterns of their own, and are still inverted)
+		bits = M.patterns[((code & 63u) | (code & 0x80u) >> 1) << 3 | M.row];
+	}
 	bits ^= code & 0x80 ? 0xFF : 0;
 	uint16_t* const line = &zx81.picture[y * ZX81_WIDTH];
 	for (int n = 0; n < 8; n++) {
@@ -195,7 +203,7 @@ static inline uint8_t fetch(uint16_t address) {
 
 static inline uint8_t memoryRead(uint16_t address) {
 	hold(3);
-	return peek(address);
+	return M.patterned && inPatterns(address) ? M.patterns[address & 0x3FF] : peek(address);
 }
 
 uint8_t* zx81RamAt(int bank, uint16_t address) {
@@ -203,10 +211,31 @@ uint8_t* zx81RamAt(int bank, uint16_t address) {
 	return address & 0x4000 ? &M.ram[address & ramMask] : NULL;
 }
 
+// The board's two addresses are also the RAM's last, where BASIC has its stack's end: a push there, or the ROM's own write, isn't meant
+// for it. A program's register number is, and what it writes after
+static void soundBoard(uint16_t address, uint8_t value) {
+	if (M.model != ZX_81 || M.cpu.pc < 0x4000 || address <= M.cpu.sp + 1) {
+		return;
+	}
+	if (address & 1) {
+		M.selected = value < 16;
+		M.ay.address = M.selected ? value : M.ay.address;
+	} else if (M.selected) {
+		soundTo(M.clock);
+		zx81AyStore(&M.ay, M.ay.address, value);
+	}
+}
+
 static inline void memoryWrite(uint16_t address, uint8_t value) {
 	hold(3);
 	if (address & 0x4000) {
 		M.ram[address & ramMask] = value;
+	}
+	if (inPatterns(address)) {
+		M.patterns[address & 0x3FF] = value;
+		M.patterned = 1;
+	} else if (address >= 0x7FFE && address < 0x8000) {
+		soundBoard(address, value);
 	}
 }
 
@@ -379,6 +408,9 @@ void zx81Power(unsigned model, uint32_t ramSize) {
 	sizes();
 	M.event = SYNC_AT;
 	M.soundClock = SLOT;
+	// (A real board has anything in it. The ROM's own leave the text readable for a program that only writes some)
+	memcpy(M.patterns, &zx81.rom[0x1E00], 0x200);
+	memcpy(&M.patterns[0x200], &zx81.rom[0x1E00], 0x200);
 	resampleFilter(&filter, ZX81_HZ / SLOT);
 	z80Power(MOSFET_NMOS);
 	zx81Reset();
@@ -436,6 +468,8 @@ bool zx81Loaded(unsigned model) {
 		M.lineAt = 0;
 	}
 	M.synced &= 1;
+	M.patterned &= 1;
+	M.selected &= 1;
 	M.event = M.lineAt + (M.synced ? ZX81_LINE : SYNC_AT);
 	if (M.syncAt < -4 * ZX81_LINE || M.syncAt > M.event) {
 		M.syncAt = M.lineAt;

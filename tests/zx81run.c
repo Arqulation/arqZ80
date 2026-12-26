@@ -5,7 +5,7 @@
 //   ZX81RUN_FRAMES=n  how long (400)
 //   ZX81RUN_RAM=n     its RAM, in K (16)
 //   ZX81RUN_KEYS=s    keys to press after ZX81RUN_KEY_AT=n frames, one every ZX81RUN_KEY_GAP=n: letters, digits, - for
-//                     NEWLINE, _ for SPACE and anything else for none
+//                     NEWLINE, _ for SPACE and anything else for none; " is SHIFT with P
 //   ZX81RUN_RELOAD=1  a state is saved and loaded after every frame, which must change nothing
 //   ZX81RUN_TEXT=1    the screen's text at the end
 #include "zx81/zx81.h"
@@ -39,6 +39,10 @@ static size_t readFile(const char* path, uint8_t* to, size_t most) {
 }
 
 static void press(char c) {
+	if (c == '"') {
+		zx81Key(ZX81_SHIFT);
+		c = 'P';
+	}
 	static const char rows[8][6] = { " ZXCV", "ASDFG", "QWERT", "12345", "09876", "POIUY", "-LKJH", "_.MNB" };
 	for (unsigned r = 0; r < 8; r++) {
 		const char* const at = strchr(rows[r], toupper((unsigned char) c));

@@ -1543,8 +1543,26 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 		if (hash && !(arqHasExtension(hash + 1, "rom") && pick && !arqHasExtension(pick, "rom"))) {
 			pick = hash + 1;
 		}
-		uint8_t* const data = pick ? fromArchive(archive, pick, size) : NULL;
+		uint8_t* data = pick ? fromArchive(archive, pick, size) : NULL;
 		snprintf(name, room, "%s", pick ? path_basename(pick) : "");
+		// A ZX81's program can be on several tapes, characters before the game: after the first come the rest, as on one
+		bool after = false;
+		for (size_t i = 0; data && list && i < list->size && arqHasExtension(pick, "tzx"); i++) {
+			const char* const file = list->elems[i].data;
+			if (!after || !arqHasExtension(file, "tzx")) {
+				after |= !strcmp(file, pick);
+				continue;
+			}
+			size_t more = 0;
+			uint8_t* const next = fromArchive(archive, file, &more);
+			uint8_t* const both = next ? realloc(data, *size + more) : NULL;
+			if (both) {
+				data = both;
+				memcpy(data + *size, next, more);
+				*size += more;
+			}
+			free(next);
+		}
 		if (list) {
 			string_list_free(list);
 		}

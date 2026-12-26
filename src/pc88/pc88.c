@@ -123,6 +123,11 @@ static void mapMemory(void) {
 		uint8_t* const at = i >= 48 && graphics ? NULL : ramAt((uint16_t) (i << 10));
 		reads[i] = writes[i] = at;
 	}
+	if (M.dictionary & 0x80) {   // (over the graphics too, as M88 has it: only what's written still goes there. MAME has it under them)
+		for (unsigned i = 48; i < 64; i++) {
+			reads[i] = &pc88.dictionary[((M.dictionary & 0x1Fu) << 14) + ((i - 48) << 10)];
+		}
+	}
 	if (!ram && !n) {
 		reads[32] = writes[32] = NULL;   // the window
 	}
@@ -145,6 +150,9 @@ static uint8_t specialRead(uint16_t address) {
 	if (M.mode < PC88_N80) {
 		if (switchAt(address)) {
 			return *switchAt(address);
+		}
+		if (address >= 0xC000 && (M.dictionary & 0x80)) {
+			return pc88.dictionary[((M.dictionary & 0x1Fu) << 14) + (address & 0x3FFF)];
 		}
 		if (address >= 0xC000 && plainRam()) {
 			return *ramAt(address);
@@ -281,7 +289,7 @@ static uint8_t switches(unsigned n) {
 
 static uint8_t keyRow(unsigned row) {
 	uint8_t held = 0;
-	for (unsigned i = 0; row < 12 && i < 8 && !M.deck.typing; i++) {   // (a pad's keys would get into what's typed)
+	for (unsigned i = 0; row < 14 && i < 8 && !M.deck.typing; i++) {   // (a pad's keys would get into what's typed)
 		held |= (uint8_t) ((pc88.keys[PC88_AT(row, i)] != 0) << i);
 	}
 	unsigned const at = M.deck.key ? M.deck.key - 1u : 0xFF;
@@ -424,6 +432,12 @@ static void portOut(uint16_t port, uint8_t value) {
 	case 0xE3:
 		M.cardBank = value;
 		mapMemory();
+		break;
+	case 0xF0: case 0xF1:
+		if (pc88.hasDictionary && M.mode < PC88_N80) {
+			M.dictionary = port & 1 ? (uint8_t) ((M.dictionary & 0x1F) | (value & 1 ? 0 : 0x80)) : (uint8_t) ((M.dictionary & 0x80) | (value & 0x1F));
+			mapMemory();
+		}
 		break;
 	case 0xE4:
 		M.threshold = value & 15;
@@ -608,6 +622,7 @@ void pc88Reset(void) {
 	M.width = 1;
 	M.misc = M.mode == PC88_N80SR ? 0x98 : MISC_SILENT;
 	M.sr = M.mode == PC88_N80SR ? PC88_SR_ON | PC88_SR_SILENT : 0;
+	M.dictionary = 0;
 	M.window = 0x80;
 	M.extension = 0xFF;
 	M.plane = 3;

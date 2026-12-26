@@ -20,6 +20,7 @@
 //   PC88RUN_TYPE=text    typed from frame PC88RUN_FROM (400) on, a key every 8 frames (~ is RETURN)
 //   PC88RUN_KEYS=1       keys and the joystick are pressed for the second half
 //   PC88RUN_EVERY=n      a picture every n frames
+//   PC88RUN_PLAIN=1      no dictionary ROM
 //   PC88RUN_COPIES=1     drives 3 and 4 are drives 1 and 2 again
 //   PC88RUN_CHECK=1      a state is saved and loaded after every frame, which must change nothing
 //   PC88RUN_DUMP=folder  the machine's state at the end is written there
@@ -107,6 +108,12 @@ static void cdLog(const struct Pc88CdState* s, bool failed) {
 }
 
 static void type(char c) {
+	static const uint8_t others[] = { 0, PC88_XFER, PC88_DECIDE, PC88_PC, PC88_WIDE, PC88_XFER, PC88_KANA, PC88_F1 };
+	if (c > 0 && c < 8) {   // the keys with no character: 1 to 7, and 5 is with CTRL
+		pc88.keys[others[(int) c]] = 1;
+		pc88.keys[PC88_CONTROL] = c == 5;
+		return;
+	}
 	if (getenv("PC88RUN_PAD") && c >= '0' && c <= '9') {
 		pc88.keys[PC88_PAD0 + (c - '0')] = 1;
 		return;
@@ -133,6 +140,7 @@ int main(int argc, char** argv) {
 		return 2;
 	}
 	readFile(argv[1], "n88knj2.rom", pc88.kanji[1], PC88_KANJI_SIZE);
+	pc88.hasDictionary = !getenv("PC88RUN_PLAIN") && readFile(argv[1], "n88jisho.rom", pc88.dictionary, sizeof(pc88.dictionary)) == sizeof(pc88.dictionary);
 	readFile(argv[1], "n80.rom", pc88.nRom, sizeof(pc88.nRom));
 	readFile(argv[1], "n80_2.rom", pc88.n80Rom, sizeof(pc88.n80Rom));
 	if (number("PC88RUN_MODE", 0) == PC88_N80SR) {

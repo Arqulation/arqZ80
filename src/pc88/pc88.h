@@ -26,7 +26,7 @@ enum {
 	PC88_WIDTH = 640, PC88_HEIGHT = 200, PC88_HEIGHT_MOST = 400,
 	PC88_SOUND_MOST = 4096,
 	PC88_CYLINDERS = 42,
-	PC88_ROM_SIZE = 0x8000, PC88_SR_ROM_SIZE = 0xA000, PC88_FONT_SIZE = 0x800, PC88_KANJI_SIZE = 0x20000, PC88_SUB_ROM_SIZE = 0x800, PC88_LATER_ROM_SIZE = 0x2000, PC88_CYLINDERS_LATER = 84,
+	PC88_ROM_SIZE = 0x8000, PC88_SR_ROM_SIZE = 0xA000, PC88_FONT_SIZE = 0x800, PC88_DICTIONARY_SIZE = 0x80000, PC88_KANJI_SIZE = 0x20000, PC88_SUB_ROM_SIZE = 0x800, PC88_LATER_ROM_SIZE = 0x2000, PC88_CYLINDERS_LATER = 84,
 };
 
 // The switch on its front. The last two are other computers. The PC-8001mkII in its N80 mode has that one's ROM, one plane of
@@ -44,7 +44,9 @@ enum Pc88Key {
 	PC88_STOP, PC88_F1, PC88_F5 = PC88_F1 + 4, PC88_SPACE, PC88_ESC,
 	PC88_TAB, PC88_DOWN, PC88_LEFT, PC88_HELP, PC88_COPY, PC88_PAD_MINUS, PC88_PAD_DIVIDE, PC88_CAPS,
 	PC88_ROLL_UP, PC88_ROLL_DOWN,
-	PC88_KEYS = PC88_AT(12, 0),
+	// Only on the keyboards from the FH on
+	PC88_XFER = PC88_AT(13, 0), PC88_DECIDE, PC88_PC, PC88_WIDE,
+	PC88_KEYS = PC88_AT(14, 0),
 };
 
 // The joystick, active high here
@@ -83,6 +85,7 @@ struct Pc88State {
 	uint8_t threshold, armed, mask;   // ports E4 and E6
 	uint8_t soundLine;       // the YM2203 is asking for one: only when it starts to is it a request
 	uint8_t sr;              // port 33, the PC-8001mkIISR's
+	uint8_t dictionary;      // ports F0 and F1: which 16 KB of the dictionary, and 80 when it's there to read at C000
 	uint32_t ticks;          // of the 600 Hz clock: T-states times 600
 	// Video
 	uint8_t line24;          // a 24 kHz monitor
@@ -194,6 +197,8 @@ struct Pc88 {
 	uint8_t rom[PC88_ROM_SIZE], extensions[4][0x2000], nRom[PC88_ROM_SIZE];
 	uint8_t n80Rom[PC88_ROM_SIZE], srRom[PC88_SR_ROM_SIZE];   // (the PC-8001mkIISR's first is a later one than the mkII's)
 	uint8_t hiragana[PC88_FONT_SIZE];   // its other characters, 8 by 8
+	uint8_t dictionary[PC88_DICTIONARY_SIZE];   // the PC-8801MA's and later ones', for typing in Japanese
+	bool hasDictionary;
 	uint8_t kanji[2][PC88_KANJI_SIZE], subRom[PC88_LATER_ROM_SIZE];   // (the mkIISR's disk unit has 2 KB)
 	bool later;             // the next pc88Power puts in the later models' disk unit, for high density and 80 tracks; subRom is its own
 	struct Upd765Drives drives;

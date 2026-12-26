@@ -29,6 +29,8 @@ them four times as fast. A `.n80`, a PC-8001 program's memory, starts at once. N
 
 N80 in PC-88 Mode is a PC-8001mkII, for the disks and tapes in its N80-BASIC. It needs `n80_2.rom`, or MAME's `pc8001mk2.zip`, in the system folder. Auto picks it for a tape that uses that BASIC's own commands; for a disk pick it by hand. N80SR is a PC-8001mkIISR, with `n80_3.rom` and `n80_2sr.rom`, or MAME's `pc8001mk2sr.zip`; Auto picks it for disks made with that computer's system disk. The PC-8001's own disks and tapes run in the N mode, which Auto finds too; if a disk of its doesn't start, pick N by hand.
 
+The later PC-8801s could type in Japanese, with a dictionary in ROM (`n88jisho.rom`). Their Japanese BASIC wants PC-88 Memory Card at 128 KB or more. The keys for it are F6 (convert), F7 (decide), F8 (full width, which turns it on) and F9 (PC), and on the on-screen keyboard's second page.
+
 To save on a PC-88 tape, choose the blank tape in the frontend's disk menu before the game records, and the game's own again after. It's kept in the save folder as `<game>.saved.t88`, which other emulators can read too. Choosing it again winds it back to its start: to load what was saved, and before saving again, which goes over what was there.
 
 The PC-88 runs at 4 MHz. PC-88 Speed in the options makes it 8 MHz, as on the models of 1986 and after: some late programs need it or are smoother with it, and many older games run too fast or don't start.
@@ -73,7 +75,7 @@ They go in the system folder, and are known by their contents, whatever they're 
 | ZX80 | `zx80.rom` |
 | Sharp X1 turbo and turbo Z | `iplrom.x1t`, `fnt0816.x1`, `fnt0808.x1`; for its kanji MAME's `x1turbo.zip`, or `kanji1.rom` to `kanji4.rom` out of it |
 | Sharp X1 | `iplrom.x1`, `fnt0808.x1`; for tapes in BASIC `cz8cb01.2d`, a disk with HuBASIC CZ-8CB01 |
-| NEC PC-8801mkIISR | `n88.rom`, `n88_0.rom` to `n88_3.rom`, `n88sub.rom` (the disk drives'), `n88knj1.rom`; for more kanji `n88knj2.rom`, for the N mode `n80.rom`, for N80 `n80_2.rom`, and for N80SR `n80_3.rom`, `n80_2sr.rom` (`n80_2.rom` does too) and, for its hiragana, `fonthira.rom` |
+| NEC PC-8801mkIISR | `n88.rom`, `n88_0.rom` to `n88_3.rom`, `n88sub.rom` (the disk drives'), `n88knj1.rom`; for more kanji `n88knj2.rom`, for the dictionary of the later models' Japanese BASIC `n88jisho.rom`, for the N mode `n80.rom`, for N80 `n80_2.rom`, and for N80SR `n80_3.rom`, `n80_2sr.rom` (`n80_2.rom` does too) and, for its hiragana, `fonthira.rom` |
 | CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge |
 
 ## Controls

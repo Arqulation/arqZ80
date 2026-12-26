@@ -690,6 +690,7 @@ static const struct OskKey pc88PadKeys[] = {
 	K("{", 2, 12, 2, PC88_LEFT), K("~", 2, 14, 2, PC88_DOWN), K("}", 2, 16, 2, PC88_RIGHT), K("0", 3, 0, 4, PC88_PAD0), K(".", 3, 4, 2, PC88_PAD_DOT),
 	K("RETURN", 3, 6, 4, PC88_RETURN), K("HOME", 3, 12, 3, PC88_HOME), K("STOP", 3, 15, 4, PC88_STOP),
 	K("HELP", 4, 12, 3, PC88_HELP), K("COPY", 4, 15, 4, PC88_COPY), K("ROLL^", 4, 0, 5, PC88_ROLL_UP), K("ROLL~", 4, 5, 5, PC88_ROLL_DOWN),
+	K("CONVERT", 5, 0, 5, PC88_XFER), K("DECIDE", 5, 5, 5, PC88_DECIDE), K("WIDE", 5, 12, 4, PC88_WIDE), K("PC", 5, 16, 3, PC88_PC),
 };
 static const struct OskPage pc88Page = { "KEYBOARD", pc88Keys, sizeof(pc88Keys) / sizeof(*pc88Keys) };
 static const struct OskPage pc88PadPage = { "NUMBERS", pc88PadKeys, sizeof(pc88PadKeys) / sizeof(*pc88PadKeys) };
@@ -861,6 +862,7 @@ static const struct KeysHeld pc88HeldKeys[] = {
 	{ RETROK_KP3, PC88_PAD0 + 3, -1 }, { RETROK_KP4, PC88_PAD0 + 4, -1 }, { RETROK_KP5, PC88_PAD0 + 5, -1 }, { RETROK_KP6, PC88_PAD0 + 6, -1 },
 	{ RETROK_KP7, PC88_PAD0 + 7, -1 }, { RETROK_KP8, PC88_PAD0 + 8, -1 }, { RETROK_KP9, PC88_PAD0 + 9, -1 }, { RETROK_F1, PC88_F1 + 0, -1 },
 	{ RETROK_F2, PC88_F1 + 1, -1 }, { RETROK_F3, PC88_F1 + 2, -1 }, { RETROK_F4, PC88_F1 + 3, -1 }, { RETROK_F5, PC88_F1 + 4, -1 },
+	{ RETROK_F6, PC88_XFER, -1 }, { RETROK_F7, PC88_DECIDE, -1 }, { RETROK_F8, PC88_WIDE, -1 }, { RETROK_F9, PC88_PC, -1 },
 	{ RETROK_UNKNOWN, 0, 0 },
 };
 
@@ -1240,7 +1242,7 @@ static uint8_t* systemFile(const char* name, size_t* size) {
 static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 	static const struct {
 		uint32_t crc;
-		const char* names[5];
+		const char* names[6];
 	} known[] = {
 		{ 0xDDEE531F, { "48.rom", "zx48.rom", "spectrum.rom", NULL } }, { 0xE76799D2, { "128-0.rom", "zx128_0.rom", NULL } },
 		{ 0xB96A36BE, { "128-1.rom", "zx128_1.rom", NULL } }, { 0x5D2E8C66, { "plus2-0.rom", "zxp2_0.rom", NULL } },
@@ -1261,6 +1263,7 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0xAF2B6EFA, { "n88_2.rom", "N88_2.ROM", "quasi88/n88_2.rom", "pc8801mk2sr.zip#n88_2.rom", NULL } }, { 0x7713C519, { "n88_3.rom", "N88_3.ROM", "quasi88/n88_3.rom", "pc8801mk2sr.zip#n88_3.rom", NULL } },
 		{ 0x6178BD43, { "n88knj1.rom", "N88KNJ1.ROM", "quasi88/n88knj1.rom", "pc8801mk2sr.zip#kanji1.rom", NULL } }, { 0x154803CC, { "n88knj2.rom", "N88KNJ2.ROM", "quasi88/n88knj2.rom", "pc8801mk2sr.zip#kanji2.rom", NULL } },
 		{ 0x2158D307, { "n88sub.rom", "N88SUB.ROM", "quasi88/n88sub.rom", "disk.rom", NULL } },
+		{ 0xBD6EB062, { "n88jisho.rom", "N88JISHO.ROM", "jisyo.rom", "quasi88/n88jisho.rom", "pc8801mc.zip#mc_jisyo.rom", NULL } },
 		{ 0x5C230221, { "cdbios.rom", "CDBIOS.ROM", "quasi88/cdbios.rom", "pc8801mc.zip#cdbios.rom", NULL } },
 		{ 0x23C9E0D8, { "ym2608_adpcm_rom.bin", "ym2608.zip#ym2608_adpcm_rom.bin", "pc8801_23.zip#ym2608_adpcm_rom.bin", NULL } },
 		{ 0xA222ECF0, { "ma_disk.rom", "pc80s31k.zip#ma_disk.rom", "mame/bios/pc80s31k.zip#ma_disk.rom", NULL } }, { 0x2447516B, { "m2mr_disk.rom", "pc80s31k.zip#m2mr_disk.rom", "mame/bios/pc80s31k.zip#m2mr_disk.rom", NULL } },
@@ -1452,6 +1455,7 @@ static bool findPc88Roms(void) {
 	}
 	memset(pc88.kanji[1], 0xFF, sizeof(pc88.kanji[1]));
 	findRom(0x154803CC, PC88_KANJI_SIZE, pc88.kanji[1]);
+	pc88.hasDictionary = findRom(0xBD6EB062, PC88_DICTIONARY_SIZE, pc88.dictionary);
 	pc88.hasDrums = pc88Board != PC88_BOARD_NONE && findRom(0x23C9E0D8, OPNA_DRUMS, pc88.drums);
 	if (gameDisc && !findRom(0x5C230221, PC88_CD_ROM_SIZE, pc88.cd.bios)) {
 		arqLoadError(environ_cb, log_cb, "arqZ80", "The PC-88's CD-ROM drive needs its ROM in the system folder (cdbios.rom, or MAME's pc8801mc.zip)");

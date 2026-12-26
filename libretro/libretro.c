@@ -195,7 +195,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_pc88_sound", "PC-88 Sound Chip", "Sound Chip",
 		"The YM2203 of the PC-8801mkIISR has three FM channels. The YM2608 of the models of 1986 and after has six, in stereo, with drums and samples; a Sound Board II is "
 		"the same one on a card, beside the YM2203. Few games look for either in both places. The drums need the chip's own ROM, ym2608_adpcm_rom.bin. Applies when a game is loaded.",
-		NULL, "system", { { "ym2203", "YM2203" }, { "ym2608", "YM2608 Built In" }, { "card", "YM2203 and Sound Board II" }, { NULL, NULL } }, "ym2203" },
+		NULL, "system", { { "ym2203", "YM2203" }, { "ym2608", "YM2608 Built In" }, { "card", "YM2203 and Sound Board II" }, { NULL, NULL } }, "card" },
 	{ "arq_z80_pc88_monitor", "PC-88 Monitor", "Monitor",
 		"The 24 kHz one shows 400 lines, and the 15 kHz one 200. Each has its own refresh rate, 55 or 62 Hz. Applies when a game is loaded.",
 		NULL, "system", { { "24", "24 kHz" }, { "15", "15 kHz" }, { NULL, NULL } }, "24" },
@@ -274,6 +274,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	PC88_KEY_OPTION("r2", "R2", "F2"),
 	PC88_KEY_OPTION("l3", "L3", "1"),
 	PC88_KEY_OPTION("r3", "R3", "2"),
+	{ "arq_z80_pc88_drives", "PC-88 Disk Drives", "Disk Drives",
+		"2D: the PC-8801mkIISR's. 2HD: the later models', which read high-density and 80-track disks too, and need their own ROM. Auto: 2HD for a game on a high-density disk. "
+		"Applies when a game is loaded.",
+		NULL, "media", { { "auto", "Auto" }, { "2d", "2D" }, { "2hd", "2HD" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_pc88_drive2", "Second Disk Drive", NULL,
 		"The disk in the PC-88's second drive. Auto: the game's second disk, while that isn't in the first drive. Change the first drive's "
 		"disk in the frontend's disk control.",
@@ -355,6 +359,7 @@ static unsigned borderShown = 32;  // of its 48 pixels at each side, and three q
 static int joystick[2], zx81Stick, pc88Stick;
 static bool pc88Monitor = true;  // the 24 kHz one
 static enum Pc88Board pc88Board;
+static bool pc88Later;          // its disk drives are the later models'
 static int pc88Found = -1;       // the mode that Auto has found the game needs
 static bool pc88Auto;
 static bool start(void);
@@ -1233,6 +1238,7 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0x6178BD43, { "n88knj1.rom", "N88KNJ1.ROM", "quasi88/n88knj1.rom", "pc8801mk2sr.zip#kanji1.rom", NULL } }, { 0x154803CC, { "n88knj2.rom", "N88KNJ2.ROM", "quasi88/n88knj2.rom", "pc8801mk2sr.zip#kanji2.rom", NULL } },
 		{ 0x2158D307, { "n88sub.rom", "N88SUB.ROM", "quasi88/n88sub.rom", "disk.rom", NULL } },
 		{ 0x23C9E0D8, { "ym2608_adpcm_rom.bin", "ym2608.zip#ym2608_adpcm_rom.bin", "pc8801_23.zip#ym2608_adpcm_rom.bin", NULL } },
+		{ 0xA222ECF0, { "ma_disk.rom", "pc80s31k.zip#ma_disk.rom", "mame/bios/pc80s31k.zip#ma_disk.rom", NULL } }, { 0x2447516B, { "m2mr_disk.rom", "pc80s31k.zip#m2mr_disk.rom", "mame/bios/pc80s31k.zip#m2mr_disk.rom", NULL } },
 	};
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
 		for (int n = 0; known[i].crc == wanted && known[i].names[n]; n++) {
@@ -1375,10 +1381,15 @@ static bool findPc88Roms(void) {
 			found++;
 		}
 		found += found == 5 && findRom(0x2158D307, PC88_SUB_ROM_SIZE, pc88.subRom);
+		pc88.later = found == 6 && pc88Later && (findRom(0xA222ECF0, PC88_LATER_ROM_SIZE, pc88.subRom) || findRom(0x2447516B, PC88_LATER_ROM_SIZE, pc88.subRom));
 		found += found == 6 && findRom(0x6178BD43, PC88_KANJI_SIZE, pc88.kanji[0]);
 	}
 	if (found < sizeof(names) / sizeof(*names)) {
 		arqLoadError(environ_cb, log_cb, "arqZ80", "The PC-88 needs the ROMs of a PC-8801mkIISR in the system folder (%s)", names[found]);
+		return false;
+	}
+	if (pc88Later && !pc88.later) {
+		arqLoadError(environ_cb, log_cb, "arqZ80", "The PC-88's high-density drives need their ROM in the system folder (ma_disk.rom, or MAME's pc80s31k.zip)");
 		return false;
 	}
 	memset(pc88.kanji[1], 0xFF, sizeof(pc88.kanji[1]));
@@ -1622,11 +1633,23 @@ static bool openX1Disks(const struct retro_game_info* game) {
 	return good;
 }
 
-static bool openPc88Disks(const struct retro_game_info* game) {
-	uint8_t* const blank = blankD88(false);
+static struct ArqDisk* openPc88Disk(const uint8_t* data, size_t size, const char* name) {
+	(void) name;
+	return arqDiskOpenHigh(data, size);
+}
+
+static size_t pc88ChangesMost(const struct ArqDisk* disk, unsigned cylinders, unsigned heads) {
+	return arqDiskChangesMost(disk, pc88Later ? PC88_CYLINDERS_LATER : cylinders, heads);
+}
+
+static bool openPc88DisksWith(const struct retro_game_info* game) {
+	static const struct DisksKind kind = {
+		openPc88Disk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, pc88ChangesMost, arqDiskChangesSave, arqDiskChangesLoad,
+	};
+	uint8_t* const blank = blankD88(pc88Later);
 	struct DisksGame const how = {
-		.extensions = "d88", .cylinders = PC88_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = blank ? LOW_BLANK : 0,
-		.more = 1, .insertMore = pc88InsertDisk,
+		.extensions = "d88", .cylinders = PC88_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = !blank ? 0 : pc88Later ? HIGH_BLANK : LOW_BLANK,
+		.kind = &kind, .more = 1, .insertMore = pc88InsertDisk,
 	};
 	isCpc = isBeta = isX1 = false;
 	isPc88 = true;  // (which insertDisk goes by)
@@ -1636,6 +1659,20 @@ static bool openPc88Disks(const struct retro_game_info* game) {
 		readDrive2();
 	}
 	return isPc88;
+}
+
+static bool openPc88Disks(const struct retro_game_info* game) {
+	static const struct OptionChoice drives[] = { { "auto", -1 }, { "2d", 0 }, { "2hd", 1 } };
+	int const which = optionChoice(environ_cb, "arq_z80_pc88_drives", drives, 3, -1);
+	pc88Later = which == 1;
+	bool const good = openPc88DisksWith(game);
+	if (good && which < 0 && pc88.drives.disk[0] && arqDiskHigh(pc88.drives.disk[0])) {
+		// Again, for the later drives
+		pc88Later = true;
+		disksForget();
+		return openPc88DisksWith(game);
+	}
+	return good;
 }
 
 // The X1 and the PC-88 share .d88 images
@@ -1859,7 +1896,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 	pc88Found = -1;
 	pc88Monitor = !optionIs(environ_cb, "arq_z80_pc88_monitor", "15");
 	static const struct OptionChoice boards[] = { { "ym2203", PC88_BOARD_NONE }, { "ym2608", PC88_BOARD_INSIDE }, { "card", PC88_BOARD_CARD } };
-	pc88Board = (enum Pc88Board) optionChoice(environ_cb, "arq_z80_pc88_sound", boards, 3, PC88_BOARD_NONE);
+	pc88Board = (enum Pc88Board) optionChoice(environ_cb, "arq_z80_pc88_sound", boards, 3, PC88_BOARD_CARD);
+	pc88Later = false;
 	pc88.drives = (struct Upd765Drives) { .heads = { 2, 2 }, .cylinders = PC88_CYLINDERS, .clock = 4000000 };
 	for (unsigned i = 0; i < 8; i++) {
 		x1.palette[i] = (uint16_t) ((i & 2 ? 0xF800 : 0) | (i & 4 ? 0x07E0 : 0) | (i & 1 ? 0x001F : 0));

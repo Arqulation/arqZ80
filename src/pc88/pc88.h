@@ -23,7 +23,7 @@ enum {
 	PC88_WIDTH = 640, PC88_HEIGHT = 200, PC88_HEIGHT_MOST = 400,
 	PC88_SOUND_MOST = 4096,
 	PC88_CYLINDERS = 42,
-	PC88_ROM_SIZE = 0x8000, PC88_KANJI_SIZE = 0x20000, PC88_SUB_ROM_SIZE = 0x800,
+	PC88_ROM_SIZE = 0x8000, PC88_KANJI_SIZE = 0x20000, PC88_SUB_ROM_SIZE = 0x800, PC88_LATER_ROM_SIZE = 0x2000, PC88_CYLINDERS_LATER = 84,
 };
 
 // The switch on its front
@@ -146,7 +146,10 @@ struct Pc88State {
 		uint32_t clock;
 		uint32_t diskClock, diskRest;
 		struct Pc88Port port;
-		uint8_t motor, spare[3];
+		uint8_t motor;
+		uint8_t later;           // the disk unit of the later models
+		uint8_t density;         // port F4 (sub.c)
+		uint8_t spare;
 		struct Upd765 disk;
 		uint8_t ram[0x4000];
 	} sub;
@@ -171,7 +174,8 @@ struct Pc88 {
 	struct Pc88State m;
 	// What isn't the machine's own state
 	uint8_t rom[PC88_ROM_SIZE], extensions[4][0x2000], nRom[PC88_ROM_SIZE];
-	uint8_t kanji[2][PC88_KANJI_SIZE], subRom[PC88_SUB_ROM_SIZE];
+	uint8_t kanji[2][PC88_KANJI_SIZE], subRom[PC88_LATER_ROM_SIZE];   // (the mkIISR's disk unit has 2 KB)
+	bool later;             // the next pc88Power puts in the later models' disk unit, for high density and 80 tracks; subRom is its own
 	struct Upd765Drives drives;
 	const struct ArqTape* tape;
 	uint8_t keys[PC88_KEYS];  // 1 held
@@ -179,6 +183,7 @@ struct Pc88 {
 	uint8_t socket;
 	uint8_t drums[OPNA_DRUMS];   // the YM2608's own ROM
 	bool hasDrums;
+	bool apart[2];          // a disk's image is an 80-track drive's of one with 40
 	uint8_t mouseButtons;    // 1 the left one, 2 the right
 	int mouseX, mouseY;      // how far it moves in this frame, right and down
 	uint8_t muted;           // bits 0 to 2 the PSG's channels, 3 the FM and the YM2608's drums and samples
@@ -218,6 +223,8 @@ void pc88SubReset(void);
 void pc88SubTo(uint32_t clock);
 void pc88SubFrame(uint32_t clocks);
 void pc88SubLoaded(void);
+void pc88SubDrives(void);                // after a disk is changed
+
 void pc88PortWrite(struct Pc88Port* p, unsigned n, uint8_t value);
 uint8_t pc88PortRead(const struct Pc88Port* p, const struct Pc88Port* other, unsigned n);
 

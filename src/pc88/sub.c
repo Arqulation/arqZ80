@@ -49,13 +49,43 @@ static void diskTo(uint32_t clock) {
 }
 
 static inline uint8_t memoryRead(uint16_t address) {
-	return address < 0x2000 ? (address < PC88_SUB_ROM_SIZE ? pc88.subRom[address] : 0xFF) : address >= 0x4000 && address < 0x8000 ? S.ram[address & 0x3FFF] : 0xFF;
+	return address < 0x2000 ? (address < PC88_SUB_ROM_SIZE || S.later ? pc88.subRom[address] : 0xFF) : address >= 0x4000 && address < 0x8000 ? S.ram[address & 0x3FFF] : 0xFF;
 }
 
 static inline void memoryWrite(uint16_t address, uint8_t value) {
 	if (address >= 0x4000 && address < 0x8000) {
 		S.ram[address & 0x3FFF] = value;
 	}
+}
+
+// The later unit's port F4: bits 0 and 1 have a drive turn 360 times a minute and not 300, bits 2 and 3 have its head go one of its 80
+// tracks for each step and not two, bit 5 is the data's rate. Its ROM finds out what a disk is with them: it tries to read an ID in
+// each way. Here the rate alone decides on the speed too, as nothing sets one without the other but on the way from one to the other.
+enum { DENSITY_FINE = 0x04, DENSITY_HIGH = 0x20 };
+
+void pc88SubDrives(void) {
+	for (unsigned n = 0; n < 2; n++) {
+		struct ArqDisk* const disk = pc88.drives.disk[n];
+		bool const fine = S.density & DENSITY_FINE << n, eighty = disk && (pc88.apart[n] || (S.later && (arqDiskHigh(disk) || arqDiskCylinders(disk) > PC88_CYLINDERS)));
+		pc88.drives.apart[n] = eighty && !fine ? 2 : 1;
+		pc88.drives.between[n] = !eighty && fine ? 2 : 1;
+	}
+	pc88.drives.cylinders = S.later ? PC88_CYLINDERS_LATER : PC88_CYLINDERS;
+	upd765Density(&S.disk, S.density & DENSITY_HIGH);
+}
+
+static void density(uint8_t value) {
+	for (unsigned n = 0; n < 2; n++) {
+		if ((S.density ^ value) & DENSITY_FINE << n) {
+			// (the head stays where it is)
+			struct Upd765Drive* const drive = &S.disk.drives[n];
+			drive->cylinder = (uint8_t) (value & DENSITY_FINE << n ? drive->cylinder * 2 : drive->cylinder / 2);
+			drive->cylinder = drive->cylinder < PC88_CYLINDERS_LATER ? drive->cylinder : PC88_CYLINDERS_LATER - 1;
+		}
+	}
+	S.density = value;
+	pc88SubDrives();
+	upd765Changed(&S.disk, &pc88.drives);
 }
 
 static uint8_t portIn(uint16_t port) {
@@ -75,6 +105,12 @@ static uint8_t portIn(uint16_t port) {
 static void portOut(uint16_t port, uint8_t value) {
 	port &= 0xFF;
 	switch (port) {
+	case 0xF4:
+		if (S.later) {
+			diskTo(S.clock);
+			density(value);
+		}
+		break;
 	case 0xF8:
 		diskTo(S.clock);
 		S.motor = value;
@@ -128,10 +164,12 @@ void pc88SubReset(void) {
 	S.motor = 0;
 	upd765Reset(&S.disk);
 	upd765Motor(&S.disk, false);
+	density(0);
 }
 
 void pc88SubPower(void) {
 	z80Power(MOSFET_NMOS);
+	S.later = pc88.later;
 	pc88SubReset();
 }
 
@@ -147,5 +185,6 @@ void pc88SubLoaded(void) {
 	S.clock = S.clock > 64 ? 0 : S.clock;
 	S.diskClock = S.clock;
 	S.diskRest %= 1248;
+	pc88SubDrives();
 	upd765Loaded(&S.disk, &pc88.drives);
 }

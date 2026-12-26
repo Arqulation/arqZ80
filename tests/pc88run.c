@@ -5,6 +5,7 @@
 //   PC88RUN_FRAMES=n     how long each runs (1800)
 //   PC88RUN_MODE=n       V2 (0), V1H (1), V1S (2) or N (3)
 //   PC88RUN_FAST=1       the CPU runs at 8 MHz
+//   PC88RUN_LATER=1      the later models' disk unit, with ma_disk.rom
 //   PC88RUN_BOARD=n      a YM2608 in the YM2203's place (1), or a Sound Board II (2)
 //   PC88RUN_PCM=file     the sound is written there: 48,000 Hz, left and right, 16 bits
 //   PC88RUN_PAD=1        its digits are the number pad's
@@ -109,7 +110,7 @@ static void type(char c) {
 
 int main(int argc, char** argv) {
 	if (argc < 4 || readFile(argv[1], "n88.rom", pc88.rom, sizeof(pc88.rom)) != sizeof(pc88.rom) ||
-		readFile(argv[1], "n88sub.rom", pc88.subRom, sizeof(pc88.subRom)) != sizeof(pc88.subRom) ||
+		readFile(argv[1], "n88sub.rom", pc88.subRom, PC88_SUB_ROM_SIZE) != PC88_SUB_ROM_SIZE ||
 		readFile(argv[1], "n88knj1.rom", pc88.kanji[0], PC88_KANJI_SIZE) != PC88_KANJI_SIZE) {
 		fprintf(stderr, "pc88run <ROMs> <pictures> <disk>...\n");
 		return 2;
@@ -123,6 +124,7 @@ int main(int argc, char** argv) {
 		snprintf(name, sizeof(name), "n88_%u.rom", i);
 		readFile(argv[1], name, pc88.extensions[i], 0x2000);
 	}
+	pc88.later = getenv("PC88RUN_LATER") && readFile(argv[1], "ma_disk.rom", pc88.subRom, PC88_LATER_ROM_SIZE) == PC88_LATER_ROM_SIZE;
 	unsigned const asked = (unsigned) number("PC88RUN_MODE", PC88_V2);
 	bool const line24 = !getenv("PC88RUN_15");
 	int const frames = number("PC88RUN_FRAMES", 1800), every = number("PC88RUN_EVERY", 0), typing = number("PC88RUN_FROM", 400);

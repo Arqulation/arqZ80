@@ -457,7 +457,8 @@ static bool isApart(struct ArqDisk* disk) {
 
 void pc88InsertDisk(unsigned drive, struct ArqDisk* disk) {
 	pc88.drives.disk[drive & 1] = disk;
-	pc88.drives.apart[drive & 1] = isApart(disk) ? 2 : 1;
+	pc88.apart[drive & 1] = isApart(disk);
+	pc88SubDrives();
 	upd765Changed(&M.sub.disk, &pc88.drives);
 }
 
@@ -503,7 +504,7 @@ void pc88Power(unsigned mode, bool line24, bool eight, enum Pc88Board board) {
 }
 
 bool pc88Loaded(unsigned mode, bool line24) {
-	if (M.mode != mode || M.line24 != line24) {
+	if (M.mode != mode || M.line24 != line24 || M.sub.later != pc88.later) {
 		return false;
 	}
 	z80Loaded();

@@ -23,7 +23,7 @@
 #include <strings.h>
 #include <time.h>
 
-static uint8_t file[16 << 20];
+static uint8_t file[64 << 20];
 
 static size_t readFile(const char* folder, const char* name, uint8_t* to, size_t most) {
 	char path[4096];

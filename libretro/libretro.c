@@ -2107,7 +2107,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 			gameIsDisk = true;
 			best = openD88(game) ? X1_PLAIN : -1;
 		} else if (!optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc") &&
-			!arqHasExtension(name, "tap") && !arqHasExtension(name, "cdt") && !arqHasExtension(name, "t88") && !arqHasExtension(name, "cmt") && (best = zx81InsertTape(gameData, gameSize, name)) >= 0) {
+			!arqHasExtension(name, "tap") && !arqHasExtension(name, "wav") && !arqHasExtension(name, "cdt") && !arqHasExtension(name, "t88") && !arqHasExtension(name, "cmt") && (best = zx81InsertTape(gameData, gameSize, name)) >= 0) {
 			isZx81 = true;
 		} else {
 			struct retro_game_info const file = { .path = name, .data = gameData, .size = gameSize };

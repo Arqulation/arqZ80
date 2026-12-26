@@ -51,7 +51,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - The Pentagon has one drive and 128K. Of the 98 disks tried none chooses another drive, and the five listed for a
   Pentagon of 1024K start on this one, so a second drive and the later models wait for a program that needs them.
 - [x] ZX81 and ZX80: the picture as the CPU draws it, and tapes loaded at once
-- [ ] ZX81: high resolution through the refresh address and a ZON X-81's sound are in, but no program has tested them yet
+- [x] ZX81: high resolution through the refresh address, seen in two games and a picture program
+- [ ] ZX81: a ZON X-81's sound is in, but no program has tested it yet
 - [x] ZX81: Quicksilva's character and sound boards, and a program's several tapes in one zip
 - [ ] ZX81: other character boards and graphics add-ons, more memory than 16K, and several tapes in a playlist
 - [x] Sharp X1: the machine, its two drives and .d88 and .2d disks

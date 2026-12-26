@@ -55,7 +55,7 @@ add_subdirectory(arqulators)
 
 add_library(arq_z80 STATIC ${CORE_SOURCES})
 target_include_directories(arq_z80 PUBLIC src)
-target_link_libraries(arq_z80 PUBLIC arqulators-z80 arqulators-ay8910 arqulators-opm arqulators-opn arqulators-z80io arqulators-mc6845 arqulators-tape arqulators-floppy m)
+target_link_libraries(arq_z80 PUBLIC arqulators-z80 arqulators-ay8910 arqulators-opm arqulators-opn arqulators-opna arqulators-z80io arqulators-mc6845 arqulators-tape arqulators-floppy m)
 target_compile_options(arq_z80 PRIVATE -O3 -falign-functions=64)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT ipo)

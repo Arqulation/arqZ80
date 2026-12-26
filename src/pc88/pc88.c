@@ -226,7 +226,7 @@ static uint8_t portIn(uint16_t port) {
 	case 0x40:
 		pc88TapeTo(M.clock);
 		return (uint8_t) (0xC0 | (pc88TapeCarrier() ? 4 : 0) | (M.blank ? 0x20 : 0) | (M.clockShift[0] & 1) << 4 | (M.line24 ? 0 : 2));
-	case 0x44: case 0x45:
+	case 0x44: case 0x45: case 0x46: case 0x47: case 0xA8: case 0xA9: case 0xAC: case 0xAD:
 		soundTo();
 		return pc88SoundRead(port);
 	case 0x50: case 0x51: return pc88TextRead(port);
@@ -289,7 +289,7 @@ static void portOut(uint16_t port, uint8_t value) {
 		}
 		break;
 	}
-	case 0x44: case 0x45:
+	case 0x44: case 0x45: case 0x46: case 0x47: case 0xA8: case 0xA9: case 0xAA: case 0xAC: case 0xAD:
 		soundTo();
 		pc88SoundWrite(port, value);
 		break;
@@ -392,7 +392,7 @@ static void clockTo(uint32_t clocks) {
 }
 
 static void interrupts(void) {
-	bool const line = !(M.misc & MISC_SILENT) && pc88SoundInterrupt();
+	bool const line = pc88SoundInterrupt(M.misc & MISC_SILENT);
 	M.pending |= line && !M.soundLine ? 1 << LEVEL_SOUND : 0;
 	M.pending &= (uint8_t) (line ? 0xFF : ~(1 << LEVEL_SOUND));   // (it can take it back)
 	M.soundLine = line;
@@ -484,8 +484,13 @@ void pc88Reset(void) {
 	mapMemory();
 }
 
-void pc88Power(unsigned mode, bool line24, bool eight) {
+size_t pc88StateSize(enum Pc88Board board) {
+	return board == PC88_BOARD_NONE ? offsetof(struct Pc88State, opna) : sizeof(struct Pc88State);
+}
+
+void pc88Power(unsigned mode, bool line24, bool eight, enum Pc88Board board) {
 	memset(&M, 0, sizeof(M));
+	M.board = board;
 	M.mode = mode;
 	M.line24 = line24;
 	M.eight = eight;

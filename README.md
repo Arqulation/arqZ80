@@ -29,6 +29,8 @@ them four times as fast. A `.n80`, a PC-8001 program's memory, starts at once. N
 
 The PC-88 runs at 4 MHz. PC-88 Speed in the options makes it 8 MHz, as on the models of 1986 and after: some late programs need it or are smoother with it, and many older games run too fast or don't start.
 
+PC-88 Sound Chip in the options puts in the later models' YM2608, built in or on a Sound Board II: six FM channels in stereo, drums and samples, for the games and music disks that look for one. Its drums need `ym2608_adpcm_rom.bin`, which may be in MAME's `ym2608.zip`.
+
 A PC-88 mouse goes in the joystick's socket, and Joystick Socket in the options says which is there. On Auto it's a joystick until a program looks for a mouse. Yours moves it, or the right stick, with R2 and L2 as its left and right buttons then.
 
 ## Cheats

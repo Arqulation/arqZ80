@@ -69,7 +69,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [ ] PC-88: saving to tape, the serial mouse
 - [x] PC-88: the waits on its memory, by mode, by whether the picture is being drawn, and with quick access to the graphics
 - [x] PC-88: the later models' 8 MHz, with its own waits. The disk unit stays at 4 MHz
-- [ ] PC-88: high-density disks, more memory, Sound Board II and CD-ROM
+- [x] PC-88: the YM2608 (Arqulators), built in as in the later models, or as a Sound Board II
+- [ ] PC-88: high-density disks, more memory and CD-ROM
 
 ## Open questions about the hardware
 
@@ -106,3 +107,5 @@ under `src/`. Arqulators holds what other emulators can use too.
 - The PC-88's waits are M88's figures, measured by others: nothing here has been compared with the real computer. In V1S its
   notes give 42 T-states for each access to the graphics while the picture is drawn, and its table 30 for every access
   anywhere; here it's 42, for the graphics alone. The time that bringing the text takes from the processor is counted by itself.
+- How loud a PC-88's YM2608 is beside its PSG. Here one of its FM channels is as loud as one of the YM2203's, so that music
+  written for either has the same balance. MAME has the YM2608's FM half as loud again beside the PSG, and says that's unconfirmed.

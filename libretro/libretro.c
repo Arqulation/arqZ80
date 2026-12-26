@@ -192,6 +192,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_pc88_speed", "PC-88 Speed", "Speed",
 		"The processor's. 8 MHz is as on the models of 1986 and after, for programs that are slow or need one of those: many games run too fast with it. Applies on Restart.",
 		NULL, "system", { { "4", "4 MHz" }, { "8", "8 MHz" }, { NULL, NULL } }, "4" },
+	{ "arq_z80_pc88_sound", "PC-88 Sound Chip", "Sound Chip",
+		"The YM2203 of the PC-8801mkIISR has three FM channels. The YM2608 of the models of 1986 and after has six, in stereo, with drums and samples; a Sound Board II is "
+		"the same one on a card, beside the YM2203. Few games look for either in both places. The drums need the chip's own ROM, ym2608_adpcm_rom.bin. Applies when a game is loaded.",
+		NULL, "system", { { "ym2203", "YM2203" }, { "ym2608", "YM2608 Built In" }, { "card", "YM2203 and Sound Board II" }, { NULL, NULL } }, "ym2203" },
 	{ "arq_z80_pc88_monitor", "PC-88 Monitor", "Monitor",
 		"The 24 kHz one shows 400 lines, and the 15 kHz one 200. Each has its own refresh rate, 55 or 62 Hz. Applies when a game is loaded.",
 		NULL, "system", { { "24", "24 kHz" }, { "15", "15 kHz" }, { NULL, NULL } }, "24" },
@@ -300,7 +304,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_channel_pc88_a", "Channel A", NULL, "The PC-88's first SSG sound channel.", NULL, "advanced", SWITCH, "enabled" },
 	{ "arq_z80_channel_pc88_b", "Channel B", NULL, "The PC-88's second SSG sound channel.", NULL, "advanced", SWITCH, "enabled" },
 	{ "arq_z80_channel_pc88_c", "Channel C", NULL, "The PC-88's third SSG sound channel.", NULL, "advanced", SWITCH, "enabled" },
-	{ "arq_z80_channel_pc88_fm", "FM", NULL, "The PC-88's three FM sound channels.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_pc88_fm", "FM", NULL, "The PC-88's FM sound channels, and the YM2608's drums and samples.", NULL, "advanced", SWITCH, "enabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
@@ -350,6 +354,7 @@ static bool showOptions(void) {
 static unsigned borderShown = 32;  // of its 48 pixels at each side, and three quarters of it above and below
 static int joystick[2], zx81Stick, pc88Stick;
 static bool pc88Monitor = true;  // the 24 kHz one
+static enum Pc88Board pc88Board;
 static int pc88Found = -1;       // the mode that Auto has found the game needs
 static bool pc88Auto;
 static bool start(void);
@@ -1227,6 +1232,7 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0xAF2B6EFA, { "n88_2.rom", "N88_2.ROM", "quasi88/n88_2.rom", "pc8801mk2sr.zip#n88_2.rom", NULL } }, { 0x7713C519, { "n88_3.rom", "N88_3.ROM", "quasi88/n88_3.rom", "pc8801mk2sr.zip#n88_3.rom", NULL } },
 		{ 0x6178BD43, { "n88knj1.rom", "N88KNJ1.ROM", "quasi88/n88knj1.rom", "pc8801mk2sr.zip#kanji1.rom", NULL } }, { 0x154803CC, { "n88knj2.rom", "N88KNJ2.ROM", "quasi88/n88knj2.rom", "pc8801mk2sr.zip#kanji2.rom", NULL } },
 		{ 0x2158D307, { "n88sub.rom", "N88SUB.ROM", "quasi88/n88sub.rom", "disk.rom", NULL } },
+		{ 0x23C9E0D8, { "ym2608_adpcm_rom.bin", "ym2608.zip#ym2608_adpcm_rom.bin", "pc8801_23.zip#ym2608_adpcm_rom.bin", NULL } },
 	};
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
 		for (int n = 0; known[i].crc == wanted && known[i].names[n]; n++) {
@@ -1377,6 +1383,7 @@ static bool findPc88Roms(void) {
 	}
 	memset(pc88.kanji[1], 0xFF, sizeof(pc88.kanji[1]));
 	findRom(0x154803CC, PC88_KANJI_SIZE, pc88.kanji[1]);
+	pc88.hasDrums = pc88Board != PC88_BOARD_NONE && findRom(0x23C9E0D8, OPNA_DRUMS, pc88.drums);
 	if (!findRom(0x27E1857D, PC88_ROM_SIZE, pc88.nRom) && model == PC88_N) {
 		arqLoadError(environ_cb, log_cb, "arqZ80", "The PC-88's N mode needs its ROM in the system folder (n80.rom)");
 		return false;
@@ -1786,7 +1793,7 @@ static bool start(void) {
 		if (!findPc88Roms()) {
 			return false;
 		}
-		pc88Power(model, pc88Monitor, optionIs(environ_cb, "arq_z80_pc88_speed", "8"));
+		pc88Power(model, pc88Monitor, optionIs(environ_cb, "arq_z80_pc88_speed", "8"), pc88Board);
 		setClock();
 		if (gameIsTape && n80 == (model == PC88_N) && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
 			pc88StartTape(script);
@@ -1851,6 +1858,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 	isCpc = isZx81 = isX1 = isPc88 = false;
 	pc88Found = -1;
 	pc88Monitor = !optionIs(environ_cb, "arq_z80_pc88_monitor", "15");
+	static const struct OptionChoice boards[] = { { "ym2203", PC88_BOARD_NONE }, { "ym2608", PC88_BOARD_INSIDE }, { "card", PC88_BOARD_CARD } };
+	pc88Board = (enum Pc88Board) optionChoice(environ_cb, "arq_z80_pc88_sound", boards, 3, PC88_BOARD_NONE);
 	pc88.drives = (struct Upd765Drives) { .heads = { 2, 2 }, .cylinders = PC88_CYLINDERS, .clock = 4000000 };
 	for (unsigned i = 0; i < 8; i++) {
 		x1.palette[i] = (uint16_t) ((i & 2 ? 0xF800 : 0) | (i & 4 ? 0x07E0 : 0) | (i & 1 ? 0x001F : 0));
@@ -2031,7 +2040,7 @@ unsigned retro_get_region(void) {
 
 // The machine's own state, at the start of a save state; all have their model in it
 static void* machine(size_t* size) {
-	*size = isPc88 ? sizeof(pc88.m) : isX1 ? x1StateSize(model) : isZx81 ? sizeof(zx81.m) : isCpc ? sizeof(cpc.m) : sizeof(spec.m);
+	*size = isPc88 ? pc88StateSize(pc88Board) : isX1 ? x1StateSize(model) : isZx81 ? sizeof(zx81.m) : isCpc ? sizeof(cpc.m) : sizeof(spec.m);
 	return isPc88 ? (void*) &pc88.m : isX1 ? (void*) &x1.m : isZx81 ? (void*) &zx81.m : isCpc ? (void*) &cpc.m : (void*) &spec.m;
 }
 
@@ -2063,6 +2072,12 @@ bool retro_unserialize(const void* data, size_t size) {
 	}
 	size_t own;
 	void* const m = machine(&own);
+	if (isPc88) {
+		memcpy(&from, (const uint8_t*) data + offsetof(struct Pc88State, board), sizeof(from));
+		if (from != pc88Board) {
+			return false;
+		}
+	}
 	memcpy(&from, (const uint8_t*) data + (isPc88 ? offsetof(struct Pc88State, mode) : isX1 ? offsetof(struct X1State, model) : isZx81 ? offsetof(struct Zx81State, model) : isCpc ? offsetof(struct CpcState, model) : offsetof(struct SpecState, model)), sizeof(from));
 	if (isPc88 && pc88Auto && (from == PC88_V2 || from == PC88_V1S)) {
 		pc88Found = (int) from;

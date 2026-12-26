@@ -5,6 +5,8 @@
 //   PC88RUN_FRAMES=n     how long each runs (1800)
 //   PC88RUN_MODE=n       V2 (0), V1H (1), V1S (2) or N (3)
 //   PC88RUN_FAST=1       the CPU runs at 8 MHz
+//   PC88RUN_BOARD=n      a YM2608 in the YM2203's place (1), or a Sound Board II (2)
+//   PC88RUN_PCM=file     the sound is written there: 48,000 Hz, left and right, 16 bits
 //   PC88RUN_PAD=1        its digits are the number pad's
 //   PC88RUN_MOUSE=n      the mouse moves n right and down a frame, for 60 frames in each 120, and back
 //   PC88RUN_AFTER=n      end n frames after a tape has been started and has stopped
@@ -114,6 +116,8 @@ int main(int argc, char** argv) {
 	}
 	readFile(argv[1], "n88knj2.rom", pc88.kanji[1], PC88_KANJI_SIZE);
 	readFile(argv[1], "n80.rom", pc88.nRom, sizeof(pc88.nRom));
+	pc88.hasDrums = readFile(argv[1], "ym2608_adpcm_rom.bin", pc88.drums, sizeof(pc88.drums)) == sizeof(pc88.drums);
+	FILE* const pcm = getenv("PC88RUN_PCM") ? fopen(getenv("PC88RUN_PCM"), "wb") : NULL;
 	for (unsigned i = 0; i < 4; i++) {
 		char name[16];
 		snprintf(name, sizeof(name), "n88_%u.rom", i);
@@ -128,7 +132,7 @@ int main(int argc, char** argv) {
 		struct ArqTape* const tape = !memory && strcmp(argv[n], "-") ? openTape(argv[n]) : NULL;
 		enum Pc88Script const script = tape ? (enum Pc88Script) number("PC88RUN_SCRIPT", (int) pc88TapeKind(tape)) : PC88_SCRIPT_NONE;
 		unsigned const mode = memory ? PC88_N : !tape || getenv("PC88RUN_MODE") ? asked : script == PC88_SCRIPT_N_BASIC || script == PC88_SCRIPT_N_MONITOR ? PC88_N : PC88_V1S;
-		pc88Power(mode, line24, getenv("PC88RUN_FAST"));
+		pc88Power(mode, line24, getenv("PC88RUN_FAST"), (enum Pc88Board) number("PC88RUN_BOARD", PC88_BOARD_NONE));
 		pc88InsertTape(tape);
 		pc88StartTape(script);
 		if (memory) {
@@ -166,6 +170,9 @@ int main(int argc, char** argv) {
 			wants = wants || !pc88WantsV1() ? wants : f;
 			clocks += (long) (pc88.m.time * PC88_HZ + pc88.m.timeRest - before);
 			sound = hash(sound, pc88.samples, (size_t) pc88.soundFrames * 4);
+			if (pcm) {
+				fwrite(pc88.samples, 4, (size_t) pc88.soundFrames, pcm);
+			}
 			samples += pc88.soundFrames;
 			uint32_t const h = hash(2166136261u, pc88.picture, (size_t) pc88.height * PC88_WIDTH * 2);
 			moved += h != last;
@@ -205,6 +212,9 @@ int main(int argc, char** argv) {
 		}
 		printf("%s\t%08x\t%08x\tmoved=%d\tsamples=%.1f\tclocks=%ld\tpc=%04X sub=%04X\tcylinder=%u\tV1 from %d\tfps=%.0f\n", argv[n], last, sound, moved, (double) samples / frames,
 			clocks / frames, pc88.m.cpu.pc, pc88.m.sub.cpu.pc, pc88.m.sub.disk.drives[0].cylinder, wants, f / seconds);
+		if (pc88.m.opna.used) {
+			printf("\t%s: the YM2608, samples %02X, drums %02X, six channels %u\n", argv[n], pc88.m.opna.chip.samples.registers[0], pc88.m.opna.chip.drumRegister[1], pc88.m.opna.chip.asks >> 7);
+		}
 		if (pc88MouseUsed()) {
 			printf("\t%s: a mouse\n", argv[n]);
 		}
@@ -217,6 +227,9 @@ int main(int argc, char** argv) {
 		pc88InsertDisk(1, NULL);
 		arqDiskClose(disk);
 		arqDiskClose(second);
+	}
+	if (pcm) {
+		fclose(pcm);
 	}
 	return 0;
 }

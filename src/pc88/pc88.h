@@ -9,6 +9,7 @@
 
 #include "ay8910.h"
 #include "opn.h"
+#include "opna.h"
 #include "resample.h"
 #include "tape.h"
 #include "upd765.h"
@@ -51,9 +52,14 @@ struct Pc88Port {  // an 8255
 	uint8_t a, b, c, control;
 };
 
+// The sound: a YM2203 alone, a YM2608 in its place as in the models of 1986 and after, or one beside it on a Sound Board II
+enum Pc88Board { PC88_BOARD_NONE, PC88_BOARD_INSIDE, PC88_BOARD_CARD };
+enum { PC88_SAMPLES_SIZE = 0x40000 };
+
 // Everything a save state holds: nothing in it points outside.
 struct Pc88State {
 	uint32_t mode;
+	uint32_t board;          // enum Pc88Board
 	struct Z80 cpu;
 	uint32_t clock;          // T-states since the frame began
 	uint32_t frames;
@@ -147,6 +153,18 @@ struct Pc88State {
 	uint8_t ram[0x10000];
 	uint8_t fast[0x1000];    // the text's own RAM, in place of the RAM's last 4 KB
 	uint8_t graphics[3][0x4000];
+	// The rest is there only with a YM2608 (pc88StateSize)
+	struct Pc88Opna {
+		struct Opna chip;
+		struct Ay8910 ay;    // the card's. The one built in has the YM2203's place, and sound.ay
+		uint32_t rest;       // T-states until the next sample
+		uint32_t busy;
+		int32_t heard[2];
+		uint8_t masked;      // port AA: the card doesn't interrupt
+		uint8_t used;        // a program has written to it. It's still until then
+		uint8_t spare[2];
+		uint8_t ram[PC88_SAMPLES_SIZE];
+	} opna;
 };
 
 struct Pc88 {
@@ -159,9 +177,11 @@ struct Pc88 {
 	uint8_t keys[PC88_KEYS];  // 1 held
 	uint8_t stick;
 	uint8_t socket;
+	uint8_t drums[OPNA_DRUMS];   // the YM2608's own ROM
+	bool hasDrums;
 	uint8_t mouseButtons;    // 1 the left one, 2 the right
 	int mouseX, mouseY;      // how far it moves in this frame, right and down
-	uint8_t muted;           // bits 0 to 2 the PSG's channels, 3 the FM
+	uint8_t muted;           // bits 0 to 2 the PSG's channels, 3 the FM and the YM2608's drums and samples
 	bool skipVideo;
 	uint16_t picture[PC88_WIDTH * PC88_HEIGHT_MOST];
 	int height;
@@ -170,7 +190,8 @@ struct Pc88 {
 };
 extern struct Pc88 pc88;
 
-void pc88Power(unsigned mode, bool line24, bool eight);
+void pc88Power(unsigned mode, bool line24, bool eight, enum Pc88Board board);
+size_t pc88StateSize(enum Pc88Board board);
 void pc88Reset(void);
 void pc88RunFrame(void);
 // The program is made for V1, and the machine is in V2: it gives the palette the values of before the mkIISR. (An analogue
@@ -227,7 +248,7 @@ void pc88SoundFrame(uint32_t clocks);
 void pc88SoundLoaded(void);
 void pc88SoundWrite(unsigned port, uint8_t value);
 uint8_t pc88SoundRead(unsigned port);
-bool pc88SoundInterrupt(void);
+bool pc88SoundInterrupt(bool silent);   // silent: port 32 keeps the one built in from interrupting
 
 void pc88VideoReset(void);
 void pc88VideoLine(void);       // draws the line that starts now, and brings its text

@@ -4,6 +4,8 @@
 // Runs a PC-8801mkIISR with no frontend: pc88run <folder of ROMs> <folder for pictures, or -> <disk or tape, or ->...
 //   PC88RUN_FRAMES=n     how long each runs (1800)
 //   PC88RUN_MODE=n       V2 (0), V1H (1), V1S (2) or N (3)
+//   PC88RUN_PAD=1        its digits are the number pad's
+//   PC88RUN_MOUSE=n      the mouse moves n right and down a frame, for 60 frames in each 120, and back
 //   PC88RUN_AFTER=n      end n frames after a tape has been started and has stopped
 //   PC88RUN_SCRIPT=n     how a tape is started (enum Pc88Script), and not by what's on it
 //   PC88RUN_15=1         a 15 kHz monitor
@@ -84,6 +86,10 @@ static void shot(const char* folder, const char* name, int frame) {
 }
 
 static void type(char c) {
+	if (getenv("PC88RUN_PAD") && c >= '0' && c <= '9') {
+		pc88.keys[PC88_PAD0 + (c - '0')] = 1;
+		return;
+	}
 	static const char plain[] = "@abcdefghijklmnopqrstuvwxyz[\\]^-0123456789:;,./_", shifted[] = "~ABCDEFGHIJKLMNOPQRSTUVWXYZ{|}~=~!\"#$%&'()*+<>?";
 	const char* at = c == '~' || !c ? NULL : strchr(plain, c);
 	if (c == '~') {
@@ -143,6 +149,7 @@ int main(int argc, char** argv) {
 			idle = pc88.m.deck.typing || (pc88.m.width & 8) ? 0 : idle + 1;
 			memset(pc88.keys, 0, sizeof(pc88.keys));
 			pc88.stick = 0;
+			pc88.mouseX = pc88.mouseY = number("PC88RUN_MOUSE", 0) * (f % 120 < 60 ? 1 : -1);
 			static const uint8_t press[] = { PC88_SPACE, PC88_RETURN, PC88_0 + 1, PC88_F1, PC88_A + 24, PC88_PAD0 + 6 };
 			if (getenv("PC88RUN_KEYS") && f > frames / 2 && f % 40 < 8) {
 				pc88.keys[press[f / 40 % sizeof(press)]] = 1;
@@ -197,6 +204,9 @@ int main(int argc, char** argv) {
 		}
 		printf("%s\t%08x\t%08x\tmoved=%d\tsamples=%.1f\tclocks=%ld\tpc=%04X sub=%04X\tcylinder=%u\tV1 from %d\tfps=%.0f\n", argv[n], last, sound, moved, (double) samples / frames,
 			clocks / frames, pc88.m.cpu.pc, pc88.m.sub.cpu.pc, pc88.m.sub.disk.drives[0].cylinder, wants, f / seconds);
+		if (pc88MouseUsed()) {
+			printf("\t%s: a mouse\n", argv[n]);
+		}
 		if (tape) {
 			printf("\ttape %s: script %u, %u of %u blocks, frame %d\n", argv[n], script, pc88.m.deck.block, tape->count, f);
 		}

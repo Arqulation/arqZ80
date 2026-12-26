@@ -44,6 +44,9 @@ enum Pc88Key {
 // The joystick, active high here
 enum { PC88_JOY_UP = 1, PC88_JOY_DOWN = 2, PC88_JOY_LEFT = 4, PC88_JOY_RIGHT = 8, PC88_JOY_A = 0x10, PC88_JOY_B = 0x20 };
 
+// What's in the socket on the front. Auto is a joystick until a program reads a mouse there
+enum { PC88_SOCKET_AUTO, PC88_SOCKET_JOYSTICK, PC88_SOCKET_MOUSE };
+
 struct Pc88Port {  // an 8255
 	uint8_t a, b, c, control;
 };
@@ -112,6 +115,13 @@ struct Pc88State {
 		uint16_t starting;   // clocks until the motor has the tape up to its speed
 		char text[32];
 	} deck;
+	struct Pc88Mouse {
+		int32_t changed;     // the clock at pin 8's last turn
+		int16_t moveX, moveY;   // still to be told
+		uint8_t x, y, step;  // what's being told, and which half byte of it
+		uint8_t looked, reads;   // which of them the program has seen, and how often it has seen all
+		uint8_t spare[3];
+	} mouse;
 	struct Pc88Sound {
 		struct Opn fm;
 		struct Ay8910 ay;
@@ -146,6 +156,9 @@ struct Pc88 {
 	const struct ArqTape* tape;
 	uint8_t keys[PC88_KEYS];  // 1 held
 	uint8_t stick;
+	uint8_t socket;
+	uint8_t mouseButtons;    // 1 the left one, 2 the right
+	int mouseX, mouseY;      // how far it moves in this frame, right and down
 	uint8_t muted;           // bits 0 to 2 the PSG's channels, 3 the FM
 	bool skipVideo;
 	uint16_t picture[PC88_WIDTH * PC88_HEIGHT_MOST];
@@ -162,6 +175,7 @@ void pc88RunFrame(void);
 // colour takes two writes, and one of those always has bit 6.)
 bool pc88WantsV1(void);
 void pc88InsertDisk(unsigned drive, struct ArqDisk* disk);
+bool pc88MouseUsed(void);
 void pc88InsertTape(const struct ArqTape* tape);
 bool pc88TapeRuns(void);        // it's loading, or being started
 // How a tape is started, by the machine it was recorded for (the two of N are for PC88_N), and that done after pc88Power
@@ -185,6 +199,13 @@ void pc88PortWrite(struct Pc88Port* p, unsigned n, uint8_t value);
 uint8_t pc88PortRead(const struct Pc88Port* p, const struct Pc88Port* other, unsigned n);
 
 enum { PC88_WITH_SHIFT = 1, PC88_WITH_CONTROL };   // the deck's shift, beside its key
+void pc88MousePower(void);
+void pc88MouseFrame(uint32_t clocks);
+void pc88MouseLoaded(void);
+void pc88MouseMoves(void);
+void pc88MouseTurns(void);
+uint8_t pc88Socket(unsigned n);
+
 void pc88SerialReset(void);
 uint8_t pc88SerialRead(unsigned port);
 void pc88SerialWrite(unsigned port, uint8_t value);

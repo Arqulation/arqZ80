@@ -18,7 +18,7 @@
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "opn.inc"
 #define AY8910_NAME(x) pc88Ay##x
-#define AY8910_PORT_IN(s, n) ((uint8_t) ~((n) ? pc88.stick >> 4 : pc88.stick & 15))
+#define AY8910_PORT_IN(s, n) pc88Socket(n)
 #include "ay8910.inc"
 #pragma GCC diagnostic pop
 

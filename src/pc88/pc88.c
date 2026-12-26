@@ -16,7 +16,7 @@ enum { DAY = 86400 };
 enum { LEVEL_SERIAL, LEVEL_BLANK, LEVEL_CLOCK, LEVEL_SOUND = 4 };
 enum { CONTROL_RAM = 2, CONTROL_N = 4 };
 enum { MISC_MAIN = 0x10, MISC_ANALOGUE = 0x20, MISC_ALU = 0x40, MISC_SILENT = 0x80 };
-enum { STROBE_CLOCK_LATCH = 2, STROBE_CLOCK = 4 };
+enum { STROBE_CLOCK_LATCH = 2, STROBE_CLOCK = 4, STROBE_SOCKET = 0x40 };
 enum { DOTS_15 = 14318181, DOTS_24 = 21052600 };
 enum { FRAME_MOST = PC88_HZ / 25, GRAPHICS_WAIT = 2 };
 
@@ -248,6 +248,9 @@ static void portOut(uint16_t port, uint8_t value) {
 		break;
 	case 0x40: {
 		uint8_t const rises = (uint8_t) (value & ~M.strobe);
+		if ((value ^ M.strobe) & STROBE_SOCKET) {
+			pc88MouseTurns();
+		}
 		soundTo();
 		M.strobe = value;
 		if (rises & STROBE_CLOCK_LATCH) {
@@ -386,6 +389,7 @@ bool pc88WantsV1(void) {
 void pc88RunFrame(void) {
 	pc88.soundFrames = 0;
 	frameOver = false;
+	pc88MouseMoves();
 	pc88.height = M.line24 ? PC88_HEIGHT_MOST : PC88_HEIGHT;
 	while (!frameOver && M.clock < FRAME_MOST) {
 		uint32_t const from = M.clock;
@@ -402,6 +406,7 @@ void pc88RunFrame(void) {
 	pc88SoundFrame(over);
 	pc88SubFrame(over);
 	pc88TapeFrame(over);
+	pc88MouseFrame(over);
 	pc88TapeTypes();
 	M.timeRest += over;
 	M.time += M.timeRest / PC88_HZ;
@@ -446,6 +451,7 @@ void pc88Reset(void) {
 	pc88SoundReset();
 	pc88SubReset();
 	pc88SerialReset();
+	pc88MousePower();
 	mapMemory();
 }
 
@@ -477,6 +483,7 @@ bool pc88Loaded(unsigned mode, bool line24) {
 	pc88SoundLoaded();
 	pc88SubLoaded();
 	pc88TapeLoaded();
+	pc88MouseLoaded();
 	mapMemory();
 	return true;
 }

@@ -65,7 +65,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] PC-88: .d88 disks in two drives, with those that an 80-track drive made of a 40-track disk, and protected tracks longer than a turn
 - [x] PC-88: V1 by itself for a game made before the mkIISR. It goes by the palette, so one that sets it from BASIC isn't known
 - [x] PC-88: tapes (.t88, .cmt), started by typing what they need, and .n80 programs
-- [ ] PC-88: the mouse, and saving to tape
+- [x] PC-88: the mouse in the joystick's socket, there by itself once a program looks for it
+- [ ] PC-88: saving to tape, the serial mouse
 - [ ] PC-88: the waits on its memory, which are only roughly right
 - [ ] PC-88: later models' 8 MHz, high-density disks, more memory, Sound Board II and CD-ROM
 

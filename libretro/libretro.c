@@ -225,6 +225,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_pc88_stick", "Pad 1 Directions", NULL,
 		"What the D-pad and B are. Many games only read the keyboard: the number pad's 8, 2, 4 and 6, or the cursor keys, with Space.",
 		NULL, "input", { { "pad", "Joystick and Number Pad" }, { "cursor", "Joystick and Cursor Keys" }, { "joystick", "Joystick" }, { NULL, NULL } }, "pad" },
+	{ "arq_z80_pc88_socket", "Joystick Socket", NULL,
+		"What's in the socket on the front. Auto: a joystick, until a program looks for a mouse there. R2 and L2 are its buttons too then.",
+		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "mouse", "Mouse" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_osk", "On-Screen Keyboard", NULL,
 		"Select opens a keyboard over the picture. The D-pad moves, B presses a key, Y holds it down (for the shifts), "
 		"and L and R turn to the tape's buttons.",
@@ -433,6 +436,8 @@ static void readOptions(void) {
 			: keysOption(environ_cb, keyButtons[i].option, keyNames, keyButtons[i].key);
 	}
 	static const struct OptionChoice pc88Sticks[] = { { "pad", JOYSTICK_KEMPSTON }, { "cursor", JOYSTICK_CURSOR }, { "joystick", JOYSTICK_NONE } };
+	static const struct OptionChoice sockets[] = { { "auto", PC88_SOCKET_AUTO }, { "joystick", PC88_SOCKET_JOYSTICK }, { "mouse", PC88_SOCKET_MOUSE } };
+	pc88.socket = (uint8_t) optionChoice(environ_cb, "arq_z80_pc88_socket", sockets, 3, PC88_SOCKET_AUTO);
 	pc88Stick = optionChoice(environ_cb, "arq_z80_pc88_stick", pc88Sticks, 3, JOYSTICK_KEMPSTON);
 	oskWanted = !optionIs(environ_cb, "arq_z80_osk", "disabled");
 	static const char* const channels[4] = { "a", "b", "c", "beeper" };
@@ -697,7 +702,7 @@ static void giveInputs(void) {
 	}
 	list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Joystick" };
 	list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Joystick" };
-	if (isX1 && model != X1_PLAIN) {
+	if (isPc88 || (isX1 && model != X1_PLAIN)) {
 		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Mouse X" };
 		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Mouse Y" };
 	}
@@ -935,13 +940,21 @@ static int stickMouse(unsigned axis) {
 	return past ? past * abs(past) * 10 / (85 * 85) + (past > 0 ? 1 : -1) : 0;
 }
 
-// The X1 turbo's, whose buttons are also R2 and L2 once a program uses it
+// The X1 turbo's or the PC-88's is used by the program
+static bool mouseUsed(void) {
+	return isPc88 ? pc88MouseUsed() : isX1 && x1MouseUsed();
+}
+
+// Its buttons are also R2 and L2 once it's used
 static void readMouse(void) {
-	bool const pads = x1MouseUsed() && !oskTakesPad();
+	bool const pads = mouseUsed() && !oskTakesPad();
 	x1.mouseX = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X) + stickMouse(RETRO_DEVICE_ID_ANALOG_X);
 	x1.mouseY = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y) + stickMouse(RETRO_DEVICE_ID_ANALOG_Y);
 	x1.mouseButtons = (input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) || (pads && button(0, RETRO_DEVICE_ID_JOYPAD_R2)) ? 1 : 0) |
 		(input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT) || (pads && button(0, RETRO_DEVICE_ID_JOYPAD_L2)) ? 2 : 0);
+	pc88.mouseX = x1.mouseX;
+	pc88.mouseY = x1.mouseY;
+	pc88.mouseButtons = x1.mouseButtons;
 }
 
 static void readInput(void) {
@@ -983,18 +996,20 @@ static void readInput(void) {
 			spec.sticks[0] = (uint8_t) stickBits(0);
 		}
 		for (int i = 0; i < KEY_BUTTONS; i++) {
-			bool const mouse = isX1 && x1MouseUsed() && (keyButtons[i].id == RETRO_DEVICE_ID_JOYPAD_L2 || keyButtons[i].id == RETRO_DEVICE_ID_JOYPAD_R2);
+			bool const mouse = mouseUsed() && (keyButtons[i].id == RETRO_DEVICE_ID_JOYPAD_L2 || keyButtons[i].id == RETRO_DEVICE_ID_JOYPAD_R2);
 			if (buttonKey[i] >= 0 && !mouse && button(0, keyButtons[i].id)) {
 				pressKey(buttonKey[i]);
 			}
 		}
 	}
-	if (isX1) {
+	if (isPc88) {
+		readMouse();
+	} else if (isX1) {
 		readMouse();
 		x1.sticks[1] = x1Stick(stickBits(1)) | (button(1, RETRO_DEVICE_ID_JOYPAD_A) ? X1_TRIGGER2 : 0);
 	} else if (isCpc) {
 		pressCpcStick(1, stickBits(1));
-	} else if (!isZx81 && !isPc88) {
+	} else if (!isZx81) {
 		pressStick(joystick[1], stickBits(1));
 		spec.sticks[1] = (uint8_t) stickBits(1);
 	}

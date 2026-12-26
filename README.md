@@ -27,9 +27,13 @@ still stops or has odd colours may need V1S picked by hand, and one that says it
 PC-88 tapes are `.t88` and `.cmt` ones. arqZ80 picks V1 or the older N mode by what's on the tape, and types the commands that load and start it; a few tapes want more typed, as their instructions said, for which there's the on-screen keyboard. Tape Loading on Fast plays
 them four times as fast. A `.n80`, a PC-8001 program's memory, starts at once. N-mode tapes and `.n80` files need `n80.rom`.
 
+To save on a PC-88 tape, choose the blank tape in the frontend's disk menu before the game records, and the game's own again after. It's kept in the save folder as `<game>.saved.t88`, which other emulators can read too. Choosing it again winds it back to its start: to load what was saved, and before saving again, which goes over what was there.
+
 The PC-88 runs at 4 MHz. PC-88 Speed in the options makes it 8 MHz, as on the models of 1986 and after: some late programs need it or are smoother with it, and many older games run too fast or don't start.
 
 High-density disks run in the later models' drives, which need `ma_disk.rom`, or MAME's `pc80s31k.zip`, in the system folder. PC-88 Disk Drives in the options has those drives for other games too, such as ones on 80-track disks.
+
+PC-88 Memory Card in the options adds 128 KB to 2 MB, which a few programs use.
 
 The PC-88 has a Sound Board II, with a YM2608, beside its own sound chip; PC-88 Sound Chip in the options takes it out, or builds the YM2608 in as in the later models: six FM channels in stereo, drums and samples, for the games and music disks that look for one. Its drums need `ym2608_adpcm_rom.bin`, which may be in MAME's `ym2608.zip`.
 

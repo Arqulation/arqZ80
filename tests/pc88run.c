@@ -6,6 +6,7 @@
 //   PC88RUN_MODE=n       V2 (0), V1H (1), V1S (2) or N (3)
 //   PC88RUN_FAST=1       the CPU runs at 8 MHz
 //   PC88RUN_LATER=1      the later models' disk unit, with ma_disk.rom
+//   PC88RUN_CARD=n       a memory card of n banks of 32K
 //   PC88RUN_BOARD=n      a YM2608 in the YM2203's place (1), or a Sound Board II (2)
 //   PC88RUN_PCM=file     the sound is written there: 48,000 Hz, left and right, 16 bits
 //   PC88RUN_PAD=1        its digits are the number pad's
@@ -14,6 +15,7 @@
 //   PC88RUN_SCRIPT=n     how a tape is started (enum Pc88Script), and not by what's on it
 //   PC88RUN_15=1         a 15 kHz monitor
 //   PC88RUN_SECOND=file  a disk for the second drive; PC88RUN_SIDE=n the image in the file for the first
+//   PC88RUN_RECORD=file  a blank tape is in the deck, and what's recorded on it is written there
 //   PC88RUN_TYPE=text    typed from frame PC88RUN_FROM (400) on, a key every 8 frames (~ is RETURN)
 //   PC88RUN_KEYS=1       keys and the joystick are pressed for the second half
 //   PC88RUN_EVERY=n      a picture every n frames
@@ -134,8 +136,15 @@ int main(int argc, char** argv) {
 		struct ArqTape* const tape = !memory && strcmp(argv[n], "-") ? openTape(argv[n]) : NULL;
 		enum Pc88Script const script = tape ? (enum Pc88Script) number("PC88RUN_SCRIPT", (int) pc88TapeKind(tape)) : PC88_SCRIPT_NONE;
 		unsigned const mode = memory ? PC88_N : !tape || getenv("PC88RUN_MODE") ? asked : script == PC88_SCRIPT_N_BASIC || script == PC88_SCRIPT_N_MONITOR ? PC88_N : PC88_V1S;
+		pc88.cardBanks = (unsigned) number("PC88RUN_CARD", 0);
 		pc88Power(mode, line24, getenv("PC88RUN_FAST"), (enum Pc88Board) number("PC88RUN_BOARD", PC88_BOARD_NONE));
 		pc88InsertTape(tape);
+		static uint8_t image[128 << 10];
+		struct ArqTapeRecord blank = { .image = image, .room = sizeof(image) };
+		if (getenv("PC88RUN_RECORD")) {
+			arqRecordClear(&blank);
+			pc88InsertBlank(&blank, NULL);
+		}
 		pc88StartTape(script);
 		if (memory) {
 			pc88LoadMemory(file, readFile("", argv[n], file, sizeof(file)));
@@ -217,11 +226,24 @@ int main(int argc, char** argv) {
 		if (pc88.m.opna.used) {
 			printf("\t%s: the YM2608, samples %02X, drums %02X, six channels %u\n", argv[n], pc88.m.opna.chip.samples.registers[0], pc88.m.opna.chip.drumRegister[1], pc88.m.opna.chip.asks >> 7);
 		}
+		size_t used = 0;
+		for (size_t i = 0; i < pc88.cardBanks * (size_t) PC88_CARD_BANK; i++) {
+			used += pc88.card[i] != 0;
+		}
+		if (used || pc88.m.cardMode || pc88.m.cardBank) {
+			printf("\t%s: the memory card, %zu bytes, mode %02X, bank %u\n", argv[n], used, pc88.m.cardMode, pc88.m.cardBank);
+		}
 		if (pc88MouseUsed()) {
 			printf("\t%s: a mouse\n", argv[n]);
 		}
 		if (tape) {
 			printf("\ttape %s: script %u, %u of %u blocks, frame %d\n", argv[n], script, pc88.m.deck.block, tape->count, f);
+		}
+		FILE* const recorded = getenv("PC88RUN_RECORD") ? fopen(getenv("PC88RUN_RECORD"), "wb") : NULL;
+		if (recorded) {
+			fwrite(image, 1, blank.size, recorded);
+			fclose(recorded);
+			printf("\t%u bytes of tape\n", blank.size);
 		}
 		pc88InsertTape(NULL);
 		arqTapeClose(tape);

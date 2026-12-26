@@ -57,12 +57,21 @@ static void setWaits(void) {
 	}
 }
 
+enum { CARD_READ = 1, CARD_WRITE = 0x10 };
+
 static void mapMemory(void) {
 	bool const ram = M.control & CONTROL_RAM, n = M.control & CONTROL_N;
 	for (unsigned i = 0; i < 32; i++) {
 		unsigned const at = i << 10;
 		reads[i] = ram ? &M.ram[at] : n ? &pc88.nRom[at] : i >= 24 && !(M.extension & 1) ? &pc88.extensions[M.misc & 3][at & 0x1FFF] : &pc88.rom[at];
 		writes[i] = &M.ram[at];
+	}
+	if (M.cardBank < pc88.cardBanks) {   // (another bank isn't the card's, and leaves the computer's memory there)
+		uint8_t* const card = &pc88.card[M.cardBank * PC88_CARD_BANK];
+		for (unsigned i = 0; i < 32; i++) {
+			reads[i] = M.cardMode & CARD_READ ? &card[i << 10] : reads[i];
+			writes[i] = M.cardMode & CARD_WRITE ? &card[i << 10] : writes[i];
+		}
 	}
 	if (M.misc & MISC_ALU) {
 		M.plane = 3;   // (a plane chosen before is let go for good)
@@ -234,6 +243,8 @@ static uint8_t portIn(uint16_t port) {
 	case 0x6E: return M.eight ? 0x10 : 0xFF;   // (bit 7 is clear at 8 MHz. Only the models that have it answer)
 	case 0x70: return M.window;
 	case 0x71: return M.extension;
+	case 0xE2: return pc88.cardBanks ? (uint8_t) (0xFF ^ M.cardMode) : 0xFF;
+	case 0xE3: return pc88.cardBanks ? M.cardBank : 0xFF;
 	case 0xE8: case 0xE9: return pc88.kanji[0][(M.kanji[0] * 2 + (~port & 1)) & (PC88_KANJI_SIZE - 1)];
 	case 0xEC: case 0xED: return pc88.kanji[1][(M.kanji[1] * 2 + (~port & 1)) & (PC88_KANJI_SIZE - 1)];
 	case 0xFC: case 0xFD: case 0xFE: case 0xFF:
@@ -324,6 +335,14 @@ static void portOut(uint16_t port, uint8_t value) {
 		mapMemory();
 		break;
 	case 0x78: M.window++; break;
+	case 0xE2:
+		M.cardMode = value & (CARD_READ | CARD_WRITE);
+		mapMemory();
+		break;
+	case 0xE3:
+		M.cardBank = value;
+		mapMemory();
+		break;
 	case 0xE4:
 		M.threshold = value & 15;
 		M.armed = 1;
@@ -491,6 +510,7 @@ size_t pc88StateSize(enum Pc88Board board) {
 
 void pc88Power(unsigned mode, bool line24, bool eight, enum Pc88Board board) {
 	memset(&M, 0, sizeof(M));
+	memset(pc88.card, 0, pc88.cardBanks * PC88_CARD_BANK);
 	M.board = board;
 	M.mode = mode;
 	M.line24 = line24;

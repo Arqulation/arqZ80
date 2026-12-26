@@ -196,6 +196,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"The YM2203 of the PC-8801mkIISR has three FM channels. The YM2608 of the models of 1986 and after has six, in stereo, with drums and samples; a Sound Board II is "
 		"the same one on a card, beside the YM2203. Few games look for either in both places. The drums need the chip's own ROM, ym2608_adpcm_rom.bin. Applies when a game is loaded.",
 		NULL, "system", { { "ym2203", "YM2203" }, { "ym2608", "YM2608 Built In" }, { "card", "YM2203 and Sound Board II" }, { NULL, NULL } }, "card" },
+	{ "arq_z80_pc88_memory", "PC-88 Memory Card", "Memory Card",
+		"More memory on a card. A few programs use it, to load from the disk less often or for more music. Save states grow with it. Applies when a game is loaded.",
+		NULL, "system", { { "none", "None" }, { "128", "128 KB" }, { "512", "512 KB" }, { "1024", "1 MB" }, { "2048", "2 MB" }, { NULL, NULL } }, "none" },
 	{ "arq_z80_pc88_monitor", "PC-88 Monitor", "Monitor",
 		"The 24 kHz one shows 400 lines, and the 15 kHz one 200. Each has its own refresh rate, 55 or 62 Hz. Applies when a game is loaded.",
 		NULL, "system", { { "24", "24 kHz" }, { "15", "15 kHz" }, { NULL, NULL } }, "24" },
@@ -1098,6 +1101,7 @@ void retro_run(void) {
 		pc88.skipVideo = skip;
 		pc88RunFrame();
 		disksFrame(pc88.m.sub.motor);
+		tapesFrame(pc88.m.width & 8);
 		if (pc88.soundFrames) {
 			audio_batch_cb(pc88.samples, (size_t) pc88.soundFrames);
 		}
@@ -1756,8 +1760,16 @@ static void insertTape(struct ArqTape* tape) {
 	gameIn48 = tape && specTapeIn48(tape, tapesName(tapesSave()));
 }
 
+static void insertBlankTape(struct ArqTapeRecord* record, struct ArqTape* tape, bool grew) {
+	if (grew) {
+		pc88TapeGrew(tape);
+	} else {
+		pc88InsertBlank(record, tape);
+	}
+}
+
 static bool openTapes(const struct retro_game_info* game) {
-	static const struct TapesGame how = { "tap|tzx|cdt|wav|t88|cmt", NULL, insertTape };
+	static const struct TapesGame how = { "tap|tzx|cdt|wav|t88|cmt", NULL, insertTape, insertBlankTape };
 	return tapesOpen(environ_cb, game, &how);
 }
 
@@ -1897,6 +1909,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 	pc88Monitor = !optionIs(environ_cb, "arq_z80_pc88_monitor", "15");
 	static const struct OptionChoice boards[] = { { "ym2203", PC88_BOARD_NONE }, { "ym2608", PC88_BOARD_INSIDE }, { "card", PC88_BOARD_CARD } };
 	pc88Board = (enum Pc88Board) optionChoice(environ_cb, "arq_z80_pc88_sound", boards, 3, PC88_BOARD_CARD);
+	static const struct OptionChoice cards[] = { { "none", 0 }, { "128", 4 }, { "512", 16 }, { "1024", 32 }, { "2048", 64 } };
+	pc88.cardBanks = (unsigned) optionChoice(environ_cb, "arq_z80_pc88_memory", cards, 5, 0);
 	pc88Later = false;
 	pc88.drives = (struct Upd765Drives) { .heads = { 2, 2 }, .cylinders = PC88_CYLINDERS, .clock = 4000000 };
 	for (unsigned i = 0; i < 8; i++) {
@@ -2082,11 +2096,20 @@ static void* machine(size_t* size) {
 	return isPc88 ? (void*) &pc88.m : isX1 ? (void*) &x1.m : isZx81 ? (void*) &zx81.m : isCpc ? (void*) &cpc.m : (void*) &spec.m;
 }
 
+// The PC-88's memory card, which isn't in its own state
+static size_t cardSize(void) {
+	return isPc88 ? pc88.cardBanks * (size_t) PC88_CARD_BANK : 0;
+}
+
+static bool severalTapes(void) {
+	return tapesCount() > 1 || tapesRecordSize();
+}
+
 size_t retro_serialize_size(void) {
 	size_t size;
 	machine(&size);
 	// (and which tape is in, for a game with several)
-	return loaded ? size + OSK_STATE_SIZE + disksStateSize() + (tapesCount() > 1) : 0;
+	return loaded ? size + OSK_STATE_SIZE + disksStateSize() + tapesRecordSize() + cardSize() + severalTapes() : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
@@ -2097,7 +2120,10 @@ bool retro_serialize(void* data, size_t size) {
 	const void* const m = machine(&own);
 	memcpy(data, m, own);
 	oskSave((uint8_t*) data + own);
-	if (tapesCount() > 1) {
+	uint8_t* const after = (uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize();
+	tapesRecordSave(after);
+	memcpy(after + tapesRecordSize(), pc88.card, cardSize());
+	if (severalTapes()) {
 		((uint8_t*) data)[retro_serialize_size() - 1] = tapesSave();
 	}
 	return disksSave((uint8_t*) data + own + OSK_STATE_SIZE);
@@ -2125,10 +2151,11 @@ bool retro_unserialize(const void* data, size_t size) {
 		return false;
 	}
 	if (!disksLoad((const uint8_t*) data + own + OSK_STATE_SIZE, disksStateSize()) ||
-		(tapesCount() > 1 && !tapesLoad(((const uint8_t*) data)[retro_serialize_size() - 1]))) {
+		!tapesRecordLoad((const uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize()) || (severalTapes() && !tapesLoad(((const uint8_t*) data)[retro_serialize_size() - 1]))) {
 		return false;
 	}
 	memcpy(m, data, own);
+	memcpy(pc88.card, (const uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize() + tapesRecordSize(), cardSize());
 	oskLoad((const uint8_t*) data + own, OSK_STATE_SIZE);
 	return isPc88 ? pc88Loaded(model, pc88Monitor) : isX1 ? x1Loaded(model) : isZx81 ? zx81Loaded(model) : isCpc ? cpcLoaded(model) : specLoaded(model);
 }

@@ -11,6 +11,7 @@
 #include "opn.h"
 #include "opna.h"
 #include "resample.h"
+#include "record.h"
 #include "tape.h"
 #include "upd765.h"
 #include "z80.h"
@@ -55,6 +56,7 @@ struct Pc88Port {  // an 8255
 // The sound: a YM2203 alone, a YM2608 in its place as in the models of 1986 and after, or one beside it on a Sound Board II
 enum Pc88Board { PC88_BOARD_NONE, PC88_BOARD_INSIDE, PC88_BOARD_CARD };
 enum { PC88_SAMPLES_SIZE = 0x40000 };
+enum { PC88_CARD_BANK = 0x8000, PC88_CARD_MOST = 64 };
 
 // Everything a save state holds: nothing in it points outside.
 struct Pc88State {
@@ -71,6 +73,7 @@ struct Pc88State {
 	uint8_t plane;           // which graphics are at C000: 0 to 2, or 3 for the RAM
 	uint8_t alu[2];          // ports 34 and 35
 	uint8_t latch[3];
+	uint8_t cardMode, cardBank;  // ports E2 and E3, the memory card's
 	// Interrupts
 	uint8_t pending;         // a bit for each level
 	uint8_t threshold, armed, mask;   // ports E4 and E6
@@ -122,6 +125,12 @@ struct Pc88State {
 		uint16_t stuck;      // frames in which the tape gave nothing while a key waited for it
 		uint16_t starting;   // clocks until the motor has the tape up to its speed
 		char text[32];
+		// Recording: where the tape was when the motor started or it last gave a byte, which is where a recording starts; the clocks
+		// without a byte sent since; the clocks left of the byte that's going out, and the next one, when full
+		uint32_t fromBlock, fromByte, idle;
+		uint16_t sending;
+		uint8_t next, full;
+		uint32_t records;
 	} deck;
 	struct Pc88Mouse {
 		int32_t changed;     // the clock at pin 8's last turn
@@ -178,6 +187,10 @@ struct Pc88 {
 	bool later;             // the next pc88Power puts in the later models' disk unit, for high density and 80 tracks; subRom is its own
 	struct Upd765Drives drives;
 	const struct ArqTape* tape;
+	// A memory card in 32K banks, which are in the state beside m; 0 for none
+	unsigned cardBanks;
+	uint8_t card[PC88_CARD_MOST * PC88_CARD_BANK];
+	struct ArqTapeRecord* record;   // the tape can be recorded on
 	uint8_t keys[PC88_KEYS];  // 1 held
 	uint8_t stick;
 	uint8_t socket;
@@ -205,6 +218,9 @@ bool pc88WantsV1(void);
 void pc88InsertDisk(unsigned drive, struct ArqDisk* disk);
 bool pc88MouseUsed(void);
 void pc88InsertTape(const struct ArqTape* tape);
+// One that can be recorded on, with what's on it (NULL for nothing); and that again, when something has been, with the deck at its end
+void pc88InsertBlank(struct ArqTapeRecord* record, const struct ArqTape* tape);
+void pc88TapeGrew(const struct ArqTape* tape);
 bool pc88TapeRuns(void);        // it's loading, or being started
 // How a tape is started, by the machine it was recorded for (the two of N are for PC88_N), and that done after pc88Power
 enum Pc88Script { PC88_SCRIPT_NONE, PC88_SCRIPT_BASIC, PC88_SCRIPT_BASIC_600, PC88_SCRIPT_N_BASIC, PC88_SCRIPT_MONITOR, PC88_SCRIPT_N_MONITOR };

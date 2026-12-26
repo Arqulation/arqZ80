@@ -11,12 +11,44 @@
 #define D pc88.m.deck
 
 enum { WIDTH_1200 = 0x10, WIDTH_RS232 = 0x20, WIDTH_MOTOR = 8 };
-enum { STATUS_SENDS = 5, STATUS_READY = 2, STATUS_OVERRUN = 0x10 };
-enum { COMMAND_RECEIVE = 4, COMMAND_FORGIVE = 0x10, COMMAND_RESET = 0x40 };
-enum { BYTE_1200 = 44, BYTE_600 = 88, START_CLOCKS = 480 };
+enum { STATUS_SENDS = 1, STATUS_SENT = 4, STATUS_READY = 2, STATUS_OVERRUN = 0x10 };
+enum { COMMAND_SEND = 1, COMMAND_RECEIVE = 4, COMMAND_FORGIVE = 0x10, COMMAND_RESET = 0x40 };
+enum { BYTE_1200 = 44, BYTE_600 = 88, START_CLOCKS = 480, RECORDS_ON = 5 * ARQ_RECORD_HZ };
 
 static bool runs(void) {
-	return pc88.tape && (pc88.m.width & WIDTH_MOTOR) && D.block < pc88.tape->count;
+	return pc88.tape && (pc88.m.width & WIDTH_MOTOR) && !D.records && D.block < pc88.tape->count;
+}
+
+// Whether what's sent goes on the tape
+static bool canRecord(void) {
+	return pc88.record && (pc88.m.width & WIDTH_MOTOR) && !(pc88.m.width & WIDTH_RS232);
+}
+
+static unsigned byteClocks(void) {
+	return pc88.m.width & WIDTH_1200 ? BYTE_1200 : BYTE_600;
+}
+
+static void record(uint8_t byte) {
+	if (!D.records) {
+		arqRecordCut(pc88.record, D.fromBlock, D.fromByte);
+		D.records = 1;
+		D.byte = D.at = 0;
+	}
+	if (D.idle >= byteClocks()) {
+		arqRecordTone(pc88.record, D.idle);
+	}
+	arqRecordByte(pc88.record, byte, byteClocks());
+	D.idle = 0;
+	D.sending = (uint16_t) byteClocks();
+}
+
+static void recordTick(void) {
+	if (!D.sending) {
+		D.idle++;
+	} else if (!--D.sending && D.full) {
+		D.full = 0;
+		record(D.next);
+	}
 }
 
 static void nextBlock(void) {
@@ -31,6 +63,8 @@ static void hear(uint8_t byte, bool right) {
 	D.status |= D.status & STATUS_READY ? STATUS_OVERRUN : STATUS_READY;
 	D.data = byte;
 	D.heard = 1;
+	D.fromBlock = D.block;
+	D.fromByte = D.byte + 1;
 	pc88SerialAsks(true);
 }
 
@@ -38,7 +72,7 @@ static void hear(uint8_t byte, bool right) {
 static void tick(void) {
 	const struct ArqTapeBlock* const b = &pc88.tape->blocks[D.block];
 	D.starting -= D.starting != 0;
-	unsigned const each = pc88.m.width & WIDTH_1200 ? BYTE_1200 : BYTE_600;
+	unsigned const each = byteClocks();
 	if (b->kind != ARQ_TAPE_SERIAL) {
 		if (++D.at >= b->pilotPulses) {
 			nextBlock();
@@ -70,11 +104,16 @@ void pc88TapeTo(uint32_t clock) {
 	}
 	uint32_t const clocks = clock - D.clock;
 	D.clock = clock;
-	if (!runs()) {
+	if (!runs() && !canRecord()) {
 		return;
 	}
-	for (D.rest += clocks * pc88.tape->hz; D.rest >= PC88_HZ && runs(); D.rest -= PC88_HZ) {
-		tick();
+	for (D.rest += clocks * ARQ_RECORD_HZ; D.rest >= PC88_HZ; D.rest -= PC88_HZ) {
+		if (canRecord()) {
+			recordTick();
+		}
+		if (runs()) {
+			tick();
+		}
 	}
 	D.rest %= PC88_HZ;
 }
@@ -86,6 +125,14 @@ void pc88TapeFrame(uint32_t clocks) {
 
 // The motor starts or stops
 void pc88TapeMotor(bool on) {
+	if (D.records) {
+		D.records = 0;
+		D.block = UINT32_MAX;   // (past the last, however many there are now)
+	}
+	D.fromBlock = D.block;
+	D.fromByte = D.byte;
+	D.idle = 0;
+	D.sending = D.full = 0;
 	if (!on || !runs()) {
 		return;
 	}
@@ -130,7 +177,7 @@ bool pc88TapeCarrier(void) {
 
 uint8_t pc88SerialRead(unsigned port) {
 	if (port & 1) {
-		return D.status | STATUS_SENDS;
+		return D.status | (!canRecord() ? STATUS_SENDS | STATUS_SENT : D.full ? 0 : D.sending ? STATUS_SENDS : STATUS_SENDS | STATUS_SENT);
 	}
 	D.status &= (uint8_t) ~STATUS_READY;
 	pc88SerialAsks(false);
@@ -139,7 +186,16 @@ uint8_t pc88SerialRead(unsigned port) {
 
 void pc88SerialWrite(unsigned port, uint8_t value) {
 	if (!(port & 1)) {
-		return;   // (nothing listens)
+		if (!canRecord() || !(D.command & COMMAND_SEND)) {
+			return;   // (nothing listens)
+		}
+		if (D.sending) {
+			D.next = value;
+			D.full = 1;
+		} else {
+			record(value);
+		}
+		return;
 	}
 	if (D.wantsMode) {
 		D.wantsMode = 0;
@@ -167,19 +223,33 @@ void pc88SerialReset(void) {
 
 void pc88InsertTape(const struct ArqTape* tape) {
 	pc88.tape = tape && tape->serial ? tape : NULL;
+	pc88.record = NULL;
 	D.block = D.byte = D.at = 0;
+	D.fromBlock = D.fromByte = D.records = 0;
+	D.sending = D.full = 0;
+}
+
+void pc88InsertBlank(struct ArqTapeRecord* to, const struct ArqTape* tape) {
+	pc88InsertTape(tape);
+	pc88.record = to;
+}
+
+void pc88TapeGrew(const struct ArqTape* tape) {
+	pc88.tape = tape;
+	if (D.block > (tape ? tape->count : 0)) {
+		D.block = tape ? tape->count : 0;
+	}
 }
 
 bool pc88TapeRuns(void) {
-	return runs() || (D.typing && pc88.tape);
+	return runs() || (canRecord() && D.records && D.idle < RECORDS_ON) || (D.typing && pc88.tape);
 }
 
 // --- Starting it ---
 
 enum { PROMPT_FRAMES = 330, KEY_FRAMES = 10, KEY_HELD = 5, STOPPED_FRAMES = 60, STUCK_FRAMES = 1200 };
 
-// The byte so far into the tape's files, or -1
-static int byteAt(const struct ArqTape* t, uint32_t n) {
+static int rawAt(const struct ArqTape* t, uint32_t n) {
 	for (uint32_t i = 0; i < t->count; i++) {
 		const struct ArqTapeBlock* const b = &t->blocks[i];
 		if (b->kind == ARQ_TAPE_SERIAL) {
@@ -190,6 +260,16 @@ static int byteAt(const struct ArqTape* t, uint32_t n) {
 		}
 	}
 	return -1;
+}
+
+// The byte so far into the tape's files, or -1. Noise the recorder took for bytes before the first isn't theirs
+static int byteAt(const struct ArqTape* t, uint32_t n) {
+	enum { NOISE_MOST = 64 };
+	uint32_t noise = 0;
+	while (noise < NOISE_MOST && rawAt(t, noise) == 0xFF) {
+		noise++;
+	}
+	return rawAt(t, noise < NOISE_MOST ? n + noise : n);
 }
 
 static uint32_t clocksPerByte(const struct ArqTape* t) {

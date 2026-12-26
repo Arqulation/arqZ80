@@ -73,7 +73,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] PC-88: the later models' 8 MHz, with its own waits. The disk unit stays at 4 MHz
 - [x] PC-88: the YM2608 (Arqulators), built in as in the later models, or as a Sound Board II
 - [x] PC-88: the later models' disk drives, for high-density and 80-track disks
-- [ ] PC-88: CD-ROM
+- [x] PC-88: the PC-8801MC's CD-ROM drive, with its music and faders, and floppy disks beside it
+- [ ] PC-88: the PC-8801MC's dictionary ROM, and the level meters of its CD player
 
 ## Open questions about the hardware
 

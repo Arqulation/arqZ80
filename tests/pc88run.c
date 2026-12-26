@@ -23,6 +23,7 @@
 //   PC88RUN_DUMP=folder  the machine's state at the end is written there
 //   PC88RUN_TRACE=1      where both processors are, at each picture
 #include "pc88/pc88.h"
+#include "pc88disc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -91,6 +92,18 @@ static void shot(const char* folder, const char* name, int frame) {
 	fclose(out);
 }
 
+// PC88RUN_CDLOG: what the CD-ROM drive is asked
+static void cdLog(const struct Pc88CdState* s, bool failed) {
+	static unsigned lines;
+	if (lines++ < (unsigned) number("PC88RUN_CDLOG", 0)) {
+		printf("CD frame %u pc=%04X %s", pc88.m.frames, pc88.m.cpu.pc, failed ? "FAILS" : "");
+		for (unsigned i = 0; i < s->length; i++) {
+			printf(" %02X", s->command[i]);
+		}
+		printf("  sense %02X head %d\n", s->sense, (int) s->head);
+	}
+}
+
 static void type(char c) {
 	if (getenv("PC88RUN_PAD") && c >= '0' && c <= '9') {
 		pc88.keys[PC88_PAD0 + (c - '0')] = 1;
@@ -137,7 +150,18 @@ int main(int argc, char** argv) {
 		enum Pc88Script const script = tape ? (enum Pc88Script) number("PC88RUN_SCRIPT", (int) pc88TapeKind(tape)) : PC88_SCRIPT_NONE;
 		unsigned const mode = memory ? PC88_N : !tape || getenv("PC88RUN_MODE") ? asked : script == PC88_SCRIPT_N_BASIC || script == PC88_SCRIPT_N_MONITOR ? PC88_N : PC88_V1S;
 		pc88.cardBanks = (unsigned) number("PC88RUN_CARD", 0);
+		// PC88RUN_CD=image (- for an empty drive): a CD-ROM drive, with cdbios.rom among the ROMs
+		const char* const cd = getenv("PC88RUN_CD");
+		struct Disc* const disc = cd && strcmp(cd, "-") ? discOpen(cd) : NULL;
+		pc88.cd.fitted = cd && readFile(argv[1], "cdbios.rom", pc88.cd.bios, sizeof(pc88.cd.bios)) == sizeof(pc88.cd.bios);
+		pc88.cd.volume = 100;
+		pc88.cd.log = cdLog;
+		if (cd && (!pc88.cd.fitted || (!disc && strcmp(cd, "-")))) {
+			printf("no CD-ROM: %s\n", pc88.cd.fitted ? cd : "cdbios.rom");
+		}
 		pc88Power(mode, line24, getenv("PC88RUN_FAST"), (enum Pc88Board) number("PC88RUN_BOARD", PC88_BOARD_NONE));
+		struct Pc88Disc const inDrive = disc ? pc88DiscOf(disc) : (struct Pc88Disc) { 0 };
+		pc88CdInsert(disc ? &inDrive : NULL);
 		pc88InsertTape(tape);
 		static uint8_t image[128 << 10];
 		struct ArqTapeRecord blank = { .image = image, .room = sizeof(image) };
@@ -249,6 +273,10 @@ int main(int argc, char** argv) {
 		arqTapeClose(tape);
 		pc88InsertDisk(0, NULL);
 		pc88InsertDisk(1, NULL);
+		pc88CdInsert(NULL);
+		if (disc) {
+			discClose(disc);
+		}
 		arqDiskClose(disk);
 		arqDiskClose(second);
 	}

@@ -111,8 +111,12 @@ void pc88SoundTo(uint32_t clock) {
 		bool const beeping = (pc88.m.strobe & 0x20) && S.beep < BEEP;
 		int32_t const both = (pc88.muted & 8 ? 0 : S.heard / 2) + sum / 4 + (beeping || (pc88.m.strobe & 0x80) ? 3000 : 0);
 		bool const more = opna && !(pc88.muted & 8);
+		int32_t out[2] = { both + (more ? O.heard[0] : 0), both + (more ? O.heard[1] : 0) };
+		if (pc88.cd.fitted) {
+			pc88CdSound(S.clock, out);
+		}
 		int16_t sample[2];
-		if (resampleSlot(&S.out, &filter, clamped(both + (more ? O.heard[0] : 0)), clamped(both + (more ? O.heard[1] : 0)), sample) && pc88.soundFrames < PC88_SOUND_MOST) {
+		if (resampleSlot(&S.out, &filter, clamped(out[0]), clamped(out[1]), sample) && pc88.soundFrames < PC88_SOUND_MOST) {
 			memcpy(&pc88.samples[pc88.soundFrames++ * 2], sample, sizeof(sample));
 		}
 		S.clock += SLOT;

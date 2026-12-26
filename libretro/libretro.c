@@ -13,6 +13,7 @@
 #include "computer.h"
 #include "spectrum/spectrum.h"
 #include "pc88/pc88.h"
+#include "pc88disc.h"
 #include "x1/x1.h"
 #include "zx81/zx81.h"
 
@@ -49,6 +50,9 @@ static int usualBank;
 static uint8_t* gameData;      // the game's file, kept to start it again
 static size_t gameSize;
 static bool isBeta;  // the game's disks are the Pentagon's
+#define CD_IMAGES "cue|chd|ccd"
+static struct Disc* gameDisc;      // the PC-88's CD
+static bool discAlone;             // with no floppy disks of the game's
 static bool gameIsTape, gameIsDisk, gameIsMemory, gameIsCartridge, gameIsDock, gameIn48;
 static bool gameIsPlus;         // the game is a cartridge for a CPC Plus or a GX4000
 
@@ -190,14 +194,14 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"and again in V1S if the game sets its colours as those did; pick V1S for an older game that still doesn't run. N is for the PC-8001's programs. Applies on Restart.",
 		NULL, "system", { { "auto", "Auto" }, { "v2", "V2" }, { "v1h", "V1H (Fast)" }, { "v1s", "V1S (Standard)" }, { "n", "N" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_pc88_speed", "PC-88 Speed", "Speed",
-		"The processor's. 8 MHz is as on the models of 1986 and after, for programs that are slow or need one of those: many games run too fast with it. Applies on Restart.",
-		NULL, "system", { { "4", "4 MHz" }, { "8", "8 MHz" }, { NULL, NULL } }, "4" },
+		"The processor's. 8 MHz is as on the models of 1986 and after, for programs that are slow or need one of those: many games run too fast with it. Auto: 8 MHz for a CD-ROM, which is made for it. Applies on Restart.",
+		NULL, "system", { { "auto", "Auto" }, { "4", "4 MHz" }, { "8", "8 MHz" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_pc88_sound", "PC-88 Sound Chip", "Sound Chip",
 		"The YM2203 of the PC-8801mkIISR has three FM channels. The YM2608 of the models of 1986 and after has six, in stereo, with drums and samples; a Sound Board II is "
-		"the same one on a card, beside the YM2203. Few games look for either in both places. The drums need the chip's own ROM, ym2608_adpcm_rom.bin. Applies when a game is loaded.",
+		"the same one on a card, beside the YM2203. Few games look for either in both places. The drums need the chip's own ROM, ym2608_adpcm_rom.bin. A CD-ROM game always has the YM2608 built in, as its computer did. Applies when a game is loaded.",
 		NULL, "system", { { "ym2203", "YM2203" }, { "ym2608", "YM2608 Built In" }, { "card", "YM2203 and Sound Board II" }, { NULL, NULL } }, "card" },
 	{ "arq_z80_pc88_memory", "PC-88 Memory Card", "Memory Card",
-		"More memory on a card. A few programs use it, to load from the disk less often or for more music. Save states grow with it. Applies when a game is loaded.",
+		"More memory on a card. A few programs use it, to load from the disk less often or for more music. CD-ROM games have 128 KB at least. Save states grow with it. Applies when a game is loaded.",
 		NULL, "system", { { "none", "None" }, { "128", "128 KB" }, { "512", "512 KB" }, { "1024", "1 MB" }, { "2048", "2 MB" }, { NULL, NULL } }, "none" },
 	{ "arq_z80_pc88_monitor", "PC-88 Monitor", "Monitor",
 		"The 24 kHz one shows 400 lines, and the 15 kHz one 200. Each has its own refresh rate, 55 or 62 Hz. Applies when a game is loaded.",
@@ -504,6 +508,8 @@ void retro_set_environment(retro_environment_t cb) {
 	static const struct retro_controller_description pads[] = { { "Joystick", RETRO_DEVICE_JOYPAD } };
 	static const struct retro_controller_info info[] = { { pads, 1 }, { pads, 1 }, { NULL, 0 } };
 	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*) info);
+	static const struct retro_system_content_info_override whole[] = { { CD_IMAGES, true, false }, { NULL, false, false } };
+	cb(RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE, (void*) whole);   // (a CD isn't read into memory)
 	keysOptions(optionDefinitions, "arq_z80_spec_key_", keyNames);
 	keysOptions(optionDefinitions, "arq_z80_cpc_key_", cpcKeyNames);
 	keysOptions(optionDefinitions, "arq_z80_zx81_key_", zx81KeyNames);
@@ -550,7 +556,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = "tap|tzx|cdt|wav|z80|sna|dsk|ipf|trd|scl|d88|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
+	info->valid_extensions = CD_IMAGES "|tap|tzx|cdt|wav|z80|sna|dsk|ipf|trd|scl|d88|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -1241,6 +1247,7 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0xAF2B6EFA, { "n88_2.rom", "N88_2.ROM", "quasi88/n88_2.rom", "pc8801mk2sr.zip#n88_2.rom", NULL } }, { 0x7713C519, { "n88_3.rom", "N88_3.ROM", "quasi88/n88_3.rom", "pc8801mk2sr.zip#n88_3.rom", NULL } },
 		{ 0x6178BD43, { "n88knj1.rom", "N88KNJ1.ROM", "quasi88/n88knj1.rom", "pc8801mk2sr.zip#kanji1.rom", NULL } }, { 0x154803CC, { "n88knj2.rom", "N88KNJ2.ROM", "quasi88/n88knj2.rom", "pc8801mk2sr.zip#kanji2.rom", NULL } },
 		{ 0x2158D307, { "n88sub.rom", "N88SUB.ROM", "quasi88/n88sub.rom", "disk.rom", NULL } },
+		{ 0x5C230221, { "cdbios.rom", "CDBIOS.ROM", "quasi88/cdbios.rom", "pc8801mc.zip#cdbios.rom", NULL } },
 		{ 0x23C9E0D8, { "ym2608_adpcm_rom.bin", "ym2608.zip#ym2608_adpcm_rom.bin", "pc8801_23.zip#ym2608_adpcm_rom.bin", NULL } },
 		{ 0xA222ECF0, { "ma_disk.rom", "pc80s31k.zip#ma_disk.rom", "mame/bios/pc80s31k.zip#ma_disk.rom", NULL } }, { 0x2447516B, { "m2mr_disk.rom", "pc80s31k.zip#m2mr_disk.rom", "mame/bios/pc80s31k.zip#m2mr_disk.rom", NULL } },
 	};
@@ -1375,6 +1382,32 @@ static bool findX1Roms(void) {
 	return true;
 }
 
+// The PC-88's CD-ROM: the game, or in a playlist, the first of it, with floppy disks after it
+static bool openCd(const char* path) {
+	char whole[4096];
+	snprintf(whole, sizeof(whole), "%s", path);
+	if (arqHasExtension(path, "m3u")) {
+		size_t size = 0;
+		char* const text = (char*) arqReadFile(path, &size);
+		char line[2048] = "";
+		for (const char* at = text; at && *at; at += strcspn(at, "\r\n"), at += strspn(at, "\r\n")) {
+			at += !strncmp(at, "\xEF\xBB\xBF", 3) ? 3 : 0;
+			if (*at != '#') {
+				snprintf(line, sizeof(line), "%.*s", (int) strcspn(at, "|\r\n"), at);
+				break;
+			}
+		}
+		free(text);
+		int const folder = path_is_absolute(line) ? 0 : (int) (path_basename(path) - path);
+		int const n = snprintf(whole, sizeof(whole), "%.*s%s", folder, path, line);
+		if (n < 0 || (size_t) n >= sizeof(whole)) {
+			return false;
+		}
+	}
+	gameDisc = disksIs(whole, CD_IMAGES) && !arqHasExtension(whole, "m3u") ? discOpen(whole) : NULL;
+	return gameDisc;
+}
+
 static bool findPc88Roms(void) {
 	static const uint32_t extensions[4] = { 0x710A63EC, 0xC0BD2AA6, 0xAF2B6EFA, 0x7713C519 };
 	static const char* const names[] = { "n88.rom", "n88_0.rom", "n88_1.rom", "n88_2.rom", "n88_3.rom", "n88sub.rom", "n88knj1.rom" };
@@ -1399,6 +1432,10 @@ static bool findPc88Roms(void) {
 	memset(pc88.kanji[1], 0xFF, sizeof(pc88.kanji[1]));
 	findRom(0x154803CC, PC88_KANJI_SIZE, pc88.kanji[1]);
 	pc88.hasDrums = pc88Board != PC88_BOARD_NONE && findRom(0x23C9E0D8, OPNA_DRUMS, pc88.drums);
+	if (gameDisc && !findRom(0x5C230221, PC88_CD_ROM_SIZE, pc88.cd.bios)) {
+		arqLoadError(environ_cb, log_cb, "arqZ80", "The PC-88's CD-ROM drive needs its ROM in the system folder (cdbios.rom, or MAME's pc8801mc.zip)");
+		return false;
+	}
 	if (!findRom(0x27E1857D, PC88_ROM_SIZE, pc88.nRom) && model == PC88_N) {
 		arqLoadError(environ_cb, log_cb, "arqZ80", "The PC-88's N mode needs its ROM in the system folder (n80.rom)");
 		return false;
@@ -1654,6 +1691,7 @@ static bool openPc88DisksWith(const struct retro_game_info* game) {
 	struct DisksGame const how = {
 		.extensions = "d88", .cylinders = PC88_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = !blank ? 0 : pc88Later ? HIGH_BLANK : LOW_BLANK,
 		.kind = &kind, .more = 1, .insertMore = pc88InsertDisk,
+		.blanks = gameDisc ? 2 : 1, .blankAlone = gameDisc && discAlone, .others = CD_IMAGES,
 	};
 	isCpc = isBeta = isX1 = false;
 	isPc88 = true;  // (which insertDisk goes by)
@@ -1842,7 +1880,12 @@ static bool start(void) {
 		if (!findPc88Roms()) {
 			return false;
 		}
-		pc88Power(model, pc88Monitor, optionIs(environ_cb, "arq_z80_pc88_speed", "8"), pc88Board);
+		uint8_t switches[PC88_SWITCHES];
+		memcpy(switches, pc88.cd.s.switches, sizeof(switches));
+		pc88Power(model, pc88Monitor, !optionIs(environ_cb, "arq_z80_pc88_speed", "4") && (gameDisc || optionIs(environ_cb, "arq_z80_pc88_speed", "8")), pc88Board);
+		if (loaded) {
+			memcpy(pc88.cd.s.switches, switches, sizeof(switches));   // (a battery keeps them)
+		}
 		setClock();
 		if (gameIsTape && n80 == (model == PC88_N) && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
 			pc88StartTape(script);
@@ -1948,8 +1991,27 @@ bool retro_load_game(const struct retro_game_info* game) {
 	cpc.drives.cylinders = 42;
 	cpc.drives.clock = 4000000;
 	memset(cpc.analogue, 63, sizeof(cpc.analogue));
+	bool const isCd = game && game->path && disksIs(game->path, CD_IMAGES) && openCd(game->path);
+	if (isCd) {
+		pc88Board = PC88_BOARD_INSIDE;
+		pc88.cardBanks = pc88.cardBanks ? pc88.cardBanks : 4;
+	}
+	struct Pc88Disc const inDrive = isCd ? pc88DiscOf(gameDisc) : (struct Pc88Disc) { 0 };
+	pc88.cd.fitted = isCd;
+	pc88.cd.volume = 100;
+	pc88CdInsert(isCd ? &inDrive : NULL);
 	bool const isPlaylist = game && arqHasExtension(game->path ? game->path : "", "m3u");
-	if (isPlaylist && openTapes(game)) {
+	if (isCd) {
+		best = PC88_V2;
+		discAlone = !arqHasExtension(game->path, "m3u");
+		gameIsDisk = openPc88Disks(game);
+		if (!gameIsDisk) {
+			// (a playlist of the disc alone)
+			discAlone = true;
+			gameIsDisk = openPc88Disks(game);
+		}
+		isPc88 = true;
+	} else if (isPlaylist && openTapes(game)) {
 		gameIsTape = true;
 		best = tapeModel(game, tapesIn(), tapesName(0));
 	} else if (isPlaylist) {
@@ -2071,6 +2133,12 @@ void retro_unload_game(void) {
 	pc88InsertTape(NULL);
 	zx81InsertTape(NULL, 0, "");
 	disksClose();
+	if (gameDisc) {
+		pc88CdInsert(NULL);
+		pc88.cd.fitted = false;
+		discClose(gameDisc);
+		gameDisc = NULL;
+	}
 	diskIn = NULL;
 	if (basicDisk) {
 		x1InsertDisk(0, NULL);
@@ -2101,6 +2169,11 @@ static size_t cardSize(void) {
 	return isPc88 ? pc88.cardBanks * (size_t) PC88_CARD_BANK : 0;
 }
 
+// And its CD-ROM drive, for a game on one
+static size_t driveSize(void) {
+	return isPc88 && pc88.cd.fitted ? sizeof(pc88.cd.s) : 0;
+}
+
 static bool severalTapes(void) {
 	return tapesCount() > 1 || tapesRecordSize();
 }
@@ -2109,7 +2182,7 @@ size_t retro_serialize_size(void) {
 	size_t size;
 	machine(&size);
 	// (and which tape is in, for a game with several)
-	return loaded ? size + OSK_STATE_SIZE + disksStateSize() + tapesRecordSize() + cardSize() + severalTapes() : 0;
+	return loaded ? size + OSK_STATE_SIZE + disksStateSize() + tapesRecordSize() + cardSize() + driveSize() + severalTapes() : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
@@ -2123,6 +2196,7 @@ bool retro_serialize(void* data, size_t size) {
 	uint8_t* const after = (uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize();
 	tapesRecordSave(after);
 	memcpy(after + tapesRecordSize(), pc88.card, cardSize());
+	memcpy(after + tapesRecordSize() + cardSize(), &pc88.cd.s, driveSize());
 	if (severalTapes()) {
 		((uint8_t*) data)[retro_serialize_size() - 1] = tapesSave();
 	}
@@ -2156,15 +2230,23 @@ bool retro_unserialize(const void* data, size_t size) {
 	}
 	memcpy(m, data, own);
 	memcpy(pc88.card, (const uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize() + tapesRecordSize(), cardSize());
+	memcpy(&pc88.cd.s, (const uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize() + tapesRecordSize() + cardSize(), driveSize());
 	oskLoad((const uint8_t*) data + own, OSK_STATE_SIZE);
 	return isPc88 ? pc88Loaded(model, pc88Monitor) : isX1 ? x1Loaded(model) : isZx81 ? zx81Loaded(model) : isCpc ? cpcLoaded(model) : specLoaded(model);
 }
 
 void* retro_get_memory_data(unsigned id) {
+	// (the memory switches that a CD-ROM's computer keeps with a battery)
+	if (loaded && id == RETRO_MEMORY_SAVE_RAM) {
+		return isPc88 && pc88.cd.fitted ? pc88.cd.s.switches : NULL;
+	}
 	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? NULL : isPc88 ? (void*) pc88.m.ram : isX1 ? (void*) x1.m.ram : isZx81 ? (void*) zx81.m.ram : isCpc ? (void*) cpc.m.ram : (void*) spec.m.ram;
 }
 
 size_t retro_get_memory_size(unsigned id) {
+	if (loaded && id == RETRO_MEMORY_SAVE_RAM) {
+		return isPc88 && pc88.cd.fitted ? PC88_SWITCHES : 0;
+	}
 	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? 0 : isPc88 ? sizeof(pc88.m.ram) : isX1 ? sizeof(x1.m.ram) : isZx81 ? zx81.m.ramSize : isCpc ? sizeof(cpc.m.ram) : sizeof(spec.m.ram);
 }
 

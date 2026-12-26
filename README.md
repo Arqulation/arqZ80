@@ -35,6 +35,8 @@ High-density disks run in the later models' drives, which need `ma_disk.rom`, or
 
 PC-88 Memory Card in the options adds 128 KB to 2 MB, which a few programs use.
 
+PC-88 CD-ROM games are `.cue`, `.chd` or `.ccd` ones, and need `cdbios.rom`, or MAME's `pc8801mc.zip`, in the system folder. They run as on a PC-8801MC: at 8 MHz, with the YM2608 built in and 128 KB more memory. Each has two blank disks, one in each drive, for the games that save on them or copy themselves there. For a game that came with floppy disks as well, make an `.m3u` playlist with the CD on the first line and the disks after it. Hold Stop as it starts to get to BASIC instead of the CD.
+
 The PC-88 has a Sound Board II, with a YM2608, beside its own sound chip; PC-88 Sound Chip in the options takes it out, or builds the YM2608 in as in the later models: six FM channels in stereo, drums and samples, for the games and music disks that look for one. Its drums need `ym2608_adpcm_rom.bin`, which may be in MAME's `ym2608.zip`.
 
 A PC-88 mouse goes in the joystick's socket, and Joystick Socket in the options says which is there. On Auto it's a joystick until a program looks for a mouse. Yours moves it, or the right stick, with R2 and L2 as its left and right buttons then.

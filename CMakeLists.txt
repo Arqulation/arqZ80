@@ -22,6 +22,7 @@ set(CORE_SOURCES
 	src/x1/x1.c
 	src/x1/serial.c
 	src/pc88/pc88.c
+	src/pc88/cd.c
 	src/pc88/mouse.c
 	src/pc88/sub.c
 	src/pc88/tape.c
@@ -73,7 +74,8 @@ target_link_libraries(zx81run arq_z80 m)
 add_executable(x1run tests/x1run.c)
 target_link_libraries(x1run arq_z80 m)
 add_executable(pc88run tests/pc88run.c)
-target_link_libraries(pc88run arq_z80 m)
+target_include_directories(pc88run PRIVATE libretro)
+target_link_libraries(pc88run arq_z80 arqulators-disc m)
 # The X1 turbo's serial chip and mouse
 add_executable(serialtest tests/serialtest.c)
 target_link_libraries(serialtest arq_z80)
@@ -91,7 +93,7 @@ add_library(arq_z80_libretro SHARED libretro/libretro.c)
 if(ANDROID)
 	set_target_properties(arq_z80_libretro PROPERTIES OUTPUT_NAME arq_z80_libretro_android)
 endif()
-target_link_libraries(arq_z80_libretro arq_z80 arqulators-disks arqulators-tapes arqulators-libretro arqulators-archive ZLIB::ZLIB m)
+target_link_libraries(arq_z80_libretro arq_z80 arqulators-disks arqulators-tapes arqulators-disc arqulators-libretro arqulators-archive ZLIB::ZLIB m)
 set_target_properties(arq_z80_libretro PROPERTIES PREFIX "")
 target_link_options(arq_z80_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
 
@@ -100,7 +102,7 @@ option(ARQ_Z80_APP "Build arq_z80, the standalone SDL2 app" OFF)
 if(ARQ_Z80_APP)
 	arqulators_app(arq_z80-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
 		SOURCES libretro/libretro.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
-		LIBS arq_z80 arqulators-disks arqulators-tapes arqulators-libretro)
+		LIBS arq_z80 arqulators-disks arqulators-tapes arqulators-disc arqulators-libretro)
 endif()
 
 # Drives the libretro core like a frontend and checks save states replay exactly

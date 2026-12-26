@@ -66,6 +66,11 @@ static void mapMemory(void) {
 		reads[i] = ram ? &M.ram[at] : n ? &pc88.nRom[at] : i >= 24 && !(M.extension & 1) ? &pc88.extensions[M.misc & 3][at & 0x1FFF] : &pc88.rom[at];
 		writes[i] = &M.ram[at];
 	}
+	if (pc88.cd.fitted && pc88.cd.s.rom && !ram) {
+		for (unsigned i = 0; i < 32; i++) {
+			reads[i] = &pc88.cd.bios[(n ? 0x8000 : 0) + (i << 10)];
+		}
+	}
 	if (M.cardBank < pc88.cardBanks) {   // (another bank isn't the card's, and leaves the computer's memory there)
 		uint8_t* const card = &pc88.card[M.cardBank * PC88_CARD_BANK];
 		for (unsigned i = 0; i < 32; i++) {
@@ -84,10 +89,28 @@ static void mapMemory(void) {
 	if (!ram && !n) {
 		reads[32] = writes[32] = NULL;   // the window
 	}
+	if (pc88.cd.fitted && pc88.cd.s.switchesShown) {
+		reads[56] = writes[56] = NULL;   // the memory switches
+	}
 	setWaits();
 }
 
+static uint8_t* switchAt(uint16_t address) {
+	return pc88.cd.fitted && pc88.cd.s.switchesShown && address >= 0xE000 && address < 0xE000 + PC88_SWITCHES ? &pc88.cd.s.switches[address & 0x7F] : NULL;
+}
+
+// The RAM is there, in the KB that the memory switches are in the way of
+static bool plainRam(void) {
+	return M.misc & MISC_ALU ? !(M.alu[1] & 0x80) : M.plane == 3;
+}
+
 static uint8_t specialRead(uint16_t address) {
+	if (switchAt(address)) {
+		return *switchAt(address);
+	}
+	if (address >= 0xC000 && plainRam()) {
+		return *ramAt(address);
+	}
 	if (address < 0xC000) {
 		return *ramAt((uint16_t) ((address & 0x3FF) + (M.window << 8)));
 	}
@@ -104,6 +127,10 @@ static uint8_t specialRead(uint16_t address) {
 }
 
 static void specialWrite(uint16_t address, uint8_t value) {
+	if (switchAt(address) || (address >= 0xC000 && plainRam())) {
+		*(switchAt(address) ? switchAt(address) : ramAt(address)) = value;
+		return;
+	}
 	if (address < 0xC000) {
 		*ramAt((uint16_t) ((address & 0x3FF) + (M.window << 8))) = value;
 		return;
@@ -251,6 +278,10 @@ static uint8_t portIn(uint16_t port) {
 		pc88SubTo(M.clock);
 		return pc88PortRead(&M.port, &M.sub.port, port);
 	}
+	if (port >= 0x90 && port < 0xA0 && pc88.cd.fitted) {
+		soundTo();
+		return pc88CdRead(port, M.clock);
+	}
 	return port < 0x10 ? keyRow(port) : port >= 0x60 && port <= 0x68 ? pc88DmaRead(port) : 0xFF;
 }
 
@@ -362,6 +393,13 @@ static void portOut(uint16_t port, uint8_t value) {
 	default:
 		if (port >= 0x60 && port <= 0x68) {
 			pc88DmaWrite(port, value);
+		} else if (port >= 0x90 && port < 0xA0 && pc88.cd.fitted) {
+			soundTo();
+			pc88CdWrite(port, value, M.clock);
+			mapMemory();
+		} else if (port == 0xF2 && pc88.cd.fitted) {
+			pc88.cd.s.switchesShown = !(value & 1);
+			mapMemory();
 		}
 	}
 }
@@ -443,6 +481,10 @@ void pc88RunFrame(void) {
 		uint32_t const from = M.clock;
 		interrupts();
 		z80Instruction();
+		if (pc88.cd.next <= (int32_t) M.clock && pc88.cd.fitted) {
+			soundTo();
+			pc88CdTo(M.clock);
+		}
 		clockTo(M.clock - from);
 		if (M.clock >= M.sound.clock + 64) {
 			soundTo();
@@ -452,6 +494,9 @@ void pc88RunFrame(void) {
 	}
 	uint32_t const over = M.clock;
 	pc88SoundFrame(over);
+	if (pc88.cd.fitted) {
+		pc88CdFrame(over);
+	}
 	pc88SubFrame(over);
 	pc88TapeFrame(over);
 	pc88MouseFrame(over);
@@ -501,6 +546,7 @@ void pc88Reset(void) {
 	pc88SubReset();
 	pc88SerialReset();
 	pc88MousePower();
+	pc88CdReset();
 	mapMemory();
 }
 
@@ -518,6 +564,7 @@ void pc88Power(unsigned mode, bool line24, bool eight, enum Pc88Board board) {
 	pc88.drives.unpolled = true;   // (the disk unit's ROM tests a drive with one seek, and a change told of then fails it)
 	pc88SetTime(2557u * DAY);   // 1 January 1987
 	z80Power(MOSFET_NMOS);
+	pc88CdPower();
 	pc88SubPower();
 	pc88SoundPower();
 	pc88Reset();
@@ -543,6 +590,9 @@ bool pc88Loaded(unsigned mode, bool line24) {
 	pc88SubLoaded();
 	pc88TapeLoaded();
 	pc88MouseLoaded();
+	if (pc88.cd.fitted) {
+		pc88CdLoaded();
+	}
 	mapMemory();
 	return true;
 }

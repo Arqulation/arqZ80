@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "cd.h"
+
 #include "ay8910.h"
 #include "opn.h"
 #include "opna.h"
@@ -190,6 +192,7 @@ struct Pc88 {
 	// A memory card in 32K banks, which are in the state beside m; 0 for none
 	unsigned cardBanks;
 	uint8_t card[PC88_CARD_MOST * PC88_CARD_BANK];
+	struct Pc88Cd cd;       // the CD-ROM drive, whose state is beside m too
 	struct ArqTapeRecord* record;   // the tape can be recorded on
 	uint8_t keys[PC88_KEYS];  // 1 held
 	uint8_t stick;

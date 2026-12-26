@@ -414,14 +414,15 @@ static void geometry(struct retro_game_geometry* g) {
 
 static void giveInputs(void);
 
-// What's in the X1's second drive, or the PC-88's. The blank disk isn't put there by itself.
+// What's in the X1's second drive, or the PC-88's. The blank disk isn't put there by itself,
+// but for a CD's game, which can want one in each.
 static void readDrive2(void) {
 	static const struct OptionChoice which[] = { { "auto", 0 }, { "1", 1 }, { "2", 2 }, { "3", 3 }, { "4", 4 }, { "5", 5 }, { "6", 6 }, { "7", 7 }, { "8", 8 }, { "none", DISKS_NONE } };
 	static int before = -1;
 	int const now = optionChoice(environ_cb, isPc88 ? "arq_z80_pc88_drive2" : "arq_z80_x1_drive2", which, 10, 0);
 	// (A state loaded brings its own back, until the option is changed)
 	if (now != before || !loaded) {
-		disksBeside(1, now || disksCount() > 1 ? (unsigned) now : DISKS_NONE);
+		disksBeside(1, now || disksCount() > 1 || (gameDisc && discAlone) ? (unsigned) now : DISKS_NONE);
 		before = now;
 	}
 }

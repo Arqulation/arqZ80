@@ -320,6 +320,38 @@ enum Pc88Script pc88TapeKind(const struct ArqTape* t) {
 	return byteAt(t, n + 7) >= 0x80 ? PC88_SCRIPT_N_BASIC : clocksPerByte(t) > (BYTE_1200 + BYTE_600) / 2 ? PC88_SCRIPT_BASIC_600 : PC88_SCRIPT_BASIC;
 }
 
+// Whether the N-BASIC program that a tape starts with has a statement of N80-BASIC's, CMD, which N-BASIC takes for its disk's
+bool pc88TapeWantsN80(const struct ArqTape* t) {
+	enum { CMD = 0xB8, REM = 0x8F, DATA = 0x84, NAME = 6, LINE = 4 };
+	if (pc88TapeKind(t) != PC88_SCRIPT_N_BASIC) {
+		return false;
+	}
+	uint32_t n = 0;
+	while (byteAt(t, n) == 0xD3) {
+		n++;
+	}
+	n += NAME;
+	while (n < 0x8000 && (byteAt(t, n) > 0 || byteAt(t, n + 1) > 0)) {   // (a line begins with where the next is, and its number)
+		bool starts = true, quoted = false, rest = false;
+		int c;
+		for (n += LINE; (c = byteAt(t, n)) > 0; n++) {
+			if (starts && !quoted && c == CMD) {
+				return true;
+			}
+			quoted ^= c == '"';
+			if (quoted || rest || c == ' ') {
+				continue;
+			}
+			rest = c == REM || (starts && c == DATA);
+			starts = c == ':';
+			// A number is a byte that says how long it is, then itself
+			n += c == 0x0B || c == 0x0C || c == 0x0E || c == 0x1C ? 2 : c == 0x0F ? 1 : c == 0x1D ? 4 : c == 0x1F ? 8 : 0;
+		}
+		n++;
+	}
+	return false;
+}
+
 // Past the machine code file at n
 static uint32_t pastFile(const struct ArqTape* t, uint32_t n) {
 	n += 4;

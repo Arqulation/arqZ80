@@ -74,6 +74,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] PC-88: the YM2608 (Arqulators), built in as in the later models, or as a Sound Board II
 - [x] PC-88: the later models' disk drives, for high-density and 80-track disks
 - [x] PC-88: the PC-8801MC's CD-ROM drive, with its music and faders, and floppy disks beside it
+- [x] PC-88: the PC-8001mkII's N80 mode, and the PC-8001's disks in the N mode by themselves
+- [ ] PC-88: the PC-8001mkIISR's mode, which a few disks and tapes ask for
 - [ ] PC-88: the PC-8801MC's dictionary ROM, and the level meters of its CD player
 
 ## Open questions about the hardware
@@ -111,5 +113,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - The PC-88's waits are M88's figures, measured by others: nothing here has been compared with the real computer. In V1S its
   notes give 42 T-states for each access to the graphics while the picture is drawn, and its table 30 for every access
   anywhere; here it's 42, for the graphics alone. The time that bringing the text takes from the processor is counted by itself.
+- The PC-8001mkII's four colours. Here they're M88's: black, red, green, or blue, magenta, cyan, and the one that's chosen. MAME
+  has red, green and magenta, and marks that as unfinished.
 - How loud a PC-88's YM2608 is beside its PSG. Here one of its FM channels is as loud as one of the YM2203's, so that music
   written for either has the same balance. MAME has the YM2608's FM half as loud again beside the PSG, and says that's unconfirmed.

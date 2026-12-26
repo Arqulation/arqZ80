@@ -29,8 +29,9 @@ enum {
 	PC88_ROM_SIZE = 0x8000, PC88_KANJI_SIZE = 0x20000, PC88_SUB_ROM_SIZE = 0x800, PC88_LATER_ROM_SIZE = 0x2000, PC88_CYLINDERS_LATER = 84,
 };
 
-// The switch on its front
-enum Pc88Mode { PC88_V2, PC88_V1H, PC88_V1S, PC88_N };
+// The switch on its front. The last is another computer, the PC-8001mkII, in its N80 mode: it has that one's ROM, one plane of
+// graphics at 8000 and other meanings for port 31, and the rest as in N
+enum Pc88Mode { PC88_V2, PC88_V1H, PC88_V1S, PC88_N, PC88_N80 };
 
 // A key: 1 + its row * 8 + its bit
 #define PC88_AT(row, bit) (1 + (row) * 8 + (bit))
@@ -188,7 +189,7 @@ struct Pc88State {
 struct Pc88 {
 	struct Pc88State m;
 	// What isn't the machine's own state
-	uint8_t rom[PC88_ROM_SIZE], extensions[4][0x2000], nRom[PC88_ROM_SIZE];
+	uint8_t rom[PC88_ROM_SIZE], extensions[4][0x2000], nRom[PC88_ROM_SIZE], n80Rom[PC88_ROM_SIZE];
 	uint8_t kanji[2][PC88_KANJI_SIZE], subRom[PC88_LATER_ROM_SIZE];   // (the mkIISR's disk unit has 2 KB)
 	bool later;             // the next pc88Power puts in the later models' disk unit, for high density and 80 tracks; subRom is its own
 	struct Upd765Drives drives;
@@ -229,9 +230,11 @@ void pc88InsertTape(const struct ArqTape* tape);
 void pc88InsertBlank(struct ArqTapeRecord* record, const struct ArqTape* tape);
 void pc88TapeGrew(const struct ArqTape* tape);
 bool pc88TapeRuns(void);        // it's loading, or being started
-// How a tape is started, by the machine it was recorded for (the two of N are for PC88_N), and that done after pc88Power
+// How a tape is started, by the machine it was recorded for (the two of N are for PC88_N or PC88_N80), and that done after pc88Power
 enum Pc88Script { PC88_SCRIPT_NONE, PC88_SCRIPT_BASIC, PC88_SCRIPT_BASIC_600, PC88_SCRIPT_N_BASIC, PC88_SCRIPT_MONITOR, PC88_SCRIPT_N_MONITOR };
 enum Pc88Script pc88TapeKind(const struct ArqTape* tape);
+bool pc88DiskWantsN(struct ArqDisk* disk);   // it starts in N-BASIC, without looking which BASIC it's in
+bool pc88TapeWantsN80(const struct ArqTape* tape);   // it's in N80-BASIC, for PC88_N80
 void pc88StartTape(enum Pc88Script script);
 // A .n80, the PC-8001's memory from 8000 to FF3F with a program in it. After pc88Power in PC88_N
 bool pc88LoadMemory(const uint8_t* file, size_t size);

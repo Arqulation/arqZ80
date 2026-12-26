@@ -19,6 +19,7 @@ enum { KIND_NONE = 1, KIND_COLOUR = 2 };
 enum { DMA_TEXT = 2, DMA_TEXT_ON = 1 << DMA_TEXT, DMA_STOPS = 0x40, DMA_AGAIN = 0x80 };
 // A character's style: the first byte its colour (bits 5 to 7) and whether it's of blocks, the second how it's shown
 enum { STYLE_BLOCKS = 0x10, STYLE_COLOUR = 0x08 };
+enum { N80_ONE = 4, N80_GRAPHICS = 8, N80_FOUR = 0x10 };   // the PC-8001mkII's port 31: with N80_FOUR, N80_ONE is for its other colours
 enum { STYLE_SECRET = 1, STYLE_BLINKS = 2, STYLE_REVERSE = 4, STYLE_OVER = 0x10, STYLE_UNDER = 0x20, STYLE_MONO_BLOCKS = 0x80 };
 enum { FIXED = 8, BACKGROUND = 16 };   // in a line's dots: the palette's colours, the eight fixed ones, and the one behind
 
@@ -244,6 +245,20 @@ static void drawGraphics(uint8_t* dots, unsigned y) {
 	}
 }
 
+// The PC-8001mkII's one plane: 640 dots, in the text's colours or all in one, or 320 of four colours
+static void drawN80(uint8_t* dots, unsigned y) {
+	const uint8_t* const from = &M.graphics[0][(M.line24 ? y / 2 : y) * 80];
+	for (unsigned i = 0; i < 80; i++) {
+		if (M.control & N80_FOUR) {
+			for (unsigned x = 0; x < 8; x++) {
+				dots[i * 8 + x] = from[i] >> (6 - (x & 6)) & 3;
+			}
+		} else if (from[i] && !(M.layers & 2)) {
+			put(&dots[i * 8], spread[from[i]], M.control & N80_ONE ? 1 : (uint8_t) (colourAt(i) + FIXED));
+		}
+	}
+}
+
 static void drawText(uint8_t* dots, unsigned row, unsigned y) {
 	const uint8_t* const font = &pc88.kanji[0][0x1000];
 	bool const wide = !(M.width & 1);
@@ -308,10 +323,10 @@ void pc88VideoLine(void) {
 		return;
 	}
 	uint8_t dots[PC88_WIDTH];
-	bool const graphics = M.control & 8;
-	memset(dots, graphics && (M.control & 0x10) ? 0 : BACKGROUND, sizeof(dots));
+	bool const graphics = M.control & 8, n80 = M.mode == PC88_N80;
+	memset(dots, (n80 || graphics) && (M.control & (n80 ? N80_FOUR | N80_ONE : 0x10)) ? 0 : BACKGROUND, sizeof(dots));
 	if (graphics) {
-		drawGraphics(dots, y);
+		(n80 ? drawN80 : drawGraphics)(dots, y);
 	}
 	if (T.fetching && (T.status & TEXT_ON) && shown && within < T.height && !(M.layers & 1)) {
 		drawText(dots, row, within);
@@ -321,8 +336,16 @@ void pc88VideoLine(void) {
 		colours[i] = colourOf(M.palette[i][1], M.palette[i][2], M.palette[i][0]);
 		colours[FIXED + i] = colourOf(i & 2 ? 7 : 0, i & 4 ? 7 : 0, i & 1 ? 7 : 0);
 	}
-	unsigned const back = M.background >> 4;
+	unsigned const back = n80 ? M.control >> 5 : M.background >> 4;
 	colours[BACKGROUND] = colourOf(back & 2 ? 7 : 0, back & 4 ? 7 : 0, back & 1 ? 7 : 0);
+	if (n80) {   // no palette: black, red, green and the background's, or blue, magenta, cyan and that
+		bool const four = M.control & N80_FOUR;
+		uint16_t const blue = four && (M.control & N80_ONE) ? 0x1F : 0;
+		colours[0] = blue;
+		colours[1] = four ? 0xF800 | blue : colours[BACKGROUND];
+		colours[2] = 0x07E0 | blue;
+		colours[3] = colours[BACKGROUND];
+	}
 	uint16_t* const out = &pc88.picture[y * PC88_WIDTH];
 	for (unsigned x = 0; x < PC88_WIDTH; x++) {
 		out[x] = colours[dots[x]];

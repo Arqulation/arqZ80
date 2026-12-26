@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 // Runs a PC-8801mkIISR with no frontend: pc88run <folder of ROMs> <folder for pictures, or -> <disk or tape, or ->...
 //   PC88RUN_FRAMES=n     how long each runs (1800)
-//   PC88RUN_MODE=n       V2 (0), V1H (1), V1S (2) or N (3)
+//   PC88RUN_MODE=n       V2 (0), V1H (1), V1S (2), N (3) or N80 (4)
 //   PC88RUN_FAST=1       the CPU runs at 8 MHz
 //   PC88RUN_LATER=1      the later models' disk unit, with ma_disk.rom
 //   PC88RUN_CARD=n       a memory card of n banks of 32K
@@ -20,6 +20,7 @@
 //   PC88RUN_TYPE=text    typed from frame PC88RUN_FROM (400) on, a key every 8 frames (~ is RETURN)
 //   PC88RUN_KEYS=1       keys and the joystick are pressed for the second half
 //   PC88RUN_EVERY=n      a picture every n frames
+//   PC88RUN_COPIES=1     drives 3 and 4 are drives 1 and 2 again
 //   PC88RUN_CHECK=1      a state is saved and loaded after every frame, which must change nothing
 //   PC88RUN_DUMP=folder  the machine's state at the end is written there
 //   PC88RUN_TRACE=1      where both processors are, at each picture
@@ -133,6 +134,7 @@ int main(int argc, char** argv) {
 	}
 	readFile(argv[1], "n88knj2.rom", pc88.kanji[1], PC88_KANJI_SIZE);
 	readFile(argv[1], "n80.rom", pc88.nRom, sizeof(pc88.nRom));
+	readFile(argv[1], "n80_2.rom", pc88.n80Rom, sizeof(pc88.n80Rom));
 	pc88.hasDrums = readFile(argv[1], "ym2608_adpcm_rom.bin", pc88.drums, sizeof(pc88.drums)) == sizeof(pc88.drums);
 	FILE* const pcm = getenv("PC88RUN_PCM") ? fopen(getenv("PC88RUN_PCM"), "wb") : NULL;
 	for (unsigned i = 0; i < 4; i++) {
@@ -145,11 +147,11 @@ int main(int argc, char** argv) {
 	bool const line24 = !getenv("PC88RUN_15");
 	int const frames = number("PC88RUN_FRAMES", 1800), every = number("PC88RUN_EVERY", 0), typing = number("PC88RUN_FROM", 400);
 	for (int n = 3; n < argc; n++) {
-		pc88.drives = (struct Upd765Drives) { .heads = { 2, 2 }, .cylinders = PC88_CYLINDERS, .clock = 4000000 };
+		pc88.drives = (struct Upd765Drives) { .heads = { 2, 2 }, .cylinders = PC88_CYLINDERS, .four = !getenv("PC88RUN_COPIES"), .clock = 4000000 };
 		bool const memory = strstr(argv[n], ".n80");
 		struct ArqTape* const tape = !memory && strcmp(argv[n], "-") ? openTape(argv[n]) : NULL;
 		enum Pc88Script const script = tape ? (enum Pc88Script) number("PC88RUN_SCRIPT", (int) pc88TapeKind(tape)) : PC88_SCRIPT_NONE;
-		unsigned const mode = memory ? PC88_N : !tape || getenv("PC88RUN_MODE") ? asked : script == PC88_SCRIPT_N_BASIC || script == PC88_SCRIPT_N_MONITOR ? PC88_N : PC88_V1S;
+		unsigned const mode = memory ? PC88_N : !tape || getenv("PC88RUN_MODE") ? asked : script == PC88_SCRIPT_N_BASIC || script == PC88_SCRIPT_N_MONITOR ? pc88TapeWantsN80(tape) ? PC88_N80 : PC88_N : PC88_V1S;
 		pc88.cardBanks = (unsigned) number("PC88RUN_CARD", 0);
 		// PC88RUN_CD=image (- for an empty drive): a CD-ROM drive, with cdbios.rom among the ROMs
 		const char* const cd = getenv("PC88RUN_CD");

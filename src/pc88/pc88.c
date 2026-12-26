@@ -14,7 +14,7 @@ struct Pc88 pc88;
 
 enum { DAY = 86400 };
 enum { LEVEL_SERIAL, LEVEL_BLANK, LEVEL_CLOCK, LEVEL_SOUND = 4 };
-enum { CONTROL_RAM = 2, CONTROL_N = 4 };
+enum { CONTROL_RAM = 2, CONTROL_N = 4, CONTROL_N80 = 1 };
 enum { MISC_MAIN = 0x10, MISC_ANALOGUE = 0x20, MISC_ALU = 0x40, MISC_SILENT = 0x80 };
 enum { STROBE_CLOCK_LATCH = 2, STROBE_CLOCK = 4, STROBE_QUICK = 0x10, STROBE_SOCKET = 0x40 };
 enum { DOTS_15 = 14318181, DOTS_24 = 21052600 };
@@ -43,11 +43,11 @@ static uint8_t* ramAt(uint16_t address) {
 // others. The graphics are shared with the picture, and in V1S wait for it to end unless the program asks for quick access.
 // At 8 MHz they're T-states of that, and there's always one at least
 static void setWaits(void) {
-	bool const slow = M.mode == PC88_V1S || M.mode == PC88_N, quick = M.strobe & STROBE_QUICK;
+	bool const slow = M.mode >= PC88_V1S, quick = M.strobe & STROBE_QUICK;
 	static const uint8_t shared[2][3][2] = { { { 2, 1 }, { 42, 1 }, { 4, 3 } }, { { 5, 3 }, { 72, 7 }, { 8, 4 } } };
 	uint8_t const graphics = shared[M.eight][slow ? 1 + quick : 0][M.blank];
 	memset(waits, slow || M.eight, sizeof(waits));
-	for (unsigned i = 48; i < 64; i++) {
+	for (unsigned i = M.mode == PC88_N80 ? 32 : 48; i < 64; i++) {
 		waits[i] = reads[i] ? waits[i] : graphics;
 	}
 	if ((M.eight || !slow) && !M.blank && !(M.misc & MISC_MAIN) && pc88TextShared()) {
@@ -59,7 +59,34 @@ static void setWaits(void) {
 
 enum { CARD_READ = 1, CARD_WRITE = 0x10 };
 
+static void mapCard(void) {
+	if (M.cardBank < pc88.cardBanks) {   // (another bank isn't the card's, and leaves the computer's memory there)
+		uint8_t* const card = &pc88.card[M.cardBank * PC88_CARD_BANK];
+		for (unsigned i = 0; i < 32; i++) {
+			reads[i] = M.cardMode & CARD_READ ? &card[i << 10] : reads[i];
+			writes[i] = M.cardMode & CARD_WRITE ? &card[i << 10] : writes[i];
+		}
+	}
+}
+
+// The PC-8001mkII's: its ROM's last 8 KB are there or a cartridge's are, and the graphics are at 8000
+static void mapN80(void) {
+	static const uint8_t none[0x400] = { [0 ... 0x3FF] = 0xFF };
+	for (unsigned i = 0; i < 64; i++) {
+		uint8_t* const at = &M.ram[i << 10];
+		bool const graphics = i >= 32 && i < 48 && M.plane == 0;
+		reads[i] = graphics ? NULL : i >= 32 || (M.control & CONTROL_RAM) ? at : i < 24 || (M.control & CONTROL_N80) ? &pc88.n80Rom[i << 10] : none;
+		writes[i] = graphics ? NULL : at;
+	}
+	mapCard();
+	setWaits();
+}
+
 static void mapMemory(void) {
+	if (M.mode == PC88_N80) {
+		mapN80();
+		return;
+	}
 	bool const ram = M.control & CONTROL_RAM, n = M.control & CONTROL_N;
 	for (unsigned i = 0; i < 32; i++) {
 		unsigned const at = i << 10;
@@ -71,13 +98,7 @@ static void mapMemory(void) {
 			reads[i] = &pc88.cd.bios[(n ? 0x8000 : 0) + (i << 10)];
 		}
 	}
-	if (M.cardBank < pc88.cardBanks) {   // (another bank isn't the card's, and leaves the computer's memory there)
-		uint8_t* const card = &pc88.card[M.cardBank * PC88_CARD_BANK];
-		for (unsigned i = 0; i < 32; i++) {
-			reads[i] = M.cardMode & CARD_READ ? &card[i << 10] : reads[i];
-			writes[i] = M.cardMode & CARD_WRITE ? &card[i << 10] : writes[i];
-		}
-	}
+	mapCard();
 	if (M.misc & MISC_ALU) {
 		M.plane = 3;   // (a plane chosen before is let go for good)
 	}
@@ -105,6 +126,9 @@ static bool plainRam(void) {
 }
 
 static uint8_t specialRead(uint16_t address) {
+	if (M.mode == PC88_N80) {
+		return M.graphics[0][address & 0x3FFF];
+	}
 	if (switchAt(address)) {
 		return *switchAt(address);
 	}
@@ -127,6 +151,10 @@ static uint8_t specialRead(uint16_t address) {
 }
 
 static void specialWrite(uint16_t address, uint8_t value) {
+	if (M.mode == PC88_N80) {
+		M.graphics[0][address & 0x3FFF] = value;
+		return;
+	}
 	if (switchAt(address) || (address >= 0xC000 && plainRam())) {
 		*(switchAt(address) ? switchAt(address) : ramAt(address)) = value;
 		return;
@@ -230,7 +258,10 @@ static void clockShifts(void) {
 // --- Ports ---
 
 static uint8_t switches(unsigned n) {
-	bool const n80 = M.mode == PC88_N;
+	bool const n80 = M.mode >= PC88_N;
+	if (M.mode == PC88_N80 && !n) {
+		return 0xFF;   // N80-BASIC
+	}
 	// 30: N88-BASIC, and the rest as they came, with DEL kept when it's heard (or a tape's FF is lost); 31: 8 bits, no parity, and the mode
 	return n ? (uint8_t) (0x39 | (M.mode == PC88_V2 ? 0 : 0x80) | (M.mode == PC88_V1S || n80 ? 0 : 0x40)) : (uint8_t) (0xD2 | (n80 ? 0 : 1) | (n80 ? 0x04 : 0));
 }
@@ -357,8 +388,10 @@ static void portOut(uint16_t port, uint8_t value) {
 		break;
 	}
 	case 0x5C: case 0x5D: case 0x5E: case 0x5F:
-		M.plane = port & 3;
-		mapMemory();
+		if (M.mode != PC88_N80 || port == 0x5C || port == 0x5F) {   // (it has the first plane alone)
+			M.plane = port & 3;
+			mapMemory();
+		}
 		break;
 	case 0x70: M.window = value; break;
 	case 0x71:
@@ -468,6 +501,29 @@ void pc88SerialAsks(bool ready) {
 	M.pending = (uint8_t) (ready && (M.mask & 4) ? M.pending | 1 << LEVEL_SERIAL : M.pending & ~(1 << LEVEL_SERIAL));
 }
 
+// A disk for N-BASIC mostly asks the ROM which BASIC it's in, and changes the mode itself. One for the PC-8001 alone may begin
+// with what's only right there, or go on without a look
+bool pc88DiskWantsN(struct ArqDisk* disk) {
+	static const struct { uint8_t length, code[15]; } starts[] = {
+		{ 6, { 0x21, 0xFE, 0xFF, 0x22, 0x52, 0xEB } },   // that BASIC's variables set
+		{ 6, { 0xAF, 0x32, 0x4D, 0xEB, 0x32, 0x98 } },
+		{ 10, { 0xC3, 0xD4, 0xC0, 0, 0, 0x3E, 0x0F, 0xCD, 0x83, 0x01 } },   // a disk BASIC that many have. It sends to the disk unit by the ROM's 0183
+		{ 15, { 0xF3, 0x21, 0x00, 0xC0, 0x11, 0x00, 0x81, 0x01, 0x00, 0x01, 0xED, 0xB0, 0xC3, 0x0F, 0x81 } },   // CP/M
+	};
+	static const uint8_t command[] = { 0xCD, 0x7C, 0x01 };   // LD A,n / CALL 017C: a command to the disk unit
+	uint8_t s[DISK_SECTOR / 2];
+	unsigned first;
+	if (!disk || !diskSmallSector(disk, 0, 0, 0, s, &first)) {
+		return false;
+	}
+	for (unsigned i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
+		if (!memcmp(s, starts[i].code, starts[i].length)) {
+			return true;
+		}
+	}
+	return s[0] == 0x3E && !memcmp(s + 2, command, sizeof(command));
+}
+
 bool pc88WantsV1(void) {
 	return M.mode == PC88_V2 && M.digitalFor == 0xFF;
 }
@@ -559,7 +615,7 @@ void pc88Power(unsigned mode, bool line24, bool eight, enum Pc88Board board) {
 	memset(pc88.card, 0, pc88.cardBanks * PC88_CARD_BANK);
 	M.board = board;
 	M.mode = mode;
-	M.line24 = line24;
+	M.line24 = line24 && mode != PC88_N80;   // (that computer has a 15 kHz one)
 	M.eight = eight;
 	pc88.drives.unpolled = true;   // (the disk unit's ROM tests a drive with one seek, and a change told of then fails it)
 	pc88SetTime(2557u * DAY);   // 1 January 1987
@@ -571,7 +627,7 @@ void pc88Power(unsigned mode, bool line24, bool eight, enum Pc88Board board) {
 }
 
 bool pc88Loaded(unsigned mode, bool line24) {
-	if (M.mode != mode || M.line24 != line24 || M.sub.later != pc88.later) {
+	if (M.mode != mode || M.line24 != (line24 && mode != PC88_N80) || M.sub.later != pc88.later) {
 		return false;
 	}
 	z80Loaded();

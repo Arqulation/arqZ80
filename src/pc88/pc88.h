@@ -99,7 +99,9 @@ struct Pc88State {
 	} dma;
 	// The rest
 	uint8_t portData;        // port 10
-	uint8_t clockCommand, spare[2];
+	uint8_t clockCommand;
+	uint8_t eight;           // the CPU runs at 8 MHz. All the clocks here go on counting T-states of 4 MHz,
+	uint8_t half;            // and this is the half of one that it's past that
 	uint8_t clockShift[5];
 	uint32_t time, timeRest; // the clock's, in seconds since 1980 began, and the T-states since the last
 	uint16_t kanji[2];
@@ -168,7 +170,7 @@ struct Pc88 {
 };
 extern struct Pc88 pc88;
 
-void pc88Power(unsigned mode, bool line24);
+void pc88Power(unsigned mode, bool line24, bool eight);
 void pc88Reset(void);
 void pc88RunFrame(void);
 // The program is made for V1, and the machine is in V2: it gives the palette the values of before the mkIISR. (An analogue
@@ -236,5 +238,5 @@ void pc88TextWrite(unsigned port, uint8_t value);
 uint8_t pc88TextRead(unsigned port);
 void pc88DmaWrite(unsigned port, uint8_t value);
 uint8_t pc88DmaRead(unsigned port);
-bool pc88TextShared(void);      // it's being brought from that RAM
+bool pc88TextShared(void);      // it's being brought from RAM where the CPU waits a little for that
 bool pc88FastText(void);        // the text has RAM of its own

@@ -4,6 +4,7 @@
 // Runs a PC-8801mkIISR with no frontend: pc88run <folder of ROMs> <folder for pictures, or -> <disk or tape, or ->...
 //   PC88RUN_FRAMES=n     how long each runs (1800)
 //   PC88RUN_MODE=n       V2 (0), V1H (1), V1S (2) or N (3)
+//   PC88RUN_FAST=1       the CPU runs at 8 MHz
 //   PC88RUN_PAD=1        its digits are the number pad's
 //   PC88RUN_MOUSE=n      the mouse moves n right and down a frame, for 60 frames in each 120, and back
 //   PC88RUN_AFTER=n      end n frames after a tape has been started and has stopped
@@ -127,7 +128,7 @@ int main(int argc, char** argv) {
 		struct ArqTape* const tape = !memory && strcmp(argv[n], "-") ? openTape(argv[n]) : NULL;
 		enum Pc88Script const script = tape ? (enum Pc88Script) number("PC88RUN_SCRIPT", (int) pc88TapeKind(tape)) : PC88_SCRIPT_NONE;
 		unsigned const mode = memory ? PC88_N : !tape || getenv("PC88RUN_MODE") ? asked : script == PC88_SCRIPT_N_BASIC || script == PC88_SCRIPT_N_MONITOR ? PC88_N : PC88_V1S;
-		pc88Power(mode, line24);
+		pc88Power(mode, line24, getenv("PC88RUN_FAST"));
 		pc88InsertTape(tape);
 		pc88StartTape(script);
 		if (memory) {

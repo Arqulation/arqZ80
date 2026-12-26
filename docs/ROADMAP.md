@@ -68,7 +68,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] PC-88: the mouse in the joystick's socket, there by itself once a program looks for it
 - [ ] PC-88: saving to tape, the serial mouse
 - [x] PC-88: the waits on its memory, by mode, by whether the picture is being drawn, and with quick access to the graphics
-- [ ] PC-88: later models' 8 MHz, high-density disks, more memory, Sound Board II and CD-ROM
+- [x] PC-88: the later models' 8 MHz, with its own waits. The disk unit stays at 4 MHz
+- [ ] PC-88: high-density disks, more memory, Sound Board II and CD-ROM
 
 ## Open questions about the hardware
 

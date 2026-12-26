@@ -189,6 +189,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"The switch on the front of the PC-8801mkIISR. V2 is for games of 1985 and after, and V1S or V1H for those made for the PC-8801s before it. Auto starts in V2, "
 		"and again in V1S if the game sets its colours as those did; pick V1S for an older game that still doesn't run. N is for the PC-8001's programs. Applies on Restart.",
 		NULL, "system", { { "auto", "Auto" }, { "v2", "V2" }, { "v1h", "V1H (Fast)" }, { "v1s", "V1S (Standard)" }, { "n", "N" }, { NULL, NULL } }, "auto" },
+	{ "arq_z80_pc88_speed", "PC-88 Speed", "Speed",
+		"The processor's. 8 MHz is as on the models of 1986 and after, for programs that are slow or need one of those: many games run too fast with it. Applies on Restart.",
+		NULL, "system", { { "4", "4 MHz" }, { "8", "8 MHz" }, { NULL, NULL } }, "4" },
 	{ "arq_z80_pc88_monitor", "PC-88 Monitor", "Monitor",
 		"The 24 kHz one shows 400 lines, and the 15 kHz one 200. Each has its own refresh rate, 55 or 62 Hz. Applies when a game is loaded.",
 		NULL, "system", { { "24", "24 kHz" }, { "15", "15 kHz" }, { NULL, NULL } }, "24" },
@@ -1783,7 +1786,7 @@ static bool start(void) {
 		if (!findPc88Roms()) {
 			return false;
 		}
-		pc88Power(model, pc88Monitor);
+		pc88Power(model, pc88Monitor, optionIs(environ_cb, "arq_z80_pc88_speed", "8"));
 		setClock();
 		if (gameIsTape && n80 == (model == PC88_N) && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
 			pc88StartTape(script);

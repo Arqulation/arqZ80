@@ -40,17 +40,19 @@ static uint8_t* ramAt(uint16_t address) {
 }
 
 // How long the CPU waits for its memory: a T-state for each access in V1S and N, as in the first PC-8801, and none in the
-// others. The graphics are shared with the picture, and in V1S wait for it to end unless the program asks for quick access
+// others. The graphics are shared with the picture, and in V1S wait for it to end unless the program asks for quick access.
+// At 8 MHz they're T-states of that, and there's always one at least
 static void setWaits(void) {
 	bool const slow = M.mode == PC88_V1S || M.mode == PC88_N, quick = M.strobe & STROBE_QUICK;
-	uint8_t const graphics = slow ? (quick ? (M.blank ? 3 : 4) : M.blank ? 1 : 42) : M.blank ? 1 : 2;
-	memset(waits, slow, sizeof(waits));
+	static const uint8_t shared[2][3][2] = { { { 2, 1 }, { 42, 1 }, { 4, 3 } }, { { 5, 3 }, { 72, 7 }, { 8, 4 } } };
+	uint8_t const graphics = shared[M.eight][slow ? 1 + quick : 0][M.blank];
+	memset(waits, slow || M.eight, sizeof(waits));
 	for (unsigned i = 48; i < 64; i++) {
 		waits[i] = reads[i] ? waits[i] : graphics;
 	}
-	if (!slow && !M.blank && !(M.misc & MISC_MAIN) && pc88TextShared()) {
+	if ((M.eight || !slow) && !M.blank && !(M.misc & MISC_MAIN) && pc88TextShared()) {
 		for (unsigned i = 60; i < 64; i++) {
-			waits[i] = reads[i] ? 1 : waits[i];
+			waits[i] = reads[i] ? 1 + M.eight : waits[i];
 		}
 	}
 }
@@ -123,15 +125,21 @@ static void specialWrite(uint16_t address, uint8_t value) {
 	}
 }
 
+static inline void spend(unsigned states) {
+	states += M.half;
+	M.half = states & M.eight;
+	M.clock += states >> M.eight;
+}
+
 static inline uint8_t memoryRead(uint16_t address) {
 	const uint8_t* const page = reads[address >> 10];
-	M.clock += waits[address >> 10];
+	spend(waits[address >> 10]);
 	return page ? page[address & 0x3FF] : specialRead(address);
 }
 
 static inline void memoryWrite(uint16_t address, uint8_t value) {
 	uint8_t* const page = writes[address >> 10];
-	M.clock += waits[address >> 10];
+	spend(waits[address >> 10]);
 	if (page) {
 		page[address & 0x3FF] = value;
 	} else {
@@ -223,6 +231,7 @@ static uint8_t portIn(uint16_t port) {
 		return pc88SoundRead(port);
 	case 0x50: case 0x51: return pc88TextRead(port);
 	case 0x5C: return (uint8_t) (0xF8 | (M.plane < 3 ? 1u << M.plane : 0));
+	case 0x6E: return M.eight ? 0x10 : 0xFF;   // (bit 7 is clear at 8 MHz. Only the models that have it answer)
 	case 0x70: return M.window;
 	case 0x71: return M.extension;
 	case 0xE8: case 0xE9: return pc88.kanji[0][(M.kanji[0] * 2 + (~port & 1)) & (PC88_KANJI_SIZE - 1)];
@@ -339,7 +348,7 @@ static void portOut(uint16_t port, uint8_t value) {
 }
 
 #define z80 M.cpu
-#define Z80_STEP(n) (M.clock += (n))
+#define Z80_STEP(n) spend((n))
 #define Z80_READ(address) memoryRead((address))
 #define Z80_FETCH(address) memoryRead((address))
 #define Z80_WRITE(address, data) memoryWrite((address), (data))
@@ -475,10 +484,11 @@ void pc88Reset(void) {
 	mapMemory();
 }
 
-void pc88Power(unsigned mode, bool line24) {
+void pc88Power(unsigned mode, bool line24, bool eight) {
 	memset(&M, 0, sizeof(M));
 	M.mode = mode;
 	M.line24 = line24;
+	M.eight = eight;
 	pc88.drives.unpolled = true;   // (the disk unit's ROM tests a drive with one seek, and a change told of then fails it)
 	pc88SetTime(2557u * DAY);   // 1 January 1987
 	z80Power(MOSFET_NMOS);
@@ -494,6 +504,9 @@ bool pc88Loaded(unsigned mode, bool line24) {
 	z80Loaded();
 	M.clock = 0;
 	M.plane &= 3;
+	M.eight &= 1;
+	M.half &= M.eight;
+	M.blank &= 1;
 	M.ticks %= PC88_HZ;
 	M.timeRest %= PC88_HZ;
 	M.videoRest %= dotRate();

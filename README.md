@@ -27,6 +27,8 @@ still stops or has odd colours may need V1S picked by hand, and one that says it
 PC-88 tapes are `.t88` and `.cmt` ones. arqZ80 picks V1 or the older N mode by what's on the tape, and types the commands that load and start it; a few tapes want more typed, as their instructions said, for which there's the on-screen keyboard. Tape Loading on Fast plays
 them four times as fast. A `.n80`, a PC-8001 program's memory, starts at once. N-mode tapes and `.n80` files need `n80.rom`.
 
+The PC-88 runs at 4 MHz. PC-88 Speed in the options makes it 8 MHz, as on the models of 1986 and after: some late programs need it or are smoother with it, and many older games run too fast or don't start.
+
 A PC-88 mouse goes in the joystick's socket, and Joystick Socket in the options says which is there. On Auto it's a joystick until a program looks for a mouse. Yours moves it, or the right stick, with R2 and L2 as its left and right buttons then.
 
 ## Cheats

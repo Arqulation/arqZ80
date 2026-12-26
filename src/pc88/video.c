@@ -23,7 +23,7 @@ enum { STYLE_SECRET = 1, STYLE_BLINKS = 2, STYLE_REVERSE = 4, STYLE_OVER = 0x10,
 enum { FIXED = 8, BACKGROUND = 16 };   // in a line's dots: the palette's colours, the eight fixed ones, and the one behind
 
 bool pc88TextShared(void) {
-	return pc88FastText() && T.fetching;
+	return (pc88FastText() || pc88.m.eight) && T.fetching;
 }
 
 bool pc88FastText(void) {
@@ -299,7 +299,7 @@ void pc88VideoLine(void) {
 	T.fetching &= (D.mode & DMA_TEXT_ON) != 0;
 	if (T.fetching && shown && !within) {
 		bringRow();
-		if (!pc88FastText()) {   // the CPU waits while it's brought from the RAM they share
+		if (!pc88FastText() && !M.eight) {   // the CPU waits while it's brought from the RAM they share
 			M.clock += (T.columns + T.attributes * 2u) * 4;
 		}
 	}

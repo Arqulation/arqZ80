@@ -169,16 +169,33 @@ void plusTaken(void) {
 
 // --- The DMA: a command a line for each channel, from the RAM the CPU sees ---
 
-static void dmaRun(unsigned n) {
+// They come after each line's sync: a microsecond of nothing, one for each command fetched, then one for each
+// carried out, but LOAD_TIME for a write to the sound chip. The picture needs no RAM then, so the CPU keeps its own
+// time, except at the 8255: that's busy while a write goes on.
+enum { LOAD_TIME = 8 };
+
+unsigned plusWait(void) {
+	return P.before8255 ? 0 : P.loads % LOAD_TIME;
+}
+
+void plusWaited(bool sound) {
+	// The CPU goes before the next write
+	if (P.loads && !(P.loads % LOAD_TIME)) {
+		P.before8255 = (uint8_t) (P.before8255 > (sound ? 2 : 1) ? P.before8255 : sound ? 2 : 1);
+	}
+}
+
+// Whether it fetched a command
+static bool dmaRun(unsigned n) {
 	struct PlusDma* const d = &P.dma[n];
 	if (d->pause) {
 		if (d->ticks) {
 			d->ticks--;
-			return;
+			return false;
 		}
 		d->ticks = d->prescaler;
 		if (--d->pause) {
-			return;
+			return false;
 		}
 	}
 	unsigned const command = cpcRam(d->at) | (unsigned) cpcRam(d->at | 1) << 8, much = command & 0xFFF;
@@ -186,6 +203,7 @@ static void dmaRun(unsigned n) {
 	switch (command >> 12) {
 	case 0:
 		cpcDmaSound(command >> 8 & 15, (uint8_t) command);
+		P.loads += LOAD_TIME;
 		break;
 	case 1:
 		d->pause = (uint16_t) much;
@@ -210,6 +228,7 @@ static void dmaRun(unsigned n) {
 	default:
 		break;
 	}
+	return true;
 }
 
 // --- The picture ---
@@ -227,14 +246,22 @@ void plusStep(uint16_t next) {
 		P.sinceSync = 1;
 		return;
 	}
+	if (P.before8255) {
+		P.before8255--;
+	} else if (P.loads) {
+		P.loads--;
+	}
 	if (P.sinceSync) {
 		unsigned const width = c->regs[3] & 15, end = width && width < 6 ? width : 6;
 		if (P.sinceSync == 3) {
+			unsigned fetched = 0;
+			P.loads = 0;
 			for (unsigned n = 0; n < 3; n++) {
-				if (P.running >> n & 1) {
-					dmaRun(n);
-				}
+				fetched += P.running >> n & 1 && dmaRun(n);
 			}
+			// Two microseconds have gone; the commands that aren't writes take one each
+			unsigned const until = 1 + fetched + (fetched - P.loads / LOAD_TIME);
+			P.before8255 = (uint8_t) (until > 2 ? until - 2 : 0);
 		}
 		if (P.sinceSync == end && onRasterLine()) {
 			cpc.m.interrupt |= IRQ_RASTER;

@@ -521,15 +521,26 @@ static inline void memoryWrite(uint16_t address, uint8_t value) {
 	writable[address >> 14][address & 0x3FFF] = value;
 }
 
+// The Plus's 8255 may be busy with a DMA list's write to the sound chip
+static void ppiTurn(uint16_t port, bool sound) {
+	if (cpcIsPlus(M.model) && !(port & 0x0800)) {
+		M.clock += plusWait() * 4;
+		videoTo(M.clock);
+		plusWaited(sound);
+	}
+}
+
 static uint8_t portIn(uint16_t port) {
 	turn(4, 3);
 	videoTo(M.clock);
+	ppiTurn(port, false);
 	return portRead(port, M.clock);
 }
 
 static void portOut(uint16_t port, uint8_t value) {
 	turn(4, 3);
 	videoTo(M.clock);
+	ppiTurn(port, (port >> 8 & 3) == 2 && value >> 6 == 2);
 	portWrite(port, value, M.clock);
 }
 

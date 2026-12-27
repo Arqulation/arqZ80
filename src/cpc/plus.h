@@ -30,6 +30,7 @@ struct PlusState {
 	uint8_t acknowledged;    // the last interrupt taken was the raster's
 	uint8_t running;         // the DMA channels, a bit each
 	uint8_t sinceSync;       // microseconds since the horizontal sync began, 0 for none
+	uint8_t before8255, loads;   // microseconds until the lists' writes to the sound chip go on, and of those writes left
 	uint8_t zoom[16];
 	struct PlusDma dma[3];
 	uint8_t last[16];        // the character before's pens, for the soft scroll
@@ -48,6 +49,9 @@ void plusWrite(uint16_t address, uint8_t value);
 // What the ASIC gives the CPU as it takes an interrupt; plusTaken once it has
 uint8_t plusVector(void);
 void plusTaken(void);
+// The CPU works the 8255, writing to the sound chip or not: the microseconds it waits first
+unsigned plusWait(void);
+void plusWaited(bool sound);
 // Each microsecond, after the 6845's step; next is the 6845's own from before it
 void plusStep(uint16_t next);
 // The displayed part's 16 pixels of this microsecond

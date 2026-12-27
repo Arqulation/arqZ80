@@ -45,7 +45,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] Timex TC2048, TC2068 and TS2068: their screen modes, cartridges and joysticks
 - [x] CPC Plus and GX4000: cartridges, colours, sprites, soft scroll, split screen, raster interrupt and DMA sound
 - [x] The Plus's analogue joysticks
-- [ ] The time the Plus's DMA takes from the CPU, and a French cartridge's keyboard for a disk's
+- [x] The time the Plus's DMA takes from the CPU: only at the 8255, while a list writes to the sound chip
+- [ ] A French cartridge's keyboard for a disk's
       typed start
 - [x] The Pentagon 128: its timing, TR-DOS, and the Beta Disk's .trd and .scl disks, started by themselves
 - [x] The Pentagon's border in steps of 2 dots (the Sinclair machines' are 8)

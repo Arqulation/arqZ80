@@ -178,9 +178,10 @@ static void portOut(uint16_t port, uint8_t value) {
 			M.nmiOn = 1;
 		}
 	}
-	if ((port & 0xDF) == 0xCF) {
+	// It looks at A0-A3, all high, and at A7: high for a register's number (CF or DF in programs), low for its value (0F or 1F)
+	if ((port & 0x8F) == 0x8F) {
 		M.ay.address = value & 15;
-	} else if ((port & 0xEF) == 0x0F) {
+	} else if ((port & 0x8F) == 0x0F) {
 		soundTo(M.clock);
 		zx81AyStore(&M.ay, M.ay.address, value);
 	}

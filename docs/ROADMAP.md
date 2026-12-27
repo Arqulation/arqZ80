@@ -52,9 +52,9 @@ under `src/`. Arqulators holds what other emulators can use too.
   Pentagon of 1024K start on this one, so a second drive and the later models wait for a program that needs them.
 - [x] ZX81 and ZX80: the picture as the CPU draws it, and tapes loaded at once
 - [x] ZX81: high resolution through the refresh address, seen in two games and a picture program
-- [ ] ZX81: a ZON X-81's sound is in, but no program has tested it yet
+- [x] ZX81: a ZON X-81's sound, tested with a game's music
 - [x] ZX81: Quicksilva's character and sound boards, and a program's several tapes in one zip
-- [ ] ZX81: other character boards and graphics add-ons, more memory than 16K, and several tapes in a playlist
+- [ ] ZX81: other character boards and graphics add-ons, and several tapes in a playlist
 - [x] Sharp X1: the machine, its two drives and .d88 and .2d disks
 - [x] Sharp X1: its clock, at the time here when it is switched on
 - [x] Sharp X1: tapes, with the deck's winding and its search for the next program, and those in BASIC started by themselves

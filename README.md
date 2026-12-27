@@ -81,7 +81,7 @@ They go in the system folder, and are known by their contents, whatever they're 
 ## Controls
 
 Pad 1 is a Kempston joystick on the Spectrum, the first of its own two on a Timex 2068, and the first joystick on the CPC: the D-pad and B. The ZX81 and ZX80 had none, so there they press the arrows' keys, 5 to 8, and 0. On the X1 it's the first joystick, B and A its two triggers. On the PC-88 it's a joystick, and also the keys that most games read instead: the number pad's 8, 2, 4 and 6 with Space, or the cursor keys. Its other buttons press keys, which the options change. Select opens the
-on-screen keyboard: B presses a key, Y holds it down, and L and R turn to its other page (the tape's buttons, or the CPC's number pad and cursor keys).
+on-screen keyboard: B presses a key, Y holds it down, and L and R turn to its other page (the tape's buttons, or the CPC's number pad and cursor keys). The left stick presses the D-pad too, unless Left Stick as D-Pad is off. On a CPC Plus or a GX4000 it's also the analog joystick in their own socket for one, for a game that has the choice.
 
 ## Building
 

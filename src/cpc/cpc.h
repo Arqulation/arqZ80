@@ -86,7 +86,7 @@ struct Cpc {
 	uint8_t stereo;          // 0 mono, 1 the socket's: A left, B in the middle, C right
 	uint8_t muted;           // bits 0 to 2, the AY's channels
 	bool skipVideo;          // no picture wanted from this frame
-	uint8_t analogue[4];     // the Plus's analogue joysticks, 0 to 63: 63 with none there
+	uint8_t analogue[4];     // the Plus's analogue joysticks, X and Y of each, 0 to 63: 32 in the middle, 63 with none there
 	uint16_t palette[32];    // by the gate array's own colour numbers
 	uint16_t shown[32];      // by pen: the 16 inks, the border, and the Plus's sprites' 15
 	uint16_t picture[CPC_WIDTH * CPC_HEIGHT];

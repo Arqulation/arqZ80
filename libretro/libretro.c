@@ -9,6 +9,7 @@
 #include "keys.h"
 #include "options.h"
 #include "osk.h"
+#include "stickdpad.h"
 #include "cpc/cpc.h"
 #include "computer.h"
 #include "spectrum/spectrum.h"
@@ -54,6 +55,7 @@ static bool isBeta;  // the game's disks are the Pentagon's
 static struct Disc* gameDisc;      // the PC-88's CD
 static bool discAlone;             // with no floppy disks of the game's
 static bool gameIsTape, gameIsDisk, gameIsMemory, gameIsCartridge, gameIsDock, gameIn48;
+static bool stickIsDpad = true;  // the left stick presses the D-pad
 static bool gameIsPlus;         // the game is a cartridge for a CPC Plus or a GX4000
 
 // --- Options ---
@@ -242,6 +244,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_pc88_socket", "Joystick Socket", NULL,
 		"What's in the socket on the front. Auto: a joystick, until a program looks for a mouse there. R2 and L2 are its buttons too then.",
 		NULL, "input", { { "auto", "Auto" }, { "joystick", "Joystick" }, { "mouse", "Mouse" }, { NULL, NULL } }, "auto" },
+	{ "arq_z80_left_stick_dpad", "Left Stick as D-Pad", NULL,
+		"The left stick presses the D-pad too. Off: the game ignores the left stick. On a CPC Plus or a GX4000 it's an analog joystick as well, "
+		"either way, for a game that has one.",
+		NULL, "input", SWITCH, "enabled" },
 	{ "arq_z80_osk", "On-Screen Keyboard", NULL,
 		"Select opens a keyboard over the picture. The D-pad moves, B presses a key, Y holds it down (for the shifts), "
 		"and L and R turn to the tape's buttons.",
@@ -266,11 +272,6 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	X1_KEY_OPTION("r2", "R2", "F2"),
 	X1_KEY_OPTION("l3", "L3", "Esc"),
 	X1_KEY_OPTION("r3", "R3", "Y"),
-	{ "arq_z80_x1_drive2", "Second Disk Drive", NULL,
-		"The disk in the X1's second drive (some games call it drive 1). Auto: the game's second disk, while that isn't in the first drive. Change the first drive's "
-		"disk in the frontend's disk control.",
-		NULL, "media", { { "auto", "Auto" }, { "1", "Disk 1" }, { "2", "Disk 2" }, { "3", "Disk 3" }, { "4", "Disk 4" }, { "5", "Disk 5" }, { "6", "Disk 6" },
-			{ "7", "Disk 7" }, { "8", "Disk 8" }, { "none", "Empty" }, { NULL, NULL } }, "auto" },
 	PC88_KEY_OPTION("a", "A", "Joystick Trigger 2"),
 	PC88_KEY_OPTION("x", "X", "Z"),
 	PC88_KEY_OPTION("y", "Y", "X"),
@@ -281,6 +282,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	PC88_KEY_OPTION("r2", "R2", "F2"),
 	PC88_KEY_OPTION("l3", "L3", "1"),
 	PC88_KEY_OPTION("r3", "R3", "2"),
+	{ "arq_z80_x1_drive2", "Second Disk Drive", NULL,
+		"The disk in the X1's second drive (some games call it drive 1). Auto: the game's second disk, while that isn't in the first drive. Change the first drive's "
+		"disk in the frontend's disk control.",
+		NULL, "media", { { "auto", "Auto" }, { "1", "Disk 1" }, { "2", "Disk 2" }, { "3", "Disk 3" }, { "4", "Disk 4" }, { "5", "Disk 5" }, { "6", "Disk 6" },
+			{ "7", "Disk 7" }, { "8", "Disk 8" }, { "none", "Empty" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_pc88_drives", "PC-88 Disk Drives", "Disk Drives",
 		"2D: the PC-8801mkIISR's. 2HD: the later models', which read high-density and 80-track disks too, and need their own ROM. Auto: 2HD for a game on a high-density disk. "
 		"Applies when a game is loaded.",
@@ -466,6 +472,7 @@ static void readOptions(void) {
 	pc88.socket = (uint8_t) optionChoice(environ_cb, "arq_z80_pc88_socket", sockets, 3, PC88_SOCKET_AUTO);
 	pc88Stick = optionChoice(environ_cb, "arq_z80_pc88_stick", pc88Sticks, 3, JOYSTICK_KEMPSTON);
 	oskWanted = !optionIs(environ_cb, "arq_z80_osk", "disabled");
+	stickIsDpad = !optionIs(environ_cb, "arq_z80_left_stick_dpad", "disabled");
 	static const char* const channels[4] = { "a", "b", "c", "beeper" };
 	spec.muted = cpc.muted = zx81.muted = x1.muted = pc88.muted = 0;
 	cpc.stereo = !optionIs(environ_cb, "arq_z80_cpc_stereo", "mono");
@@ -710,7 +717,7 @@ static void giveInputs(void) {
 		{ RETRO_DEVICE_ID_JOYPAD_LEFT, "Joystick Left" }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, "Joystick Right" },
 		{ RETRO_DEVICE_ID_JOYPAD_B, "Joystick Fire" },
 	};
-	static struct retro_input_descriptor list[2 * 5 + KEY_BUTTONS + 6];
+	static struct retro_input_descriptor list[2 * 5 + KEY_BUTTONS + 8];
 	static char names[KEY_BUTTONS][24];
 	unsigned n = 0;
 	for (unsigned port = 0; port < 2; port++) {
@@ -729,8 +736,10 @@ static void giveInputs(void) {
 	if (oskHas()) {
 		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "On-Screen Keyboard" };
 	}
-	list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Joystick" };
-	list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Joystick" };
+	for (unsigned port = 0; port < 2 && (stickIsDpad || (isCpc && cpcIsPlus(model))); port++) {
+		list[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Joystick Left / Right" };
+		list[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Joystick Up / Down" };
+	}
 	if (isPc88 || (isX1 && model != X1_PLAIN)) {
 		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Mouse X" };
 		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Mouse Y" };
@@ -871,14 +880,23 @@ static bool button(unsigned port, unsigned id) {
 }
 
 // A pad's directions and fire, as the Kempston's bits
-static unsigned stickBits(unsigned port) {
-	int const x = input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
-	int const y = input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y);
-	return (button(port, RETRO_DEVICE_ID_JOYPAD_RIGHT) || x > 0x4000 ? SPEC_KEMPSTON_RIGHT : 0u) |
-		(button(port, RETRO_DEVICE_ID_JOYPAD_LEFT) || x < -0x4000 ? SPEC_KEMPSTON_LEFT : 0u) |
-		(button(port, RETRO_DEVICE_ID_JOYPAD_DOWN) || y > 0x4000 ? SPEC_KEMPSTON_DOWN : 0u) |
-		(button(port, RETRO_DEVICE_ID_JOYPAD_UP) || y < -0x4000 ? SPEC_KEMPSTON_UP : 0u) |
+static unsigned stickBits(unsigned port, bool withStick) {
+	unsigned const stick = withStick ? stickDpadHeld(input_state_cb, port) : 0;
+	return (button(port, RETRO_DEVICE_ID_JOYPAD_RIGHT) || stick & 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT ? SPEC_KEMPSTON_RIGHT : 0u) |
+		(button(port, RETRO_DEVICE_ID_JOYPAD_LEFT) || stick & 1u << RETRO_DEVICE_ID_JOYPAD_LEFT ? SPEC_KEMPSTON_LEFT : 0u) |
+		(button(port, RETRO_DEVICE_ID_JOYPAD_DOWN) || stick & 1u << RETRO_DEVICE_ID_JOYPAD_DOWN ? SPEC_KEMPSTON_DOWN : 0u) |
+		(button(port, RETRO_DEVICE_ID_JOYPAD_UP) || stick & 1u << RETRO_DEVICE_ID_JOYPAD_UP ? SPEC_KEMPSTON_UP : 0u) |
 		(button(port, RETRO_DEVICE_ID_JOYPAD_B) ? SPEC_KEMPSTON_FIRE : 0u);
+}
+
+// The CPC Plus's analogue joysticks, in a socket of their own: 0 is left or up, and the middle 32. Their buttons are the
+// other joysticks' too
+static void readAnalogue(void) {
+	for (unsigned i = 0; i < 4; i++) {
+		int const v = i < 2 && oskTakesPad() ? 0 : input_state_cb(i / 2, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
+			i & 1 ? RETRO_DEVICE_ID_ANALOG_Y : RETRO_DEVICE_ID_ANALOG_X);
+		cpc.analogue[i] = (uint8_t) ((v + 0x8000) >> 10);
+	}
 }
 
 // The CPC's two joysticks are keys: the second's are letters and digits
@@ -1002,7 +1020,7 @@ static void readInput(void) {
 	if (oskHas()) {
 		unsigned buttons = button(0, RETRO_DEVICE_ID_JOYPAD_SELECT) ? OSK_TOGGLE | OSK_HOLDING : 0u;
 		if (oskTakesPad()) {
-			unsigned const bits = stickBits(0);
+			unsigned const bits = stickBits(0, true);
 			buttons |= (bits & SPEC_KEMPSTON_UP ? OSK_UP : 0u) | (bits & SPEC_KEMPSTON_DOWN ? OSK_DOWN : 0u) |
 				(bits & SPEC_KEMPSTON_LEFT ? OSK_LEFT : 0u) | (bits & SPEC_KEMPSTON_RIGHT ? OSK_RIGHT : 0u) |
 				(bits & SPEC_KEMPSTON_FIRE || button(0, RETRO_DEVICE_ID_JOYPAD_A) ? OSK_PRESS : 0u) |
@@ -1014,16 +1032,16 @@ static void readInput(void) {
 	}
 	if (!oskTakesPad()) {
 		if (isPc88) {
-			pressPc88Stick(stickBits(0));
+			pressPc88Stick(stickBits(0, stickIsDpad));
 		} else if (isX1) {
-			x1.sticks[0] |= x1Stick(stickBits(0));
+			x1.sticks[0] |= x1Stick(stickBits(0, stickIsDpad));
 		} else if (isZx81) {
-			pressZx81Stick(stickBits(0));
+			pressZx81Stick(stickBits(0, stickIsDpad));
 		} else if (isCpc) {
-			pressCpcStick(0, stickBits(0));
+			pressCpcStick(0, stickBits(0, stickIsDpad));
 		} else {
-			pressStick(joystick[0], stickBits(0));
-			spec.sticks[0] = (uint8_t) stickBits(0);
+			pressStick(joystick[0], stickBits(0, stickIsDpad));
+			spec.sticks[0] = (uint8_t) stickBits(0, stickIsDpad);
 		}
 		for (int i = 0; i < KEY_BUTTONS; i++) {
 			bool const mouse = mouseUsed() && (keyButtons[i].id == RETRO_DEVICE_ID_JOYPAD_L2 || keyButtons[i].id == RETRO_DEVICE_ID_JOYPAD_R2);
@@ -1036,12 +1054,13 @@ static void readInput(void) {
 		readMouse();
 	} else if (isX1) {
 		readMouse();
-		x1.sticks[1] = x1Stick(stickBits(1)) | (button(1, RETRO_DEVICE_ID_JOYPAD_A) ? X1_TRIGGER2 : 0);
+		x1.sticks[1] = x1Stick(stickBits(1, stickIsDpad)) | (button(1, RETRO_DEVICE_ID_JOYPAD_A) ? X1_TRIGGER2 : 0);
 	} else if (isCpc) {
-		pressCpcStick(1, stickBits(1));
+		pressCpcStick(1, stickBits(1, stickIsDpad));
+		readAnalogue();
 	} else if (!isZx81) {
-		pressStick(joystick[1], stickBits(1));
-		spec.sticks[1] = (uint8_t) stickBits(1);
+		pressStick(joystick[1], stickBits(1, stickIsDpad));
+		spec.sticks[1] = (uint8_t) stickBits(1, stickIsDpad);
 	}
 }
 
@@ -2059,7 +2078,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	cpc.drives.heads[0] = 1;
 	cpc.drives.cylinders = 42;
 	cpc.drives.clock = 4000000;
-	memset(cpc.analogue, 63, sizeof(cpc.analogue));
+	memset(cpc.analogue, 32, sizeof(cpc.analogue));
 	bool const isCd = game && game->path && disksIs(game->path, CD_IMAGES) && openCd(game->path);
 	if (isCd) {
 		pc88Board = PC88_BOARD_INSIDE;

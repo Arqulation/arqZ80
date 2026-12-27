@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
 			printf("no cartridge\n");
 			return 2;
 		}
-		memset(cpc.analogue, 63, sizeof(cpc.analogue));
+		memset(cpc.analogue, 32, sizeof(cpc.analogue));
 	} else if (readFile(argv[2], cpc.rom[0], 0x8000) != 0x8000 || (cpcHasDisk(model) && readFile(argv[3], cpc.rom[2], 0x4000) != 0x4000)) {
 		printf("no ROM\n");
 		return 2;

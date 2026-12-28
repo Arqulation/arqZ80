@@ -26,7 +26,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] The CPC 464, 664 and 6128 start: the 6845 (Arqulators), the gate array and its waits, the keyboard and AY sound
 - [x] CPC games from disk, started by themselves
 - [x] Which machine a .dsk is for: its folder's name, then its boot sector and its files' headers, or the player's choice
-- [ ] The 6845's types: their syncs and line ends follow what is documented; not checked against hardware tests yet, and Amstrad's later horizontal sync (1 microsecond) is left out
+- [ ] The 6845's types: their syncs and line ends follow what is documented, Amstrad's later horizontal sync included; not checked against hardware tests yet
 - [ ] A protection that reads a sector's gap with interrupts on: it passes about one time in five, and otherwise ends 3 bytes
   past the gap
 
@@ -46,8 +46,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] CPC Plus and GX4000: cartridges, colours, sprites, soft scroll, split screen, raster interrupt and DMA sound
 - [x] The Plus's analogue joysticks
 - [x] The time the Plus's DMA takes from the CPU: only at the 8255, while a list writes to the sound chip
-- [ ] A French cartridge's keyboard for a disk's
-      typed start
+- [x] What starts a disk or tape typed on a French or Spanish cartridge too, by its own firmware's keyboard table
 - [x] The Pentagon 128: its timing, TR-DOS, and the Beta Disk's .trd and .scl disks, started by themselves
 - [x] The Pentagon's border in steps of 2 dots (the Sinclair machines' are 8)
 - The Pentagon has one drive and 128K. Of the 98 disks tried none chooses another drive, and the five listed for a

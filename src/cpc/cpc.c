@@ -592,20 +592,29 @@ static void typeKey(char c) {
 		cpcKey(c == 2 ? CPC_F1 : CPC_DEL);
 		return;
 	}
-	// By key number; the second string's are the same keys with SHIFT
-	static const char plain[] = "\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1[\r]\1\1\\\1^-@P;:/.09OILKM,87UYHJN 65RTGFBV43EWSDCX12\1Q\1A\1Z";
-	static const char shifted[] = "\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1\1{\1}\1\1`\1\1=|\1+*?>_)\1\1\1\1\1<('\1\1\1\1\1\1&%\1\1\1\1\1\1$#\1\1\1\1\1\1!\"";
-	const char* at = strchr(plain, c);
-	if (!at) {
-		at = strchr(shifted, c);
-		if (!at) {
-			return;
-		}
-		cpcKey(CPC_SHIFT);
-		cpcKey((unsigned) (at - shifted));
+	// A French machine's keys aren't where a British one's are, so the firmware's own tables say which to press: what
+	// each of the 80 gives by itself, and then with SHIFT. The first are the arrows' and the keypad's.
+	static const uint8_t begins[6] = { 0xF0, 0xF3, 0xF1, 0x89, 0x86, 0x83 };
+	enum { KEYS = 80, SIZE = 0x4000 };
+	const uint8_t* const rom = cpcIsPlus(M.model) ? cpc.cartridge[0] : cpc.rom[0];
+	unsigned at = 0;
+	while (at <= SIZE - 2 * KEYS && memcmp(rom + at, begins, sizeof(begins))) {
+		at++;
+	}
+	if (at > SIZE - 2 * KEYS) {
 		return;
 	}
-	cpcKey((unsigned) (at - plain));
+	// Small letters do, and need no SHIFT
+	uint8_t const wanted = (uint8_t) (c >= 'A' && c <= 'Z' ? c + 32 : c);
+	for (unsigned i = 0; i < 2 * KEYS; i++) {
+		if (rom[at + i] == wanted) {
+			if (i >= KEYS) {
+				cpcKey(CPC_SHIFT);
+			}
+			cpcKey(i % KEYS);
+			return;
+		}
+	}
 }
 
 static void type(void) {

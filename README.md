@@ -21,7 +21,7 @@ Sharp's mouse: yours moves it, or the right stick, with R2 and L2 as its left an
 Its tapes are Sharp's `.tap` ones and `.wav` recordings. The ROM starts those in machine code. One in BASIC needs Sharp's BASIC in the system folder, or dB-BASIC if it was made for that, and is given LOAD and RUN by itself.
 
 NEC PC-88 disks are `.d88` ones too. Which of the two computers one is for goes by its folder's name (one with PC88 or PC-88 in it, or X1), then by how the disk starts, and Computer in the options settles it by hand. It has two drives like the X1, with an option of
-their own, and a blank disk to save on. When several disks of a game can start, one called the system or program disk goes before one called the data or user disk. The computer has a switch for the kind of BASIC: V2 for games of 1985 and after, V1 for older ones. Auto, in PC-88 Mode in the options, starts in V2 and again in V1 when a game sets its colours the old way. An older game that
+their own, and a blank disk to save on. When several disks of a game can start, one called the system or program disk goes before one called the data or user disk. The computer has a switch for the kind of BASIC: V2 for games of 1985 and after, V1 for older ones. Auto, in PC-88 Mode in the options, starts in V2 and again in V1 when a game sets its colours the old way, or shows nothing at all for about ten seconds. An older game that
 still stops or has odd colours may need V1S picked by hand, and one that says it wants V2 needs V2.
 
 PC-88 tapes are `.t88` and `.cmt` ones. arqZ80 picks V1 or the older N mode by what's on the tape, and types the commands that load and start it; a few tapes want more typed, as their instructions said, for which there's the on-screen keyboard. Tape Loading on Fast plays

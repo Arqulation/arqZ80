@@ -93,7 +93,7 @@ struct Pc88State {
 	uint8_t background, layers;       // ports 52 and 53
 	uint8_t palette[8][3];   // blue, red and green, three bits each
 	uint8_t digital, analogue;   // which of them a program gave a digital value while they were analogue, and whether it gave any an analogue one
-	uint8_t digitalFor;      // the frames that has been so for, the first alone: up to 255
+	uint8_t digitalFor;      // the frames that has been so for, the first alone, or half those that a lost program has been: up to 255
 	uint32_t videoClock;     // when the line that's under way ends
 	uint32_t videoRest;
 	uint16_t line;
@@ -229,8 +229,9 @@ void pc88Power(unsigned mode, bool line24, bool eight, enum Pc88Board board);
 size_t pc88StateSize(enum Pc88Board board);
 void pc88Reset(void);
 void pc88RunFrame(void);
-// The program is made for V1, and the machine is in V2: it gives the palette the values of before the mkIISR. (An analogue
-// colour takes two writes, and one of those always has bit 6.)
+// The program is made for V1, and the machine is in V2: it gives the palette the values of before the mkIISR (an analogue
+// colour takes two writes, and one of those always has bit 6), or it has come to nothing, as one does that calls what's
+// elsewhere in V2's ROM
 bool pc88WantsV1(void);
 void pc88InsertDisk(unsigned drive, struct ArqDisk* disk);
 bool pc88MouseUsed(void);
@@ -300,6 +301,7 @@ bool pc88SoundInterrupt(bool silent);   // silent: port 32 keeps the one built i
 
 void pc88VideoReset(void);
 void pc88VideoLine(void);       // draws the line that starts now, and brings its text
+bool pc88VideoIsBlank(void);    // there's no text, and the graphics are all one colour
 uint32_t pc88VideoDots(void);   // how many a line has
 unsigned pc88VideoLines(void);
 void pc88VideoLoaded(void);

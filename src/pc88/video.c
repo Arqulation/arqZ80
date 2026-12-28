@@ -223,6 +223,23 @@ static inline void put(uint8_t* to, uint64_t dots, uint8_t colour) {  // where t
 	memcpy(to, &was, 8);
 }
 
+bool pc88VideoIsBlank(void) {
+	unsigned const row = T.columns + T.attributes * 2u;
+	for (unsigned i = 0; (T.status & TEXT_ON) && T.fetching && i < row * T.rows; i++) {
+		uint16_t const at = (uint16_t) (D.address[3] + i);
+		uint8_t const byte = at >= 0xF000 && pc88FastText() ? M.fast[at & 0xFFF] : M.ram[at];
+		if (i % row < T.columns && byte && byte != ' ') {
+			return false;
+		}
+	}
+	for (unsigned i = 0; i < 3; i++) {
+		if (memcmp(M.graphics[i], M.graphics[i] + 1, 80 * 200 - 1)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static uint8_t colourAt(unsigned column) {
 	return (T.status & TEXT_ON) && T.fetching && T.kind == KIND_COLOUR ? T.styles[0][column] >> 5 : 7;
 }

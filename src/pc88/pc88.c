@@ -158,7 +158,7 @@ static uint8_t specialRead(uint16_t address) {
 			return *ramAt(address);
 		}
 		if (address < 0xC000) {
-			return *ramAt((uint16_t) ((address & 0x3FF) + (M.window << 8)));
+			return M.ram[(uint16_t) ((address & 0x3FF) + (M.window << 8))];  // (never the text's own memory)
 		}
 	}
 	address &= 0x3FFF;
@@ -180,7 +180,7 @@ static void specialWrite(uint16_t address, uint8_t value) {
 			return;
 		}
 		if (address < 0xC000) {
-			*ramAt((uint16_t) ((address & 0x3FF) + (M.window << 8))) = value;
+			M.ram[(uint16_t) ((address & 0x3FF) + (M.window << 8))] = value;
 			return;
 		}
 	}

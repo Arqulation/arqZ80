@@ -283,7 +283,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	PC88_KEY_OPTION("l3", "L3", "1"),
 	PC88_KEY_OPTION("r3", "R3", "2"),
 	{ "arq_z80_x1_drive2", "Second Disk Drive", NULL,
-		"The disk in the X1's second drive (some games call it drive 1). Auto: the game's second disk, while that isn't in the first drive. Change the first drive's "
+		"The disk in the X1's second drive (some games call it drive 1). Auto: the game's second disk, or its next while that one is in the first drive. Change the first drive's "
 		"disk in the frontend's disk control.",
 		NULL, "media", { { "auto", "Auto" }, { "1", "Disk 1" }, { "2", "Disk 2" }, { "3", "Disk 3" }, { "4", "Disk 4" }, { "5", "Disk 5" }, { "6", "Disk 6" },
 			{ "7", "Disk 7" }, { "8", "Disk 8" }, { "none", "Empty" }, { NULL, NULL } }, "auto" },
@@ -292,7 +292,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Applies when a game is loaded.",
 		NULL, "media", { { "auto", "Auto" }, { "2d", "2D" }, { "2hd", "2HD" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_pc88_drive2", "Second Disk Drive", NULL,
-		"The disk in the PC-88's second drive. Auto: the game's second disk, while that isn't in the first drive. Change the first drive's "
+		"The disk in the PC-88's second drive. Auto: the game's second disk, or its next while that one is in the first drive. Change the first drive's "
 		"disk in the frontend's disk control.",
 		NULL, "media", { { "auto", "Auto" }, { "1", "Disk 1" }, { "2", "Disk 2" }, { "3", "Disk 3" }, { "4", "Disk 4" }, { "5", "Disk 5" }, { "6", "Disk 6" },
 			{ "7", "Disk 7" }, { "8", "Disk 8" }, { "none", "Empty" }, { NULL, NULL } }, "auto" },

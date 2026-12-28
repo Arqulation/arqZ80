@@ -69,6 +69,25 @@ enum Computer computerOfD88(struct ArqDisk* disk) {
 	return COMPUTER_X1;
 }
 
+bool d88Starts(struct ArqDisk* disk, enum Computer computer) {
+	uint8_t s[DISK_SECTOR / 2];
+	unsigned first;
+	if (!diskSmallSector(disk, 0, 0, 0, s, &first)) {
+		return false;
+	}
+	if (computer == COMPUTER_X1) {
+		return s[0] == 1 && !memcmp(s + 14, "Sys", 3);
+	}
+	// A PC-88's is a program: not a few values over and over, nor the jump to itself that some data disks have
+	bool seen[256] = { false };
+	unsigned values = 0;
+	for (unsigned i = 0; i < sizeof(s); i++) {
+		values += !seen[s[i]];
+		seen[s[i]] = true;
+	}
+	return values > 12;
+}
+
 enum Computer computerOfDisk(struct ArqDisk* disk, unsigned side) {
 	unsigned const says = arqDiskPlatforms(disk);
 	bool const spectrum = says >> ARQ_DISK_SPECTRUM & 1, cpc = says >> ARQ_DISK_AMSTRAD_CPC & 1;

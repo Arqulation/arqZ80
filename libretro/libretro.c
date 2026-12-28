@@ -1716,13 +1716,17 @@ static void insertX1Disk(unsigned drive, struct ArqDisk* disk) {
 	x1InsertDisk(drive, disk);
 }
 
+static bool x1Starts(struct ArqDisk* disk) {
+	return d88Starts(disk, COMPUTER_X1);
+}
+
 static bool openX1DisksWith(const struct retro_game_info* game, uint8_t* blank, size_t blankSize) {
 	static const struct DisksKind kind = {
 		openX1Disk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, x1ChangesMost, arqDiskChangesSave, arqDiskChangesLoad,
 	};
 	struct DisksGame const how = {
 		.extensions = "d88|2d", .cylinders = X1_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = blank ? blankSize : 0,
-		.kind = &kind, .more = 1, .insertMore = insertX1Disk,
+		.kind = &kind, .more = 1, .insertMore = insertX1Disk, .starts = x1Starts,
 	};
 	isCpc = isBeta = isPc88 = false;
 	isX1 = true;  // (which insertDisk goes by)
@@ -1757,6 +1761,10 @@ static size_t pc88ChangesMost(const struct ArqDisk* disk, unsigned cylinders, un
 	return arqDiskChangesMost(disk, pc88Later ? PC88_CYLINDERS_LATER : cylinders, heads);
 }
 
+static bool pc88Starts(struct ArqDisk* disk) {
+	return d88Starts(disk, COMPUTER_PC88);
+}
+
 static bool openPc88DisksWith(const struct retro_game_info* game) {
 	static const struct DisksKind kind = {
 		openPc88Disk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, pc88ChangesMost, arqDiskChangesSave, arqDiskChangesLoad,
@@ -1764,7 +1772,7 @@ static bool openPc88DisksWith(const struct retro_game_info* game) {
 	uint8_t* const blank = blankD88(pc88Later);
 	struct DisksGame const how = {
 		.extensions = "d88", .cylinders = PC88_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = !blank ? 0 : pc88Later ? HIGH_BLANK : LOW_BLANK,
-		.kind = &kind, .more = 1, .insertMore = pc88InsertDisk,
+		.kind = &kind, .more = 1, .insertMore = pc88InsertDisk, .starts = pc88Starts,
 		.blanks = gameDisc ? 2 : 1, .blankAlone = gameDisc && discAlone, .others = CD_IMAGES,
 	};
 	isCpc = isBeta = isX1 = false;
@@ -1800,9 +1808,17 @@ static bool openD88(const struct retro_game_info* game) {
 		return openPc88Disks(game);
 	}
 	bool const good = openX1Disks(game);
-	if (good && computer != COMPUTER_X1 && diskIn && computerOfD88(diskIn) == COMPUTER_PC88) {
-		disksForget();
-		return openPc88Disks(game);
+	if (good && computer != COMPUTER_X1 && diskIn && !x1Starts(diskIn)) {
+		// (One to save on may come before the one that says)
+		bool pc88s = computerOfD88(diskIn) == COMPUTER_PC88;
+		for (unsigned i = 0; i < disksCount(); i++) {
+			struct ArqDisk* const disk = disksGet(i);
+			pc88s |= disk && pc88Starts(disk);
+		}
+		if (pc88s) {
+			disksForget();
+			return openPc88Disks(game);
+		}
 	}
 	return good;
 }

@@ -13,7 +13,5 @@ enum Computer { COMPUTER_UNKNOWN, COMPUTER_SPECTRUM, COMPUTER_CPC, COMPUTER_ZX81
 enum Computer computerOfPath(const char* path);
 // By what the disk says or has on it: the Spectrum or the CPC
 enum Computer computerOfDisk(struct ArqDisk* disk, unsigned side);
-// By how it starts: the X1 or the PC-88
-enum Computer computerOfD88(struct ArqDisk* disk);
 // Whether an X1 or a PC-88 can start from it, or it's one with a game's data or to save on
 bool d88Starts(struct ArqDisk* disk, enum Computer computer);

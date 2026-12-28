@@ -54,21 +54,6 @@ enum Computer computerOfPath(const char* path) {
 	return COMPUTER_UNKNOWN;
 }
 
-enum Computer computerOfD88(struct ArqDisk* disk) {
-	// An X1's ROM starts what its first sector names, as a file of the kind "Sys"; a PC-88's runs the sector itself
-	uint8_t s[DISK_SECTOR / 2];
-	unsigned first;
-	if (!diskSmallSector(disk, 0, 0, 0, s, &first) || (s[0] == 1 && !memcmp(s + 14, "Sys", 3))) {
-		return COMPUTER_X1;
-	}
-	for (unsigned i = 1; i < sizeof(s); i++) {
-		if (s[i] != s[0]) {
-			return COMPUTER_PC88;
-		}
-	}
-	return COMPUTER_X1;
-}
-
 bool d88Starts(struct ArqDisk* disk, enum Computer computer) {
 	uint8_t s[DISK_SECTOR / 2];
 	unsigned first;

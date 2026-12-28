@@ -1809,16 +1809,9 @@ static bool openD88(const struct retro_game_info* game) {
 	}
 	bool const good = openX1Disks(game);
 	if (good && computer != COMPUTER_X1 && diskIn && !x1Starts(diskIn)) {
-		// (One to save on may come before the one that says)
-		bool pc88s = computerOfD88(diskIn) == COMPUTER_PC88;
-		for (unsigned i = 0; i < disksCount(); i++) {
-			struct ArqDisk* const disk = disksGet(i);
-			pc88s |= disk && pc88Starts(disk);
-		}
-		if (pc88s) {
-			disksForget();
-			return openPc88Disks(game);
-		}
+		// (No disk of it starts an X1. One that's only for its BASIC is still an X1's if it's a .2d, which the PC-88 has none of)
+		disksForget();
+		return openPc88Disks(game) || openX1Disks(game);
 	}
 	return good;
 }

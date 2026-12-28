@@ -400,7 +400,7 @@ static bool showOptions(void) {
 		if (loaded && (isX1 || (isPc88 && !gameIsTape)) && !strcmp(d->key, "arq_z80_autostart")) {
 			show = false;
 		}
-		if (loaded && (isZx81 || isSam || (isPc88 && !gameIsTape)) && !strcmp(d->key, "arq_z80_tape_loading")) {
+		if (loaded && (isZx81 || ((isPc88 || isSam) && !gameIsTape)) && !strcmp(d->key, "arq_z80_tape_loading")) {
 			show = false;
 		}
 		if (!hasAy && (!strcmp(d->key, "arq_z80_spec_stereo") || !strcmp(d->key, "arq_z80_channel_spec_a") ||
@@ -785,13 +785,13 @@ static const struct OskKey samOskKeys[] = {
 static const struct OskPage samPage = { "KEYBOARD", samOskKeys, sizeof(samOskKeys) / sizeof(*samOskKeys) };
 
 static void giveInputs(void) {
-	const struct OskPage* const samPages[1] = { &samPage };
+	const struct OskPage* const samPages[2] = { &samPage, &cpcTapePage };
 	const struct OskPage* const pc88Pages[2] = { &pc88Page, &pc88PadPage };
 	const struct OskPage* const x1Pages[2] = { &x1Page, &x1PadPage };
 	const struct OskPage* const zx81Pages[2] = { &zx81Page, &cpcTapePage };
 	const struct OskPage* const pages[2] = { &keyboardPage, &tapePage };
 	const struct OskPage* const cpcPages[3] = { &cpcPage, &cpcPadPage, &cpcTapePage };
-	oskUse(isSam ? samPages : isPc88 ? pc88Pages : isX1 ? x1Pages : isZx81 ? zx81Pages : isCpc ? cpcPages : pages, !loaded || !oskWanted ? 0 : isSam ? 1 : isPc88 || isX1 ? 2 : isZx81 ? (zx81.programCount ? 2 : 1) : isCpc ? (cpc.tapeFile ? 3 : 2) : spec.tapeFile ? 2 : 1);
+	oskUse(isSam ? samPages : isPc88 ? pc88Pages : isX1 ? x1Pages : isZx81 ? zx81Pages : isCpc ? cpcPages : pages, !loaded || !oskWanted ? 0 : isSam ? (sam.tapeFile ? 2 : 1) : isPc88 || isX1 ? 2 : isZx81 ? (zx81.programCount ? 2 : 1) : isCpc ? (cpc.tapeFile ? 3 : 2) : spec.tapeFile ? 2 : 1);
 	static const struct {
 		unsigned id;
 		const char* name;
@@ -823,7 +823,7 @@ static void giveInputs(void) {
 		list[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Joystick Left / Right" };
 		list[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Joystick Up / Down" };
 	}
-	if (isPc88 || (isX1 && model != X1_PLAIN)) {
+	if (isPc88 || isSam || (isX1 && model != X1_PLAIN)) {
 		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Mouse X" };
 		list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Mouse Y" };
 	}
@@ -1090,6 +1090,8 @@ static void pressStick(int type, unsigned bits) {
 static void pressOsk(const struct OskKey* k) {
 	if (k->target == TARGET_KEY) {
 		pressKey((int) k->code);
+	} else if (isSam) {
+		samRewindTape();
 	} else if (isZx81) {
 		zx81RewindTape();
 	} else if (isCpc) {
@@ -1111,9 +1113,9 @@ static int stickMouse(unsigned axis) {
 	return past ? past * abs(past) * 10 / (85 * 85) + (past > 0 ? 1 : -1) : 0;
 }
 
-// The X1 turbo's or the PC-88's is used by the program
+// The X1 turbo's, the PC-88's or the SAM Coupé's is used by the program
 static bool mouseUsed(void) {
-	return isPc88 ? pc88MouseUsed() : isX1 && x1MouseUsed();
+	return isSam ? samMouseUsed() : isPc88 ? pc88MouseUsed() : isX1 && x1MouseUsed();
 }
 
 // Its buttons are also R2 and L2 once it's used
@@ -1123,6 +1125,9 @@ static void readMouse(void) {
 	x1.mouseY = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y) + stickMouse(RETRO_DEVICE_ID_ANALOG_Y);
 	x1.mouseButtons = (input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) || (pads && button(0, RETRO_DEVICE_ID_JOYPAD_R2)) ? 1 : 0) |
 		(input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT) || (pads && button(0, RETRO_DEVICE_ID_JOYPAD_L2)) ? 2 : 0);
+	sam.mouseX = x1.mouseX;
+	sam.mouseY = x1.mouseY;
+	sam.mouseButtons = x1.mouseButtons;
 	pc88.mouseX = x1.mouseX;
 	pc88.mouseY = x1.mouseY;
 	pc88.mouseButtons = x1.mouseButtons;
@@ -1177,6 +1182,7 @@ static void readInput(void) {
 		}
 	}
 	if (isSam) {
+		readMouse();
 		pressSamStick(stickBits(1, stickIsDpad), JOYSTICK_KEMPSTON, 1);
 	} else if (isPc88) {
 		readMouse();
@@ -1196,7 +1202,7 @@ static void readInput(void) {
 
 // Frames run for each one shown while a loader reads the tape, with Tape Loading on Fast: what a Cortex-A55 has time
 // for. A CPC's and an X1's take it longer
-enum { FAST_FRAMES = 12, CPC_FAST_FRAMES = 6, X1_FAST_FRAMES = 4, PC88_FAST_FRAMES = 4 };
+enum { FAST_FRAMES = 12, CPC_FAST_FRAMES = 6, X1_FAST_FRAMES = 4, PC88_FAST_FRAMES = 4, SAM_FAST_FRAMES = 4 };
 
 // Whether the tape and the disk have been still for a while. Cheats wait for it: what's loaded may be checked, unpacked
 // or moved first, and a byte changed too early spoils that
@@ -1204,7 +1210,7 @@ static bool hasLoaded(void) {
 	enum { QUIET = 250 };
 	static uint32_t before;
 	const struct Upd765* const disk = isCpc ? &cpc.m.disk : &spec.m.disk;
-	uint32_t const now = isSam ? (uint32_t) (sam.m.disk[0].busy << 24 | sam.m.disk[1].busy << 16 | sam.m.disk[1].cylinder[0] << 8 | sam.m.disk[0].cylinder[0]) : isPc88 ? pc88.m.deck.block << 20 ^ pc88.m.deck.byte ^ (uint32_t) (pc88.m.sub.motor << 16 | pc88.m.sub.disk.drives[1].cylinder << 8 | pc88.m.sub.disk.drives[0].cylinder) : isX1 ? (x1TapeRuns() ? 1 + x1.m.tapeAt : (uint32_t) (x1.m.disk.motor << 16 | x1.m.disk.cylinder[1] << 8 | x1.m.disk.cylinder[0])) : (isZx81 ? zx81.m.program << 16 ^ zx81.m.at : isCpc ? cpc.m.tape.block << 20 ^ cpc.m.tape.byte : spec.m.tape.block << 20 ^ spec.m.tape.byte) ^
+	uint32_t const now = isSam ? sam.m.tape.block << 20 ^ sam.m.tape.byte ^ (uint32_t) (sam.m.disk[0].busy << 24 | sam.m.disk[1].busy << 16 | sam.m.disk[1].cylinder[0] << 8 | sam.m.disk[0].cylinder[0]) : isPc88 ? pc88.m.deck.block << 20 ^ pc88.m.deck.byte ^ (uint32_t) (pc88.m.sub.motor << 16 | pc88.m.sub.disk.drives[1].cylinder << 8 | pc88.m.sub.disk.drives[0].cylinder) : isX1 ? (x1TapeRuns() ? 1 + x1.m.tapeAt : (uint32_t) (x1.m.disk.motor << 16 | x1.m.disk.cylinder[1] << 8 | x1.m.disk.cylinder[0])) : (isZx81 ? zx81.m.program << 16 ^ zx81.m.at : isCpc ? cpc.m.tape.block << 20 ^ cpc.m.tape.byte : spec.m.tape.block << 20 ^ spec.m.tape.byte) ^
 		(isZx81 ? 0 : disk->moved << 8 ^ disk->drives[0].cylinder);
 	quiet = now != before ? 0 : quiet;
 	before = now;
@@ -1256,6 +1262,13 @@ void retro_run(void) {
 	spec.skipVideo = cpc.skipVideo = zx81.skipVideo = x1.skipVideo = pc88.skipVideo = sam.skipVideo = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
 		environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe;
 	if (isSam) {
+		bool const skip = sam.skipVideo;
+		for (int i = 1; i < SAM_FAST_FRAMES && fastTape && samTapeRuns(); i++) {
+			sam.skipVideo = true;
+			samRunFrame();
+			sam.mouseX = sam.mouseY = 0;
+		}
+		sam.skipVideo = skip;
 		samRunFrame();
 		disksFrame(sam.m.disk[0].motor || sam.m.disk[1].motor);
 		if (sam.soundFrames) {
@@ -2097,6 +2110,10 @@ static bool openDisks(const struct retro_game_info* game) {
 // --- Tapes ---
 
 static void insertTape(struct ArqTape* tape) {
+	if (isSam) {
+		samInsertTape(tape);
+		return;
+	}
 	if (isPc88 || (tape && tape->serial)) {
 		pc88InsertTape(tape);
 		return;
@@ -2146,6 +2163,10 @@ static int tapeModel(const struct retro_game_info* game, const struct ArqTape* t
 		isX1 = samplesAreX1(path);
 		return isX1 ? X1_PLAIN : -1;
 	}
+	if (optionIs(environ_cb, "arq_z80_computer", "sam") || (samTapeIs(tape) && !optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc"))) {
+		isSam = true;
+		return X1_PLAIN;
+	}
 	isCpc = !optionIs(environ_cb, "arq_z80_computer", "spectrum") && (arqHasExtension(name, "cdt") ||
 		optionIs(environ_cb, "arq_z80_computer", "cpc") || computerOfPath(path) == COMPUTER_CPC);
 	int const timex = specTimexNamed(path);
@@ -2194,9 +2215,9 @@ static bool start(void) {
 	quiet = 0;
 	if (isSam) {
 		samPower(model);
-		if (gameIsDisk && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
+		if ((gameIsDisk || gameIsTape) && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
 			// Its test of the memory isn't waited for
-			samStartDisk();
+			(gameIsTape ? samStartTape : samStartDisk)();
 			while (sam.m.starting) {
 				memset(sam.keys, 0, sizeof(sam.keys));
 				samRunFrame();
@@ -2457,6 +2478,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	specInsertTape(NULL);
 	cpcInsertTape(NULL);
 	pc88InsertTape(NULL);
+	samInsertTape(NULL);
 	if (gameIsTape) {
 		insertTape(tapesIn());
 	}
@@ -2483,6 +2505,7 @@ void retro_unload_game(void) {
 	specInsertTape(NULL);
 	cpcInsertTape(NULL);
 	pc88InsertTape(NULL);
+	samInsertTape(NULL);
 	zx81InsertTape(NULL, 0, "");
 	disksClose();
 	if (gameDisc) {

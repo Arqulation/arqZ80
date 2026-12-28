@@ -161,6 +161,103 @@ static struct Wd179x* driveOf(uint16_t port) {
 	return &M.disk[n];
 }
 
+// --- The tape ---
+
+// A loader's loop reads the port every 50 T-states or so, over a thousand times in a frame, with any row chosen: the ROM's
+// changes it at each edge
+enum { LISTENING = 250, LISTEN_SOON = 128 };
+
+bool samTapeRuns(void) {
+	return sam.tapeFile && M.tapeRuns && !M.tapeEnded;
+}
+
+static void tapeTo(int32_t clock) {
+	while (samTapeRuns() && M.tapeEdge <= clock) {
+		uint32_t length;
+		uint8_t level;
+		enum ArqTapeEvent const event = arqTapeNext(sam.tapeFile, &M.tape, false, &length, &level);
+		M.tapeLevel = level;
+		if (event == ARQ_TAPE_PULSE) {
+			// The file counts 3.5 MHz clocks
+			uint64_t const sevenths = (uint64_t) length * 12 + M.tapeRest;
+			M.tapeEdge += (int32_t) (sevenths / 7);
+			M.tapeRest = (uint32_t) (sevenths % 7);
+		} else if (event == ARQ_TAPE_END) {
+			M.tapeEnded = 1;
+		}
+		// (A stop in the file comes by itself, once nothing listens)
+	}
+}
+
+static void tapeFrame(void) {
+	tapeTo(M.clock);
+	M.tapeEdge -= samTapeRuns() ? FRAME : 0;
+	M.tapeRuns = M.listens >= LISTENING;
+	M.listens = 0;
+}
+
+void samRewindTape(void) {
+	arqTapeSeek(&M.tape, 0);
+	M.tapeEdge = SAM_HZ;
+	M.tapeRest = M.tapeLevel = M.tapeEnded = 0;
+}
+
+void samInsertTape(struct ArqTape* tape) {
+	sam.tapeFile = tape;
+	samRewindTape();
+}
+
+bool samTapeIs(const struct ArqTape* tape) {
+	// Its header is 80 bytes between a 1 and the sum, and a recording can have one more; a Spectrum's is 17 after a 0
+	for (uint32_t i = 0; tape && i < tape->count; i++) {
+		const struct ArqTapeBlock* const b = &tape->blocks[i];
+		if (b->kind == ARQ_TAPE_DATA && b->size) {
+			return (b->size == 82 || b->size == 83) && tape->file[b->at] == 1;
+		}
+	}
+	return false;
+}
+
+// --- The mouse ---
+
+// Each read of the keys with no row chosen has 5 bits of it: two empty ones, the buttons, and then how far it went up and
+// to the right, 12 bits each, the highest first. It begins again when it isn't read for 50 microseconds.
+static uint8_t mouseRead(void) {
+	if (M.clock - M.mouseClock > SAM_HZ / 20000) {
+		M.mouseAt = 0;
+	}
+	M.mouseClock = M.clock;
+	if (M.mouseAt == 2) {
+		unsigned const up = (unsigned) -M.mouseY, right = (unsigned) M.mouseX;
+		M.mouseSays[2] = (uint8_t) (0x1F ^ ((sam.mouseButtons & 1) | (sam.mouseButtons & 2) << 1));
+		for (unsigned i = 0; i < 3; i++) {
+			M.mouseSays[3 + i] = up >> (8 - 4 * i) & 15;
+			M.mouseSays[6 + i] = right >> (8 - 4 * i) & 15;
+		}
+		M.mouseX = M.mouseY = 0;
+	}
+	uint8_t const says = M.mouseAt < 2 ? 0x1F : M.mouseSays[M.mouseAt];
+	if (++M.mouseAt == sizeof(M.mouseSays)) {
+		M.mouseAt = 1;
+		// (The ROM's own look at it each frame doesn't count)
+		bool const rom = M.cpu.pc >= 0xC000 && readable[3] == &sam.rom[SAM_PAGE];
+		M.mouseSeen = rom ? M.mouseSeen : 250;
+	}
+	return says;
+}
+
+bool samMouseUsed(void) {
+	return M.mouseSeen;
+}
+
+static void mouseFrame(void) {
+	enum { FAR = 2047 };
+	M.mouseX += sam.mouseX, M.mouseY += sam.mouseY;
+	M.mouseX = M.mouseX > FAR ? FAR : M.mouseX < -FAR ? -FAR : M.mouseX;
+	M.mouseY = M.mouseY > FAR ? FAR : M.mouseY < -FAR ? -FAR : M.mouseY;
+	M.mouseSeen -= M.mouseSeen > 0;
+}
+
 // --- Ports ---
 
 static inline bool lineAsks(int32_t clock) {
@@ -195,7 +292,12 @@ static uint8_t portRead(uint16_t port) {
 	case 0xFC:
 		return M.video;
 	case 0xFE:
-		return (uint8_t) ((keyboard(high) & 0x1F) | 0xA0);
+		tapeTo(M.clock);
+		M.listens += M.clock - M.listenClock <= LISTEN_SOON;
+		M.listenClock = M.clock;
+		// (Bit 7 is whether the screen was turned off: a program made for this and the Spectrum too knows it by the 0. Bit 5
+		// is the light pen's)
+		return (uint8_t) ((keyboard(high) & (high == 0xFF ? mouseRead() : 0x1F)) | 0x20 | M.tapeLevel << 6 | (M.border & 0x80));
 	case 0xFF:
 		pictureTo(M.clock);
 		return M.attribute;
@@ -348,6 +450,7 @@ void samPower(unsigned pages) {
 	tables();
 	M.soundClock = SLOT;
 	z80Power(MOSFET_NMOS);
+	samRewindTape();
 	samReset();
 }
 
@@ -356,13 +459,20 @@ enum { START_WAIT = 250, START_HELD = 8, START_AGAIN = 60 };
 
 void samStartDisk(void) {
 	M.starting = START_WAIT;
+	M.startKey = SAM_F9;
+}
+
+void samStartTape(void) {
+	M.starting = START_WAIT;
+	M.startKey = SAM_F7;
 }
 
 void samRunFrame(void) {
 	sam.soundFrames = 0;
 	if (M.starting && (--M.starting < START_HELD || (M.starting >= START_AGAIN && M.starting < START_AGAIN + START_HELD))) {
-		samKey(SAM_F9);
+		samKey(M.startKey);
 	}
+	mouseFrame();
 	while (M.clock < FRAME) {
 		if (frameAsks(M.clock) || lineAsks(M.clock)) {
 			z80Irq(0xFF);
@@ -372,7 +482,10 @@ void samRunFrame(void) {
 	pictureTo(FRAME);
 	soundTo(M.clock);
 	diskTo(M.clock);
+	tapeFrame();
 	M.clock -= FRAME;
+	M.listenClock -= M.listenClock > -FRAME ? FRAME : 0;
+	M.mouseClock = M.mouseClock > -FRAME ? M.mouseClock - FRAME : M.mouseClock;
 	M.drawn = 0;
 	M.soundClock -= FRAME;
 	M.diskClock -= FRAME;
@@ -394,6 +507,14 @@ bool samLoaded(unsigned pages) {
 	M.soundClock = M.soundClock < M.clock || M.soundClock > M.clock + SLOT ? M.clock + SLOT : M.soundClock;
 	M.diskClock = M.clock;
 	M.sounds %= SAA_SLOTS;
+	arqTapeLoaded(sam.tapeFile, &M.tape);
+	M.tapeLevel &= 1;
+	M.tapeRest %= 7;
+	M.tapeEdge = M.tapeEdge < 0 ? 0 : M.tapeEdge;
+	M.mouseAt %= sizeof(M.mouseSays);
+	M.mouseClock = M.mouseClock > M.clock ? M.clock : M.mouseClock < -2 * FRAME ? -2 * FRAME : M.mouseClock;
+	M.listenClock = M.listenClock > M.clock ? M.clock : M.listenClock < -2 * FRAME ? -2 * FRAME : M.listenClock;
+	M.startKey = M.startKey == SAM_F7 ? SAM_F7 : SAM_F9;
 	for (unsigned i = 0; i < 16; i++) {
 		M.colours[i] &= 0x7F;
 	}

@@ -1,11 +1,12 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-// Runs a SAM Coupé with no frontend: samrun <ROM> <folder for pictures, or -> <disk, or ->...
+// Runs a SAM Coupé with no frontend: samrun <ROM> <folder for pictures, or -> <disk or tape, or ->...
 //   SAMRUN_FRAMES=n     how long each runs (1500)
 //   SAMRUN_EVERY=n      a picture every n frames
 //   SAMRUN_256=1        256 KB
 //   SAMRUN_KEYS=1       keys are pressed for the second half
+//   SAMRUN_MOUSE=x,y    the mouse goes so far each frame of the second half, with its left button pressed at times
 //   SAMRUN_CHECK=1      a state is saved and loaded after every frame, which must change nothing
 //   SAMRUN_TRACE=n      from frame n, where the CPU is at the frame's end
 #include "sam/sam.h"
@@ -70,9 +71,15 @@ int main(int argc, char** argv) {
 	for (int n = 3; n < argc; n++) {
 		samPower(pages);
 		size_t const size = strcmp(argv[n], "-") ? readFile(argv[n], file, sizeof(file)) : 0;
-		struct ArqDisk* disk = size ? arqDiskOpen(file, size) : NULL;
-		disk = disk || !size ? disk : arqDiskOpenSectors(file, size, 2, 10, 2);
-		if (size && !disk) {
+		struct ArqTape* const tape = size && !strncmp((const char*) file, "ZXTape!", 7) ? arqTapeOpen(file, size) : NULL;
+		samInsertTape(tape);
+		if (tape) {
+			printf("a SAM's: %d, ", samTapeIs(tape));
+			samStartTape();
+		}
+		struct ArqDisk* disk = size && !tape ? arqDiskOpen(file, size) : NULL;
+		disk = disk || !size || tape ? disk : arqDiskOpenSectors(file, size, 2, 10, 2);
+		if (size && !disk && !tape) {
 			printf("%s\tnot a disk\n", argv[n]);
 			continue;
 		}
@@ -84,14 +91,22 @@ int main(int argc, char** argv) {
 		int moved = 0;
 		long samples = 0;
 		struct timespec from, to;
+		int mouse = 0;
 		clock_gettime(CLOCK_MONOTONIC, &from);
 		for (int f = 1; f <= frames; f++) {
 			static const uint8_t press[] = { SAM_SPACE, SAM_RETURN, SAM_1, SAM_0, SAM_Y, SAM_S };
 			memset(sam.keys, 0, sizeof(sam.keys));
-			if (getenv("SAMRUN_KEYS") && f > frames / 2 && f % 40 < 8) {
-				samKey(press[f / 40 % sizeof(press)]);
+			if (getenv("SAMRUN_KEYS") && f > number("SAMRUN_FROM", frames / 2) && f % 40 < 8) {
+				int const one = number("SAMRUN_KEYS", 1);
+				samKey(one > 1 ? one : press[f / 40 % sizeof(press)]);
+			}
+			sam.mouseX = sam.mouseY = sam.mouseButtons = 0;
+			if (getenv("SAMRUN_MOUSE") && f > frames / 2) {
+				sscanf(getenv("SAMRUN_MOUSE"), "%d,%d", &sam.mouseX, &sam.mouseY);
+				sam.mouseButtons = f % 100 < 10;
 			}
 			samRunFrame();
+			mouse += samMouseUsed();
 			samples += sam.soundFrames;
 			sound = hash(sound, sam.samples, (size_t) sam.soundFrames * 4);
 			uint32_t const p = hash(2166136261u, sam.picture, sizeof(sam.picture));
@@ -116,12 +131,14 @@ int main(int argc, char** argv) {
 		clock_gettime(CLOCK_MONOTONIC, &to);
 		double const took = (double) (to.tv_sec - from.tv_sec) + (double) (to.tv_nsec - from.tv_nsec) / 1e9;
 		const char* const slash = strrchr(argv[n], '/');
-		printf("%s\t%08x\t%08x\tmoved=%d\tmode=%d\tpc=%04x\tsamples=%ld\tfps=%.0f\n", slash ? slash + 1 : argv[n], last, sound, moved, (sam.m.video >> 5 & 3) + 1, sam.m.cpu.pc, samples, frames / took);
+		printf("%s\t%08x\t%08x\tmoved=%d\tmode=%d\tpc=%04x\tsamples=%ld\tfps=%.0f\tmouse=%d\n", slash ? slash + 1 : argv[n], last, sound, moved, (sam.m.video >> 5 & 3) + 1, sam.m.cpu.pc, samples, frames / took, mouse);
 		if (!every) {
 			shot(argv[2], argv[n], frames);
 		}
 		samInsertDisk(0, NULL);
 		arqDiskClose(disk);
+		samInsertTape(NULL);
+		arqTapeClose(tape);
 	}
 	return 0;
 }

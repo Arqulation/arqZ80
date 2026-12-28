@@ -9,6 +9,7 @@
 
 #include "resample.h"
 #include "saa1099.h"
+#include "tape.h"
 #include "wd179x.h"
 #include "z80.h"
 
@@ -50,7 +51,20 @@ struct SamState {
 	uint8_t border, lineWanted;
 	uint8_t colours[16];
 	uint8_t attribute;       // what the ASIC read last for the picture
-	uint8_t starting;        // frames until the start's key goes, for a disk
+	uint8_t starting;        // frames until the start's key goes, for a disk or a tape
+	uint8_t startKey;
+	// The tape: when its level next changes, by the clock while it runs and from the next frame's start while it doesn't
+	struct ArqTapeAt tape;
+	int32_t tapeEdge;
+	uint32_t tapeRest;       // of a T-state, in sevenths
+	uint8_t tapeLevel, tapeEnded, tapeRuns;
+	int32_t listenClock;     // when the keys' port was last read, and how often in this frame soon after another time:
+	uint16_t listens;        // a loader's sign
+	// The mouse: the nibble it gives next, when it gave the last, how far it has gone since it said, and what it says
+	uint8_t mouseAt, mouseSeen;
+	int32_t mouseClock;
+	int32_t mouseX, mouseY;
+	uint8_t mouseSays[9];
 	uint8_t sounds;          // slots until the SAA's next sample
 	int32_t heard[2];        // and the one it's on
 	struct Saa1099 saa;
@@ -64,6 +78,9 @@ struct Sam {
 	// What isn't the machine's own state
 	uint8_t rom[SAM_ROM_SIZE];
 	struct Wd179xDrives drives[2];
+	struct ArqTape* tapeFile;
+	int mouseX, mouseY;      // how far it moves in the next frame, right and down
+	uint8_t mouseButtons;    // 1 the left one, 2 the right
 	uint8_t keys[9];         // the keys held, a byte a half-row, 1 held
 	uint8_t muted;           // bits 0 to 5 the SAA's channels, 6 the beeper
 	bool skipVideo;
@@ -82,7 +99,17 @@ void samKey(unsigned key);
 void samInsertDisk(unsigned drive, struct ArqDisk* disk);
 // Where a byte of its memory is: in a page, or in what's there now when that's -1. NULL for the ROM
 uint8_t* samRamAt(int page, uint16_t address);
-// Has the ROM start the disk in drive 1, with F9, once it's ready for a key
+// Has the ROM start the disk in drive 1, with F9, once it's ready for a key; or load the tape, with F7
 void samStartDisk(void);
+void samStartTape(void);
+// A tape in the recorder (NULL to take it out), the caller's still. The computer can't work its motor: it runs while a
+// program listens to it.
+void samInsertTape(struct ArqTape* tape);
+void samRewindTape(void);
+bool samTapeRuns(void);
+// Whether a tape is a SAM Coupé's, by the first header on it
+bool samTapeIs(const struct ArqTape* tape);
+// A program has read the mouse in the last seconds
+bool samMouseUsed(void);
 // After sam.m is put back from a save state. False when it's another machine's.
 bool samLoaded(unsigned pages);

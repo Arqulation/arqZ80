@@ -5,7 +5,7 @@
 //   SAMRUN_FRAMES=n     how long each runs (1500)
 //   SAMRUN_EVERY=n      a picture every n frames
 //   SAMRUN_256=1        256 KB
-//   SAMRUN_KEYS=1       keys are pressed for the second half
+//   SAMRUN_KEYS=n       keys are pressed for the second half, or from SAMRUN_FROM to SAMRUN_TO: 1 several, or one by its number
 //   SAMRUN_MOUSE=x,y    the mouse goes so far each frame of the second half, with its left button pressed at times
 //   SAMRUN_CHECK=1      a state is saved and loaded after every frame, which must change nothing
 //   SAMRUN_TRACE=n      from frame n, where the CPU is at the frame's end
@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
 		for (int f = 1; f <= frames; f++) {
 			static const uint8_t press[] = { SAM_SPACE, SAM_RETURN, SAM_1, SAM_0, SAM_Y, SAM_S };
 			memset(sam.keys, 0, sizeof(sam.keys));
-			if (getenv("SAMRUN_KEYS") && f > number("SAMRUN_FROM", frames / 2) && f % 40 < 8) {
+			if (getenv("SAMRUN_KEYS") && f > number("SAMRUN_FROM", frames / 2) && f <= number("SAMRUN_TO", frames) && f % 40 < 8) {
 				int const one = number("SAMRUN_KEYS", 1);
 				samKey(one > 1 ? one : press[f / 40 % sizeof(press)]);
 			}

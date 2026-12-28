@@ -85,7 +85,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] PC-88: the PC-8001mkIISR's N80SR mode, by itself for disks made with its system disk
 - [x] PC-88: the PC-8801MA's and later ones' dictionary ROM
 - [x] SAM Coupé: the four screen modes, 256 and 512 KB, both disk drives and the SAA1099
-- [ ] SAM Coupé: tapes, the mouse, MIDI, and the 1 MB memory pack
+- [x] SAM Coupé: tapes and the mouse
+- [ ] SAM Coupé: MIDI and the 1 MB memory pack
 
 ## Open questions about the hardware
 

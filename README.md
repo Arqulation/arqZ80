@@ -47,6 +47,8 @@ A PC-88 mouse goes in the joystick's socket, and Joystick Socket in the options 
 
 SAM Coupé disks are `.dsk` and `.mgt` ones, known by what they start with. For one that doesn't start by itself, a folder called SAM Coupé says so, or Computer in the options. The disk starts without the computer's test of its memory being waited for. The computer has 512 KB, or 256 KB with Memory in the options, and a second drive, which has the game's second disk or the one that Second Disk Drive picks. A blank disk to save on is in the frontend's disk menu.
 
+SAM Coupé tapes are `.tzx` ones, known by their first header, and start by themselves. They play while the program listens, and four times as fast unless Tape Loading is on Real Time. The SAM's mouse is always there: yours moves it, or the right stick, with R2 and L2 as its left and right buttons once a program uses it.
+
 ## Cheats
 
 A cheat is a byte of RAM kept at a value, and put back as it was when it's turned off. These are understood, and several can be joined with `+`:

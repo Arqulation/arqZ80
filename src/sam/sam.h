@@ -21,6 +21,7 @@ enum {
 	SAM_LINE = 384, SAM_LINES = 312,           // in T-states
 	SAM_WIDTH = 640, SAM_HEIGHT = 240,         // a dot is half a T-state
 	SAM_ROM_SIZE = 0x8000, SAM_PAGE = 0x4000, SAM_PAGES = 32,
+	SAM_PACK = 64,           // the pages of the 1 MB pack, which go after the computer's own
 	SAM_CYLINDERS = 83,
 	SAM_SOUND_MOST = 2048,
 };
@@ -41,13 +42,14 @@ enum SamKey {
 };
 
 struct SamState {
-	uint32_t pages;          // 16 or 32: its memory
+	uint32_t pages;          // 16 or 32: its memory; or 32 and the pack's
 	struct Z80 cpu;
 	int32_t clock;           // since the frame's interrupt
 	int32_t drawn;           // the picture is drawn to here
 	int32_t soundClock, diskClock;
 	uint32_t frames;
 	uint8_t low, high, video;  // the page registers
+	uint8_t outside[2];      // and the pack's, for 8000 and C000: the board in the top two bits
 	uint8_t border, lineWanted;
 	uint8_t colours[16];
 	uint8_t attribute;       // what the ASIC read last for the picture
@@ -65,12 +67,15 @@ struct SamState {
 	int32_t mouseClock;
 	int32_t mouseX, mouseY;
 	uint8_t mouseSays[9];
+	// MIDI: the byte that came last and the one coming, when each came or comes, and when the last one sent has gone
+	uint8_t midiCame, midiNext, midiWaits;
+	int32_t midiCameAt, midiNextAt, midiGoneAt;
 	uint8_t sounds;          // slots until the SAA's next sample
 	int32_t heard[2];        // and the one it's on
 	struct Saa1099 saa;
 	struct Resample sound;
 	struct Wd179x disk[2];
-	uint8_t ram[SAM_PAGES * SAM_PAGE];
+	uint8_t ram[(SAM_PAGES + SAM_PACK) * SAM_PAGE];  // the last: a saved state stops where the pages do (samStateSize)
 };
 
 struct Sam {
@@ -79,6 +84,10 @@ struct Sam {
 	uint8_t rom[SAM_ROM_SIZE];
 	struct Wd179xDrives drives[2];
 	struct ArqTape* tapeFile;
+	// What's on the MIDI sockets, NULL for nothing: one takes a byte the computer sends and when, in
+	// T-states since it was turned on, and the other gives the next one for it, false when there's none
+	void (*midiSend)(uint8_t byte, uint64_t clock);
+	bool (*midiTake)(uint8_t* byte);
 	int mouseX, mouseY;      // how far it moves in the next frame, right and down
 	uint8_t mouseButtons;    // 1 the left one, 2 the right
 	uint8_t keys[9];         // the keys held, a byte a half-row, 1 held
@@ -113,3 +122,4 @@ bool samTapeIs(const struct ArqTape* tape);
 bool samMouseUsed(void);
 // After sam.m is put back from a save state. False when it's another machine's.
 bool samLoaded(unsigned pages);
+size_t samStateSize(void);

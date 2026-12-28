@@ -199,8 +199,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"ZX81 and ZX80 programs are known by their files, and Sharp X1, PC-88 and SAM Coupé disks by how they start. With no game, Auto is a Spectrum. Applies when a game is loaded.",
 		NULL, "system", { { "auto", "Auto" }, { "spectrum", "ZX Spectrum" }, { "cpc", "Amstrad CPC" }, { "zx81", "ZX81" }, { "zx80", "ZX80" }, { "x1", "Sharp X1" }, { "pc88", "NEC PC-88" }, { "sam", "SAM Coupé" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_sam_memory", "Memory", NULL,
-		"512K has the memory upgrade, which some games need. Applies when a game is loaded.",
-		NULL, "system", { { "512k", "512K" }, { "256k", "256K" }, { NULL, NULL } }, "512k" },
+		"512K has the memory upgrade, which some games need; 1.5M has the 1 MB pack as well, for the few programs that use it. Applies when a game is loaded.",
+		NULL, "system", { { "512k", "512K" }, { "256k", "256K" }, { "1536k", "1.5M" }, { NULL, NULL } }, "512k" },
 	{ "arq_z80_zx81_ram", "Memory", NULL,
 		"16K has the RAM pack on the back, which most programs need. 1K is the ZX81 or ZX80 alone. Applies on Restart.",
 		NULL, "system", { { "16k", "16K" }, { "1k", "1K" }, { NULL, NULL } }, "16k" },
@@ -1240,6 +1240,8 @@ static uint8_t* specCheatAt(int bank, uint16_t address) {
 	return specRamAt(bank < 0 ? usualBank : bank, address);
 }
 
+static void midiFlush(void);
+
 void retro_run(void) {
 	input_poll_cb();
 	bool updated = false;
@@ -1270,6 +1272,7 @@ void retro_run(void) {
 		}
 		sam.skipVideo = skip;
 		samRunFrame();
+		midiFlush();
 		disksFrame(sam.m.disk[0].motor || sam.m.disk[1].motor);
 		if (sam.soundFrames) {
 			audio_batch_cb(sam.samples, (size_t) sam.soundFrames);
@@ -2211,9 +2214,56 @@ static void setClock(void) {
 }
 
 // The machine switched on, and the game in it started
+// --- MIDI, the SAM Coupé's sockets ---
+
+static struct retro_midi_interface midi;
+static uint64_t midiLast;   // when the last byte was sent
+static uint16_t midiUsed;   // the channels something was sent on
+static bool midiSent;
+
+static void midiSend(uint8_t byte, uint64_t clock) {
+	if (midi.output_enabled && midi.output_enabled()) {
+		uint64_t const since = clock > midiLast ? clock - midiLast : 0;
+		midi.write(byte, since > SAM_HZ ? 1000000 : (uint32_t) (since * 1000000 / SAM_HZ));
+		midiUsed |= byte >= 0x80 && byte < 0xF0 ? (uint16_t) (1u << (byte & 15)) : 0;
+		midiSent = true;
+	}
+	midiLast = clock;
+}
+
+static bool midiTake(uint8_t* byte) {
+	return midi.input_enabled && midi.input_enabled() && midi.read(byte);
+}
+
+static void midiFlush(void) {
+	if (midiSent) {
+		midi.flush();
+	}
+	midiSent = false;
+}
+
+// The notes that still sound end
+static void midiSilence(void) {
+	for (unsigned n = 0; n < 16; n++) {
+		if (midiUsed >> n & 1 && midi.output_enabled()) {
+			midi.write((uint8_t) (0xB0 | n), 0), midi.write(123, 0), midi.write(0, 0);
+			midiSent = true;
+		}
+	}
+	midiFlush();
+	midiUsed = 0;
+}
+
 static bool start(void) {
 	quiet = 0;
+	midiSilence();
 	if (isSam) {
+		if (!environ_cb(RETRO_ENVIRONMENT_GET_MIDI_INTERFACE, &midi) || !midi.write || !midi.read || !midi.flush) {
+			memset(&midi, 0, sizeof(midi));
+		}
+		sam.midiSend = midiSend;
+		sam.midiTake = midiTake;
+		midiLast = 0;
 		samPower(model);
 		if ((gameIsDisk || gameIsTape) && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
 			// Its test of the memory isn't waited for
@@ -2464,7 +2514,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		model = (unsigned) best;
 	}
 	if (isSam) {
-		model = optionIs(environ_cb, "arq_z80_sam_memory", "256k") ? 16 : 32;  // (pages of 16K)
+		model = optionIs(environ_cb, "arq_z80_sam_memory", "256k") ? 16 : optionIs(environ_cb, "arq_z80_sam_memory", "1536k") ? SAM_PAGES + SAM_PACK : SAM_PAGES;  // (pages of 16K)
 	}
 	if (isCpc) {
 		model = (unsigned) optionChoice(environ_cb, "arq_z80_cpc_model", cpcModels, 6, CPC_6128);
@@ -2500,6 +2550,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
+	midiSilence();
 	cheatsClear();
 	tapesClose();
 	specInsertTape(NULL);
@@ -2535,7 +2586,7 @@ unsigned retro_get_region(void) {
 
 // The machine's own state, at the start of a save state; all have their model in it
 static void* machine(size_t* size) {
-	*size = isSam ? sizeof(sam.m) : isPc88 ? pc88StateSize(pc88Board) : isX1 ? x1StateSize(model) : isZx81 ? sizeof(zx81.m) : isCpc ? sizeof(cpc.m) : sizeof(spec.m);
+	*size = isSam ? samStateSize() : isPc88 ? pc88StateSize(pc88Board) : isX1 ? x1StateSize(model) : isZx81 ? sizeof(zx81.m) : isCpc ? sizeof(cpc.m) : sizeof(spec.m);
 	return isSam ? (void*) &sam.m : isPc88 ? (void*) &pc88.m : isX1 ? (void*) &x1.m : isZx81 ? (void*) &zx81.m : isCpc ? (void*) &cpc.m : (void*) &spec.m;
 }
 

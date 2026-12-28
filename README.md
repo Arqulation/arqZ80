@@ -45,9 +45,9 @@ The PC-88 has a Sound Board II, with a YM2608, beside its own sound chip; PC-88 
 
 A PC-88 mouse goes in the joystick's socket, and Joystick Socket in the options says which is there. On Auto it's a joystick until a program looks for a mouse. Yours moves it, or the right stick, with R2 and L2 as its left and right buttons then. For the few games that ask for a serial (RS-232C) mouse, one is always there as well: choose it in the game, and leave PC-88 Speed at 4 MHz if it says so.
 
-SAM Coupé disks are `.dsk` and `.mgt` ones, known by what they start with. For one that doesn't start by itself, a folder called SAM Coupé says so, or Computer in the options. The disk starts without the computer's test of its memory being waited for. The computer has 512 KB, or 256 KB with Memory in the options, and a second drive, which has the game's second disk or the one that Second Disk Drive picks. A blank disk to save on is in the frontend's disk menu.
+SAM Coupé disks are `.dsk` and `.mgt` ones, known by what they start with. For one that doesn't start by itself, a folder called SAM Coupé says so, or Computer in the options. The disk starts without the computer's test of its memory being waited for. The computer has 512 KB, or with Memory in the options 256 KB, or the 1 MB pack as well, and a second drive, which has the game's second disk or the one that Second Disk Drive picks. A blank disk to save on is in the frontend's disk menu.
 
-SAM Coupé tapes are `.tzx` ones, known by their first header, and start by themselves. They play while the program listens, and four times as fast unless Tape Loading is on Real Time. The SAM's mouse is always there: yours moves it, or the right stick, with R2 and L2 as its left and right buttons once a program uses it.
+SAM Coupé tapes are `.tzx` ones, known by their first header, and start by themselves. They play while the program listens, and four times as fast unless Tape Loading is on Real Time. The SAM's mouse is always there: yours moves it, or the right stick, with R2 and L2 as its left and right buttons once a program uses it. Its MIDI sockets are the frontend's MIDI input and output.
 
 ## Cheats
 

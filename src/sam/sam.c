@@ -16,8 +16,9 @@ enum { INTERRUPT = 128 };  // how long the ASIC asks for one
 // --- Memory ---
 
 // The ASIC reads the memory for the picture and to keep it alive, and the CPU waits for a turn: one every 4 T-states, or
-// every 8 where the picture is drawn, and in mode 1 in every other 64 T-states of the borders too. In this, 3 or 7 for each
-// 8 T-states of a frame: with the picture off, for modes 2 to 4, and for mode 1.
+// every 8 where the picture is drawn, and in mode 1 in every other 64 T-states of the borders too. In this, 0 or 4 for each
+// 8 T-states of a frame: with the picture off, for modes 2 to 4, and for mode 1. (After Simon Owen's measurements of a real
+// one: simonowen.com/sam/timings and /articles/mode1)
 static uint8_t turns[3][(FRAME + OVERRUN) / 8];
 static const uint8_t* turn;
 
@@ -34,13 +35,18 @@ static void waits(void) {
 	turn = turns[pictureOff() ? 0 : M.video & 0x60 ? 1 : 2];
 }
 
+static inline unsigned ownPages(void) {
+	return M.pages == 16 ? 16 : SAM_PAGES;
+}
+
 static void map(void) {
 	unsigned const low = M.low & 31, high = M.high & 31, pages[4] = { low, (low + 1) & 31, high, (high + 1) & 31 };
 	for (unsigned i = 0; i < 4; i++) {
-		bool const there = pages[i] < M.pages && !(i >= 2 && (M.high & 0x80));
-		readable[i] = there ? &M.ram[pages[i] * SAM_PAGE] : nothing;
+		// The pack is board 1 of the four that there can be, where a game that uses one looks for it
+		bool const outer = i >= 2 && (M.high & 0x80), there = outer ? M.pages > SAM_PAGES && M.outside[i - 2] < SAM_PACK : pages[i] < M.pages;
+		readable[i] = there ? &M.ram[(outer ? (unsigned) SAM_PAGES + M.outside[i - 2] : pages[i]) * SAM_PAGE] : nothing;
 		writable[i] = there ? readable[i] : nowhere;
-		shared[i] = !(i >= 2 && (M.high & 0x80));
+		shared[i] = !outer;
 	}
 	if (!(M.low & 0x20)) {
 		readable[0] = sam.rom, writable[0] = nowhere, shared[0] = false;
@@ -68,7 +74,7 @@ static inline uint16_t colour(unsigned i) {
 
 static void cellOf(unsigned line, unsigned column, uint16_t* to) {
 	unsigned const mode = M.video >> 5 & 3;
-	const uint8_t* const from = &M.ram[((mode >= 2 ? M.video & 0x1E : M.video & 0x1F) & (M.pages - 1)) * SAM_PAGE];
+	const uint8_t* const from = &M.ram[((mode >= 2 ? M.video & 0x1E : M.video & 0x1F) & (ownPages() - 1)) * SAM_PAGE];
 	if (mode < 2) {
 		uint8_t const dots = from[mode ? line * 32 + column : ((line & 0xC0) << 5 | (line & 7) << 8 | (line & 0x38) << 2) + column];
 		M.attribute = from[mode ? 0x2000 + line * 32 + column : 0x1800 + (line >> 3) * 32 + column];
@@ -109,7 +115,6 @@ static void pictureTo(int32_t clock) {
 			cellOf(line - SCREEN_TOP, (x - SCREEN_LEFT) / 8, to);
 			continue;
 		}
-		M.attribute = 0xFF;
 		uint16_t const c = off ? sam.palette[0] : colour((M.border >> 2 & 8) | (M.border & 7));
 		for (unsigned i = 0; to && i < 16; i++) {
 			to[i] = c;
@@ -258,6 +263,36 @@ static void mouseFrame(void) {
 	M.mouseSeen -= M.mouseSeen > 0;
 }
 
+// --- MIDI ---
+
+enum { MIDI_BYTE = SAM_HZ / 3125, LONG_AGO = -1000000 };  // ten bits at 31,250 a second
+
+static inline bool midiAsks(int32_t clock) {
+	return (uint32_t) (clock - M.midiCameAt) < INTERRUPT || (uint32_t) (clock - M.midiGoneAt) < INTERRUPT;
+}
+
+static void midiTo(int32_t clock) {
+	while (M.midiWaits && M.midiNextAt <= clock) {
+		M.midiCame = M.midiNext;
+		M.midiCameAt = M.midiNextAt;
+		M.midiWaits = sam.midiTake && sam.midiTake(&M.midiNext);
+		M.midiNextAt += MIDI_BYTE;
+	}
+}
+
+static void midiFrame(void) {
+	if (!M.midiWaits && sam.midiTake && sam.midiTake(&M.midiNext)) {
+		M.midiWaits = 1;
+		M.midiNextAt = (M.midiCameAt > 0 ? M.midiCameAt : 0) + MIDI_BYTE;
+	}
+}
+
+static void midiFrameEnds(void) {
+	M.midiNextAt -= FRAME;
+	M.midiCameAt = M.midiCameAt > LONG_AGO ? M.midiCameAt - FRAME : LONG_AGO;
+	M.midiGoneAt = M.midiGoneAt > LONG_AGO ? M.midiGoneAt - FRAME : LONG_AGO;
+}
+
 // --- Ports ---
 
 static inline bool lineAsks(int32_t clock) {
@@ -282,15 +317,18 @@ static uint8_t portRead(uint16_t port) {
 	switch (port & 0xFF) {
 	case 0xF8:  // where the picture is
 		return high & 1 ? (uint8_t) (line < SCREEN_LINES ? line : SCREEN_LINES)
-			: (uint8_t) ((line < SCREEN_LINES && (unsigned) M.clock % SAM_LINE - SCREEN_LEFT < SCREEN_CLOCKS ? ((unsigned) M.clock % SAM_LINE - SCREEN_LEFT) & 0xFC : 0) | (M.border & 1));
+			: (uint8_t) ((line < SCREEN_LINES && (unsigned) M.clock % SAM_LINE - SCREEN_LEFT < SCREEN_CLOCKS ? ((unsigned) M.clock % SAM_LINE - SCREEN_LEFT) & 0xFC : 0) | (M.clock < M.midiGoneAt ? 2 : 0) | (M.border & 1));
 	case 0xF9:
-		return (uint8_t) ((keyboard(high) & 0xE0) | 0x16 | (frameAsks(M.clock) ? 0 : 8) | (lineAsks(M.clock) ? 0 : 1));
+		return (uint8_t) ((keyboard(high) & 0xE0) | 0x16 | (frameAsks(M.clock) ? 0 : 8) | (lineAsks(M.clock) ? 0 : 1)) &
+			((uint32_t) (M.clock - M.midiCameAt) < INTERRUPT ? 0xFB : 0xFF) & ((uint32_t) (M.clock - M.midiGoneAt) < INTERRUPT ? 0xEF : 0xFF);
 	case 0xFA:
 		return M.low;
 	case 0xFB:
 		return M.high;
 	case 0xFC:
 		return M.video;
+	case 0xFD:
+		return M.midiCame;
 	case 0xFE:
 		tapeTo(M.clock);
 		M.listens += M.clock - M.listenClock <= LISTEN_SOON;
@@ -323,6 +361,11 @@ static void portWrite(uint16_t port, uint8_t value) {
 		M.low = value;
 		map();
 		break;
+	case 0x80:
+	case 0x81:
+		M.outside[port & 1] = value;
+		map();
+		break;
 	case 0xFB:
 		pictureTo(M.clock);
 		M.high = value;
@@ -332,6 +375,12 @@ static void portWrite(uint16_t port, uint8_t value) {
 		pictureTo(M.clock);
 		M.video = value;
 		waits();
+		break;
+	case 0xFD:
+		M.midiGoneAt = M.clock + MIDI_BYTE;
+		if (sam.midiSend) {
+			sam.midiSend(value, (uint64_t) M.frames * FRAME + (uint32_t) M.clock);
+		}
 		break;
 	case 0xFE:
 		pictureTo(M.clock);
@@ -355,8 +404,9 @@ static void portWrite(uint16_t port, uint8_t value) {
 
 static inline void waitTurn(uint16_t address, int32_t clocks) {
 	if (shared[address >> 14]) {
-		int32_t const from = M.clock - clocks;
-		M.clock += -from & turn[from >> 3];
+		// One access in 4 T-states, or in the second half of 8
+		int32_t const from = M.clock - clocks, at = (from + 3) & ~3;
+		M.clock = at + (~at & turn[at >> 3]) + clocks;
 	}
 }
 
@@ -370,13 +420,13 @@ static inline void memoryWrite(uint16_t address, uint8_t value) {
 	unsigned const page = address >> 14;
 	uint8_t* const to = &writable[page][address & (SAM_PAGE - 1)];
 	// (the screen's pages are two at most)
-	if (shared[page] && *to != value && ((unsigned) (to - M.ram) / SAM_PAGE ^ (M.video & (M.pages - 1))) < 2) {
+	if (shared[page] && *to != value && ((unsigned) (to - M.ram) / SAM_PAGE ^ (M.video & (ownPages() - 1))) < 2) {
 		pictureTo(M.clock);
 	}
 	*to = value;
 }
 
-// The ASIC's own ports wait for the end of its 8 T-states
+// The ASIC's own ports wait for the end of its 8 T-states, which is where its memory's slower turns are too
 static inline void portWait(uint16_t port) {
 	if ((port & 0xF8) == 0xF8) {
 		M.clock += ~M.clock & 7;
@@ -417,10 +467,11 @@ void samKey(unsigned key) {
 static void tables(void) {
 	for (unsigned i = 0; i < sizeof(turns[0]); i++) {
 		unsigned const at = i * 8 % FRAME, line = at / SAM_LINE - SCREEN_TOP, x = at % SAM_LINE;
-		bool const inside = line < SCREEN_LINES && x - SCREEN_LEFT < SCREEN_CLOCKS;
-		turns[0][i] = 3;
-		turns[1][i] = inside ? 7 : 3;
-		turns[2][i] = inside || (x & 64) ? 7 : 3;
+		// The ASIC fetches a cell while it shows the one before, and mode 1's slower turns are timed by the same
+		bool const inside = line < SCREEN_LINES && x + 8 - SCREEN_LEFT < SCREEN_CLOCKS;
+		turns[0][i] = 0;
+		turns[1][i] = inside ? 4 : 0;
+		turns[2][i] = inside || ((x + 8) & 64) ? 4 : 0;
 	}
 	memset(nothing, 0xFF, sizeof(nothing));
 	resampleFilter(&filter, SAM_HZ / SLOT);
@@ -433,6 +484,7 @@ static void tables(void) {
 
 void samReset(void) {
 	M.low = M.high = M.video = M.border = 0;
+	M.outside[0] = M.outside[1] = 0;
 	M.lineWanted = 0xFF;
 	M.starting = 0;
 	for (unsigned i = 0; i < 2; i++) {
@@ -444,11 +496,20 @@ void samReset(void) {
 	z80Reset();
 }
 
+static unsigned fitted(unsigned pages) {
+	return pages == 16 || pages == SAM_PAGES + SAM_PACK ? pages : (unsigned) SAM_PAGES;
+}
+
+size_t samStateSize(void) {
+	return offsetof(struct SamState, ram) + M.pages * SAM_PAGE;
+}
+
 void samPower(unsigned pages) {
 	memset(&M, 0, sizeof(M));
-	M.pages = pages == 16 ? 16 : SAM_PAGES;
+	M.pages = fitted(pages);
 	tables();
 	M.soundClock = SLOT;
+	M.midiCameAt = M.midiGoneAt = LONG_AGO;
 	z80Power(MOSFET_NMOS);
 	samRewindTape();
 	samReset();
@@ -473,8 +534,10 @@ void samRunFrame(void) {
 		samKey(M.startKey);
 	}
 	mouseFrame();
+	midiFrame();
 	while (M.clock < FRAME) {
-		if (frameAsks(M.clock) || lineAsks(M.clock)) {
+		midiTo(M.clock);
+		if (frameAsks(M.clock) || lineAsks(M.clock) || midiAsks(M.clock)) {
 			z80Irq(0xFF);
 		}
 		z80Instruction();
@@ -483,6 +546,7 @@ void samRunFrame(void) {
 	soundTo(M.clock);
 	diskTo(M.clock);
 	tapeFrame();
+	midiFrameEnds();
 	M.clock -= FRAME;
 	M.listenClock -= M.listenClock > -FRAME ? FRAME : 0;
 	M.mouseClock = M.mouseClock > -FRAME ? M.mouseClock - FRAME : M.mouseClock;
@@ -493,7 +557,7 @@ void samRunFrame(void) {
 }
 
 bool samLoaded(unsigned pages) {
-	if (M.pages != (pages == 16 ? 16 : SAM_PAGES)) {
+	if (M.pages != fitted(pages)) {
 		return false;
 	}
 	z80Loaded();
@@ -514,6 +578,9 @@ bool samLoaded(unsigned pages) {
 	M.mouseAt %= sizeof(M.mouseSays);
 	M.mouseClock = M.mouseClock > M.clock ? M.clock : M.mouseClock < -2 * FRAME ? -2 * FRAME : M.mouseClock;
 	M.listenClock = M.listenClock > M.clock ? M.clock : M.listenClock < -2 * FRAME ? -2 * FRAME : M.listenClock;
+	M.midiCameAt = M.midiCameAt < 2 * LONG_AGO || M.midiCameAt > M.clock ? LONG_AGO : M.midiCameAt;
+	M.midiGoneAt = M.midiGoneAt < 2 * LONG_AGO || M.midiGoneAt > M.clock + MIDI_BYTE ? LONG_AGO : M.midiGoneAt;
+	M.midiNextAt = M.midiNextAt < M.clock || M.midiNextAt > M.clock + 2 * MIDI_BYTE ? M.clock + MIDI_BYTE : M.midiNextAt;
 	M.startKey = M.startKey == SAM_F7 ? SAM_F7 : SAM_F9;
 	for (unsigned i = 0; i < 16; i++) {
 		M.colours[i] &= 0x7F;

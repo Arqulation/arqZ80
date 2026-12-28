@@ -4,7 +4,7 @@
 // Runs a SAM Coupé with no frontend: samrun <ROM> <folder for pictures, or -> <disk or tape, or ->...
 //   SAMRUN_FRAMES=n     how long each runs (1500)
 //   SAMRUN_EVERY=n      a picture every n frames
-//   SAMRUN_256=1        256 KB
+//   SAMRUN_256=1        256 KB; SAMRUN_PACK=1 has the 1 MB pack
 //   SAMRUN_KEYS=n       keys are pressed for the second half, or from SAMRUN_FROM to SAMRUN_TO: 1 several, or one by its number
 //   SAMRUN_MOUSE=x,y    the mouse goes so far each frame of the second half, with its left button pressed at times
 //   SAMRUN_CHECK=1      a state is saved and loaded after every frame, which must change nothing
@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
 		sam.palette[i] = (uint16_t) (r * 31 / 7 << 11 | g * 63 / 7 << 5 | b * 31 / 7);
 	}
 	int const frames = number("SAMRUN_FRAMES", 1500), every = number("SAMRUN_EVERY", 0), trace = number("SAMRUN_TRACE", 1 << 30);
-	unsigned const pages = getenv("SAMRUN_256") ? 16 : 32;
+	unsigned const pages = getenv("SAMRUN_256") ? 16 : getenv("SAMRUN_PACK") ? SAM_PAGES + SAM_PACK : SAM_PAGES;
 	for (int n = 3; n < argc; n++) {
 		samPower(pages);
 		size_t const size = strcmp(argv[n], "-") ? readFile(argv[n], file, sizeof(file)) : 0;

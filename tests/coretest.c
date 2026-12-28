@@ -26,6 +26,8 @@ static unsigned frame;
 static size_t audioFrames;
 
 static struct retro_disk_control_callback disk;
+static struct retro_memory_descriptor memoryMap[32];
+static unsigned memoryMaps;
 
 // CORETEST_LOG: the core's log lines on stderr
 static void logLine(enum retro_log_level level, const char* format, ...) {
@@ -96,6 +98,12 @@ static bool environment(unsigned cmd, void* data) {
 	case RETRO_ENVIRONMENT_SET_FASTFORWARDING_OVERRIDE:
 		printf("FRAME %u FAST-FORWARD %s\n", frame, ((const struct retro_fastforwarding_override*) data)->fastforward ? "on" : "off");
 		return true;
+	case RETRO_ENVIRONMENT_SET_MEMORY_MAPS: {
+		const struct retro_memory_map* const map = data;
+		memoryMaps = map->num_descriptors < 32 ? map->num_descriptors : 32;
+		memcpy(memoryMap, map->descriptors, memoryMaps * sizeof(*memoryMap));
+		return true;
+	}
 	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
 		pixelFormat = *(enum retro_pixel_format*) data;
 		return true;
@@ -538,6 +546,23 @@ int main(int argc, char** argv) {
 		for (int i = 0; ram && i < atoi(getenv("CORETEST_RAM")); i++) {
 			printf("%02X%c", ram[i], i % 16 == 15 ? '\n' : ' ');
 		}
+	}
+	// CORETEST_SPECTRUM_RAM=1: what RetroAchievements reads at its address 0x1800, the screen's first colour
+	// byte ($5800), is the white paper the ROM starts with: through the core's memory map, else its system RAM
+	if (getenv("CORETEST_SPECTRUM_RAM")) {
+		const uint8_t* byte = NULL;
+		for (unsigned i = 0; i < memoryMaps; i++) {
+			if (0x5800 >= memoryMap[i].start && 0x5800 - memoryMap[i].start < memoryMap[i].len) {
+				byte = (const uint8_t*) memoryMap[i].ptr + (0x5800 - memoryMap[i].start);
+			}
+		}
+		const uint8_t* const ram = p_retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
+		if (!memoryMaps && ram) {
+			byte = ram + 0x1800;
+		}
+		bool const white = byte && *byte == 0x38;
+		printf("ACHIEVEMENT RAM %s: %02X at 0x1800\n", white ? "OK" : "FAIL", byte ? *byte : 0);
+		same = same && white;
 	}
 	p_retro_unload_game();
 	p_retro_deinit();

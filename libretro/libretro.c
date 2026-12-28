@@ -1705,7 +1705,7 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {
-		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|wav|z80|sna|dsk|ipf|trd|scl|d88|2d|rom|dck|cpr|bin|p|p81|81|o|80");
+		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|wav|t88|cmt|n80|z80|sna|dsk|mgt|ipf|trd|scl|d88|2d|rom|dck|cpr|bin|p|p81|81|o|80");
 		const char* pick = NULL;
 		for (size_t i = 0; list && i < list->size; i++) {
 			const char* const file = list->elems[i].data;

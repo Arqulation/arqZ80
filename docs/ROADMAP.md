@@ -27,8 +27,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] CPC games from disk, started by themselves
 - [x] Which machine a .dsk is for: its folder's name, then its boot sector and its files' headers, or the player's choice
 - [ ] The 6845's types: their syncs and line ends follow what is documented, Amstrad's later horizontal sync included; not checked against hardware tests yet
-- [ ] A protection that reads a sector's gap with interrupts on: it passes about one time in five, and otherwise ends 3 bytes
-  past the gap
+- [x] A protection that reads a sector's gap with interrupts on: it passes from nine places in ten in the disk's turn, the
+      one a disk starts from included
 
 ## 3. Tapes with their own loaders, and the timing tests
 

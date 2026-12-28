@@ -666,6 +666,9 @@ void cpcPower(unsigned model, unsigned crtcType) {
 	z80Power(MOSFET_NMOS);
 	mc6845Power(&M.crtc, cpcIsPlus(model) ? MC6845_AMS40489 : crtcType);
 	cpcReset();
+	// A disk stands wherever it last stopped. Not at its index hole, where the +3's isn't either: started there, one
+	// disk's check always meets the firmware's two longest interrupts, which it only does at one place in ten.
+	M.disk.angle = 110000000;
 	cpcRewindTape();
 }
 

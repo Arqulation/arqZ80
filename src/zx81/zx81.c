@@ -281,7 +281,7 @@ static bool nextByte(uint8_t* value) {
 	if (M.program >= zx81.programCount || M.at >= p->size) {
 		return false;
 	}
-	*value = p->data[M.at++];
+	*value = zx81.tape[p->at + M.at++];
 	return true;
 }
 

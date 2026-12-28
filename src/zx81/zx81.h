@@ -71,7 +71,7 @@ struct Zx81State {
 };
 
 struct Zx81Program {
-	const uint8_t* data;     // a ZX81's starts with its name, whose last character has bit 7
+	uint32_t at;             // in the tape's bytes. A ZX81's starts with its name, whose last character has bit 7
 	uint32_t size;
 };
 
@@ -80,6 +80,7 @@ struct Zx81 {
 	// What isn't the machine's own state
 	uint8_t rom[0x2000];
 	uint8_t* tape;           // the programs' bytes, one after another
+	size_t tapeSize;
 	struct Zx81Program programs[64];
 	uint32_t programCount;
 	uint8_t keys[8];         // the keys held, a byte a half-row, 1 held
@@ -105,6 +106,8 @@ void zx81Key(unsigned key);
 // A tape: a .tzx or .p81, or a program's memory alone (.p for the ZX81, .o for the ZX80). It's copied. Returns the
 // model it's for, or -1. NULL takes it out.
 int zx81InsertTape(const uint8_t* data, size_t size, const char* name);
+// Another tape, to play after what's in. False when there's no program on it.
+bool zx81AddTape(const uint8_t* data, size_t size, const char* name);
 // Types LOAD and, for the ZX80, RUN, once BASIC is up
 void zx81StartTape(void);
 // Whether that LOAD is still being typed

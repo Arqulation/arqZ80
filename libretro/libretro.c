@@ -1599,6 +1599,48 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	return arqReadFile(path, size);
 }
 
+// A playlist's ZX81 or ZX80 tapes, which play one after another as if on one. Returns the model, or -1 when its first isn't one
+static int openZx81Playlist(const char* path) {
+	if (optionIs(environ_cb, "arq_z80_computer", "spectrum") || optionIs(environ_cb, "arq_z80_computer", "cpc")) {
+		return -1;
+	}
+	size_t size = 0;
+	char* const text = (char*) arqReadFile(path, &size);
+	int found = -1;
+	for (const char* at = text; at && *at; at += strcspn(at, "\r\n"), at += strspn(at, "\r\n")) {
+		at += !strncmp(at, "\xEF\xBB\xBF", 3) ? 3 : 0;
+		int const length = (int) strcspn(at, "|\r\n");
+		if (!length || *at == '#') {
+			continue;
+		}
+		char line[2048], whole[4096], name[1024];
+		snprintf(line, sizeof(line), "%.*s", length, at);
+		int const folder = path_is_absolute(line) ? 0 : (int) (path_basename(path) - path);
+		int const n = snprintf(whole, sizeof(whole), "%.*s%s", folder, path, line);
+		if (n < 0 || (size_t) n >= sizeof(whole)) {
+			continue;
+		}
+		struct retro_game_info const file = { .path = whole };
+		bool with48k;
+		size_t tapeSize = 0;
+		uint8_t* const tape = gameFile(&file, name, sizeof(name), &with48k, &tapeSize);
+		bool const good = tape && (arqHasExtension(name, "tzx") || arqHasExtension(name, "p") || arqHasExtension(name, "p81") || arqHasExtension(name, "81") || arqHasExtension(name, "o") || arqHasExtension(name, "80"));
+		if (found >= 0) {
+			if (good) {
+				zx81AddTape(tape, tapeSize, name);
+			}
+		} else if (tape) {
+			found = good ? zx81InsertTape(tape, tapeSize, name) : -1;
+		}
+		free(tape);
+		if (found < 0) {
+			break;
+		}
+	}
+	free(text);
+	return found;
+}
+
 // --- Disks ---
 
 static void insertDisk(struct ArqDisk* disk, unsigned side) {
@@ -2108,6 +2150,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 			gameIsDisk = openPc88Disks(game);
 		}
 		isPc88 = true;
+	} else if (isPlaylist && (best = openZx81Playlist(game->path)) >= 0) {
+		isZx81 = true;
 	} else if (isPlaylist && openTapes(game)) {
 		gameIsTape = true;
 		best = tapeModel(game, tapesIn(), tapesName(0));

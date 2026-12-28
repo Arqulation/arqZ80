@@ -69,9 +69,9 @@ static size_t bitsOf(const uint8_t* p, size_t length, uint8_t* out) {
 	return bits / 8;
 }
 
-static void add(uint8_t* at, size_t size) {
+static void add(size_t at, size_t size) {
 	if (size && zx81.programCount < sizeof(zx81.programs) / sizeof(*zx81.programs)) {
-		zx81.programs[zx81.programCount++] = (struct Zx81Program) { at, (uint32_t) size };
+		zx81.programs[zx81.programCount++] = (struct Zx81Program) { (uint32_t) at, (uint32_t) size };
 	}
 }
 
@@ -102,33 +102,49 @@ static bool ends(const char* name, const char* with) {
 	return true;
 }
 
-int zx81InsertTape(const uint8_t* data, size_t size, const char* name) {
-	free(zx81.tape);
-	zx81.tape = NULL;
-	zx81.programCount = 0;
-	zx81.m.program = zx81.m.at = 0;
-	if (!data || !size || !(zx81.tape = malloc(size + 1))) {
-		return -1;
+bool zx81AddTape(const uint8_t* data, size_t size, const char* name) {
+	uint32_t const before = zx81.programCount;
+	// (a .tzx's bytes are fewer than its own, and a .p gets a name)
+	uint8_t* const more = data && size ? realloc(zx81.tape, zx81.tapeSize + size + 1) : NULL;
+	if (!more) {
+		return false;
 	}
+	zx81.tape = more;
+	size_t made = zx81.tapeSize;
 	if (size > 10 && !memcmp(data, "ZXTape!\x1A", 8)) {
-		size_t made = 0;
 		for (size_t at = 10; at < size;) {
 			uint8_t const id = data[at++];
 			size_t const length = blockLength(id, data + at, size - at);
 			if (id == 0x19) {
 				size_t const bytes = bitsOf(data + at, length, zx81.tape + made);
-				add(zx81.tape + made, bytes);
+				add(made, bytes);
 				made += bytes;
 			}
 			at += length;
 		}
 	} else {
 		// A .p has no name of its own: any will do
-		bool const named = ends(name, ".p81"), old = ends(name, ".o") || ends(name, ".80");
-		zx81.tape[0] = 0xA6;
-		memcpy(zx81.tape + 1, data, size);
-		add(zx81.tape + (named || old), size + (named || old ? 0 : 1));
-		return old ? ZX_80 : ZX_81;
+		bool const named = ends(name, ".p81") || ends(name, ".o") || ends(name, ".80");
+		zx81.tape[made] = 0xA6;
+		memcpy(zx81.tape + made + !named, data, size);
+		add(made, size + !named);
+		made += size + !named;
 	}
-	return !zx81.programCount ? -1 : isZx80s(zx81.programs[0].data, zx81.programs[0].size) ? ZX_80 : ZX_81;
+	zx81.tapeSize = made;
+	return zx81.programCount > before;
+}
+
+int zx81InsertTape(const uint8_t* data, size_t size, const char* name) {
+	free(zx81.tape);
+	zx81.tape = NULL;
+	zx81.tapeSize = 0;
+	zx81.programCount = 0;
+	zx81.m.program = zx81.m.at = 0;
+	if (!zx81AddTape(data, size, name)) {
+		return -1;
+	}
+	if (memcmp(data, "ZXTape!", size < 7 ? size : 7)) {
+		return ends(name, ".o") || ends(name, ".80") ? ZX_80 : ZX_81;
+	}
+	return isZx80s(zx81.tape + zx81.programs[0].at, zx81.programs[0].size) ? ZX_80 : ZX_81;
 }

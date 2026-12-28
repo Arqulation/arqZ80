@@ -78,14 +78,19 @@ bool d88Starts(struct ArqDisk* disk, enum Computer computer) {
 	if (computer == COMPUTER_X1) {
 		return s[0] == 1 && !memcmp(s + 14, "Sys", 3);
 	}
-	// A PC-88's is a program: not a few values over and over, nor the jump to itself that some data disks have
+	// A PC-88's is a program: not a few values over and over, nor the jump to itself that some data disks have, and
+	// it soon calls, jumps or sets a port, which a game's data hardly does
 	bool seen[256] = { false };
 	unsigned values = 0;
 	for (unsigned i = 0; i < sizeof(s); i++) {
 		values += !seen[s[i]];
 		seen[s[i]] = true;
 	}
-	return values > 12;
+	bool goes = memchr(s, 0x18, 4);  // (JR, over a name)
+	for (unsigned i = 0; i < 64; i++) {
+		goes |= s[i] == 0xC3 || s[i] == 0xCD || s[i] == 0xD3 || s[i] == 0xED;
+	}
+	return values > 12 && goes;
 }
 
 enum Computer computerOfDisk(struct ArqDisk* disk, unsigned side) {

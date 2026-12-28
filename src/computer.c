@@ -49,9 +49,26 @@ enum Computer computerOfPath(const char* path) {
 		if (has(name, length, "pc88") || has(name, length, "pc-88") || has(name, length, "pc8801") || has(name, length, "pc80")) {
 			return COMPUTER_PC88;
 		}
+		if (has(name, length, "samcoupe") || has(name, length, "sam coupe") || has(name, length, "sam coup\xC3\xA9") || (length == 3 && has(name, 3, "sam"))) {
+			return COMPUTER_SAM;
+		}
 		end = start;
 	}
 	return COMPUTER_UNKNOWN;
+}
+
+bool diskStartsSam(struct ArqDisk* disk) {
+	// Its ROM takes track 4's first sector, when this is halfway through it, in either case and with bit 7 or without
+	static const uint8_t word[4] = { 'B', 'O', 'O', 'T' };
+	uint8_t s[DISK_SECTOR];
+	unsigned first, same = 0;
+	if (arqDiskHeads(disk) < 2 || !diskSector(disk, 0, 4, 0, s, &first) || first != 1) {
+		return false;
+	}
+	while (same < 4 && (s[256 + same] & 0x5F) == word[same]) {
+		same++;
+	}
+	return same == 4;
 }
 
 bool d88Starts(struct ArqDisk* disk, enum Computer computer) {

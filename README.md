@@ -1,7 +1,7 @@
 # arqZ80
 
 An emulator of home computers built on the Z80, for ARM and x86 handhelds, as a libretro core and an app of its own.
-It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex relatives the TC2048, TC2068 and TS2068, the Russian Pentagon with its Beta Disk drive, and the Amstrad CPC 464, 664 and 6128, the 464 Plus and 6128 Plus and the GX4000 console, the ZX81 and ZX80, the Sharp X1, X1 turbo and X1 turbo Z, and the NEC PC-8801mkIISR; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
+It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex relatives the TC2048, TC2068 and TS2068, the Russian Pentagon with its Beta Disk drive, and the Amstrad CPC 464, 664 and 6128, the 464 Plus and 6128 Plus and the GX4000 console, the ZX81 and ZX80, the Sharp X1, X1 turbo and X1 turbo Z, the NEC PC-8801mkIISR, and the SAM Coupé; [docs/ROADMAP.md](docs/ROADMAP.md) has what comes next.
 
 ## Games
 
@@ -45,6 +45,8 @@ The PC-88 has a Sound Board II, with a YM2608, beside its own sound chip; PC-88 
 
 A PC-88 mouse goes in the joystick's socket, and Joystick Socket in the options says which is there. On Auto it's a joystick until a program looks for a mouse. Yours moves it, or the right stick, with R2 and L2 as its left and right buttons then. For the few games that ask for a serial (RS-232C) mouse, one is always there as well: choose it in the game, and leave PC-88 Speed at 4 MHz if it says so.
 
+SAM Coupé disks are `.dsk` and `.mgt` ones, known by what they start with. For one that doesn't start by itself, a folder called SAM Coupé says so, or Computer in the options. The disk starts without the computer's test of its memory being waited for. The computer has 512 KB, or 256 KB with Memory in the options, and a second drive, which has the game's second disk or the one that Second Disk Drive picks. A blank disk to save on is in the frontend's disk menu.
+
 ## Cheats
 
 A cheat is a byte of RAM kept at a value, and put back as it was when it's turned off. These are understood, and several can be joined with `+`:
@@ -76,11 +78,12 @@ They go in the system folder, and are known by their contents, whatever they're 
 | Sharp X1 turbo and turbo Z | `iplrom.x1t`, `fnt0816.x1`, `fnt0808.x1`; for its kanji MAME's `x1turbo.zip`, or `kanji1.rom` to `kanji4.rom` out of it |
 | Sharp X1 | `iplrom.x1`, `fnt0808.x1`; for tapes in BASIC `cz8cb01.2d`, a disk with HuBASIC CZ-8CB01, or `db-basic.2d`, the disk with dB-BASIC |
 | NEC PC-8801mkIISR | `n88.rom`, `n88_0.rom` to `n88_3.rom`, `n88sub.rom` (the disk drives'), `n88knj1.rom`; for more kanji `n88knj2.rom`, for the dictionary of the later models' Japanese BASIC `n88jisho.rom`, for the N mode `n80.rom`, for N80 `n80_2.rom`, and for N80SR `n80_3.rom`, `n80_2sr.rom` (`n80_2.rom` does too) and, for its hiragana, `fonthira.rom` |
+| SAM Coupé | `samcoupe.rom`, version 3.0 or 3.1, or MAME's `samcoupe.zip` |
 | CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge |
 
 ## Controls
 
-Pad 1 is a Kempston joystick on the Spectrum, the first of its own two on a Timex 2068, and the first joystick on the CPC: the D-pad and B. The ZX81 and ZX80 had none, so there they press the arrows' keys, 5 to 8, and 0. On the X1 it's the first joystick, B and A its two triggers. On the PC-88 it's a joystick, and also the keys that most games read instead: the number pad's 8, 2, 4 and 6 with Space, or the cursor keys. Its other buttons press keys, which the options change. Select opens the
+Pad 1 is a Kempston joystick on the Spectrum, the first of its own two on a Timex 2068, and the first joystick on the CPC: the D-pad and B. The ZX81 and ZX80 had none, so there they press the arrows' keys, 5 to 8, and 0. On the X1 it's the first joystick, B and A its two triggers. On the PC-88 it's a joystick, and also the keys that most games read instead: the number pad's 8, 2, 4 and 6 with Space, or the cursor keys. The SAM Coupé's joysticks are keys, 6 to 0 for the first and 1 to 5 for the second; Pad 1 Directions has other keys for it. Its other buttons press keys, which the options change. Select opens the
 on-screen keyboard: B presses a key, Y holds it down, and L and R turn to its other page (the tape's buttons, or the CPC's number pad and cursor keys). The left stick presses the D-pad too, unless Left Stick as D-Pad is off. On a CPC Plus or a GX4000 it's also the analog joystick in their own socket for one, for a game that has the choice.
 
 ## Building

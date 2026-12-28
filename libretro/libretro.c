@@ -15,6 +15,7 @@
 #include "spectrum/spectrum.h"
 #include "pc88/pc88.h"
 #include "pc88disc.h"
+#include "sam/sam.h"
 #include "x1/x1.h"
 #include "zx81/zx81.h"
 
@@ -31,8 +32,8 @@
 #include <sys/stat.h>
 #include <time.h>
 
-// arqZ80 as a libretro core: the ZX Spectrum (src/spectrum), the Amstrad CPC (src/cpc), the ZX81 and ZX80 (src/zx81), and
-// Sharp's X1 (src/x1).
+// arqZ80 as a libretro core: the ZX Spectrum (src/spectrum), the Amstrad CPC (src/cpc), the ZX81 and ZX80 (src/zx81),
+// Sharp's X1 (src/x1), NEC's PC-88 (src/pc88) and the SAM Coupé (src/sam).
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
@@ -42,7 +43,7 @@ static retro_input_state_t input_state_cb;
 static retro_log_printf_t log_cb;
 
 static bool loaded;
-static bool isCpc, isZx81, isX1, isPc88;  // the machine is a CPC, a ZX81 or ZX80, a Sharp X1 or a PC-88; else a Spectrum
+static bool isCpc, isZx81, isX1, isPc88, isSam;  // the machine is a CPC, a ZX81 or ZX80, a Sharp X1, a PC-88 or a SAM Coupé; else a Spectrum
 static unsigned model;         // which of them
 static struct ArqDisk* diskIn; // the disk in the first drive, and the side that's up
 static unsigned diskSide;
@@ -125,6 +126,21 @@ static const struct KeysName pc88KeyNames[] = {
 	{ NULL, 0 },
 };
 
+static const struct KeysName samKeyNames[] = {
+	{ "Space", SAM_SPACE }, { "Return", SAM_RETURN }, { "Esc", SAM_ESC }, { "Tab", SAM_TAB }, { "Shift", SAM_SHIFT }, { "Symbol", SAM_SYMBOL },
+	{ "Control", SAM_CONTROL }, { "Edit", SAM_EDIT }, { "Inv", SAM_INV }, { "Delete", SAM_DELETE }, { "Caps", SAM_CAPS }, { "Cursor Up", SAM_UP },
+	{ "Cursor Down", SAM_DOWN }, { "Cursor Left", SAM_LEFT }, { "Cursor Right", SAM_RIGHT }, { "0", SAM_0 }, { "1", SAM_1 }, { "2", SAM_2 },
+	{ "3", SAM_3 }, { "4", SAM_4 }, { "5", SAM_5 }, { "6", SAM_6 }, { "7", SAM_7 }, { "8", SAM_8 },
+	{ "9", SAM_9 }, { "A", SAM_A }, { "B", SAM_B }, { "C", SAM_C }, { "D", SAM_D }, { "E", SAM_E },
+	{ "F", SAM_F }, { "G", SAM_G }, { "H", SAM_H }, { "I", SAM_I }, { "J", SAM_J }, { "K", SAM_K },
+	{ "L", SAM_L }, { "M", SAM_M }, { "N", SAM_N }, { "O", SAM_O }, { "P", SAM_P }, { "Q", SAM_Q },
+	{ "R", SAM_R }, { "S", SAM_S }, { "T", SAM_T }, { "U", SAM_U }, { "V", SAM_V }, { "W", SAM_W },
+	{ "X", SAM_X }, { "Y", SAM_Y }, { "Z", SAM_Z }, { "F0", SAM_F0 }, { "F1", SAM_F1 }, { "F2", SAM_F2 },
+	{ "F3", SAM_F3 }, { "F4", SAM_F4 }, { "F5", SAM_F5 }, { "F6", SAM_F6 }, { "F7", SAM_F7 }, { "F8", SAM_F8 },
+	{ "F9", SAM_F9 },
+	{ NULL, 0 },
+};
+
 // The pad's buttons that press keys: their option, and the key they have until the player picks another. The
 // numbers are what menus ask for most ("1 keyboard, 2 Kempston, 0 start").
 static const struct {
@@ -140,17 +156,19 @@ static const struct {
 	int x1Key;
 	const char* pc88Option;
 	int pc88Key;
+	const char* samOption;
+	int samKey;
 } keyButtons[] = {
-	{ RETRO_DEVICE_ID_JOYPAD_A, "arq_z80_spec_key_a", "A", SPEC_SPACE, "arq_z80_cpc_key_a", CPC_JOY_FIRE2, "arq_z80_zx81_key_a", ZX81_NEWLINE, "arq_z80_x1_key_a", X1_JOY | X1_TRIGGER2, "arq_z80_pc88_key_a", PC88_JOY | PC88_JOY_B },
-	{ RETRO_DEVICE_ID_JOYPAD_X, "arq_z80_spec_key_x", "X", SPEC_0, "arq_z80_cpc_key_x", CPC_SPACE, "arq_z80_zx81_key_x", ZX81_Y, "arq_z80_x1_key_x", X1_SPACE, "arq_z80_pc88_key_x", PC88_A + 25 },
-	{ RETRO_DEVICE_ID_JOYPAD_Y, "arq_z80_spec_key_y", "Y", SPEC_S, "arq_z80_cpc_key_y", CPC_S, "arq_z80_zx81_key_y", ZX81_N, "arq_z80_x1_key_y", X1_RETURN, "arq_z80_pc88_key_y", PC88_A + 23 },
-	{ RETRO_DEVICE_ID_JOYPAD_START, "arq_z80_spec_key_start", "Start", SPEC_ENTER, "arq_z80_cpc_key_start", CPC_RETURN, "arq_z80_zx81_key_start", ZX81_S, "arq_z80_x1_key_start", X1_RETURN, "arq_z80_pc88_key_start", PC88_RETURN },
-	{ RETRO_DEVICE_ID_JOYPAD_L, "arq_z80_spec_key_l", "L", SPEC_1, "arq_z80_cpc_key_l", CPC_1, "arq_z80_zx81_key_l", ZX81_1, "arq_z80_x1_key_l", '1', "arq_z80_pc88_key_l", PC88_SHIFT },
-	{ RETRO_DEVICE_ID_JOYPAD_R, "arq_z80_spec_key_r", "R", SPEC_2, "arq_z80_cpc_key_r", CPC_2, "arq_z80_zx81_key_r", ZX81_2, "arq_z80_x1_key_r", '2', "arq_z80_pc88_key_r", PC88_ESC },
-	{ RETRO_DEVICE_ID_JOYPAD_L2, "arq_z80_spec_key_l2", "L2", SPEC_3, "arq_z80_cpc_key_l2", CPC_3, "arq_z80_zx81_key_l2", ZX81_3, "arq_z80_x1_key_l2", X1_F1, "arq_z80_pc88_key_l2", PC88_F1 },
-	{ RETRO_DEVICE_ID_JOYPAD_R2, "arq_z80_spec_key_r2", "R2", SPEC_4, "arq_z80_cpc_key_r2", CPC_4, "arq_z80_zx81_key_r2", ZX81_4, "arq_z80_x1_key_r2", X1_F1 + 1, "arq_z80_pc88_key_r2", PC88_F1 + 1 },
-	{ RETRO_DEVICE_ID_JOYPAD_L3, "arq_z80_spec_key_l3", "L3", SPEC_5, "arq_z80_cpc_key_l3", CPC_5, "arq_z80_zx81_key_l3", ZX81_SPACE, "arq_z80_x1_key_l3", X1_ESC, "arq_z80_pc88_key_l3", PC88_0 + 1 },
-	{ RETRO_DEVICE_ID_JOYPAD_R3, "arq_z80_spec_key_r3", "R3", SPEC_P, "arq_z80_cpc_key_r3", CPC_P, "arq_z80_zx81_key_r3", ZX81_P, "arq_z80_x1_key_r3", 'Y', "arq_z80_pc88_key_r3", PC88_0 + 2 },
+	{ RETRO_DEVICE_ID_JOYPAD_A, "arq_z80_spec_key_a", "A", SPEC_SPACE, "arq_z80_cpc_key_a", CPC_JOY_FIRE2, "arq_z80_zx81_key_a", ZX81_NEWLINE, "arq_z80_x1_key_a", X1_JOY | X1_TRIGGER2, "arq_z80_pc88_key_a", PC88_JOY | PC88_JOY_B, "arq_z80_sam_key_a", SAM_SPACE },
+	{ RETRO_DEVICE_ID_JOYPAD_X, "arq_z80_spec_key_x", "X", SPEC_0, "arq_z80_cpc_key_x", CPC_SPACE, "arq_z80_zx81_key_x", ZX81_Y, "arq_z80_x1_key_x", X1_SPACE, "arq_z80_pc88_key_x", PC88_A + 25, "arq_z80_sam_key_x", SAM_0 },
+	{ RETRO_DEVICE_ID_JOYPAD_Y, "arq_z80_spec_key_y", "Y", SPEC_S, "arq_z80_cpc_key_y", CPC_S, "arq_z80_zx81_key_y", ZX81_N, "arq_z80_x1_key_y", X1_RETURN, "arq_z80_pc88_key_y", PC88_A + 23, "arq_z80_sam_key_y", SAM_RETURN },
+	{ RETRO_DEVICE_ID_JOYPAD_START, "arq_z80_spec_key_start", "Start", SPEC_ENTER, "arq_z80_cpc_key_start", CPC_RETURN, "arq_z80_zx81_key_start", ZX81_S, "arq_z80_x1_key_start", X1_RETURN, "arq_z80_pc88_key_start", PC88_RETURN, "arq_z80_sam_key_start", SAM_RETURN },
+	{ RETRO_DEVICE_ID_JOYPAD_L, "arq_z80_spec_key_l", "L", SPEC_1, "arq_z80_cpc_key_l", CPC_1, "arq_z80_zx81_key_l", ZX81_1, "arq_z80_x1_key_l", '1', "arq_z80_pc88_key_l", PC88_SHIFT, "arq_z80_sam_key_l", SAM_1 },
+	{ RETRO_DEVICE_ID_JOYPAD_R, "arq_z80_spec_key_r", "R", SPEC_2, "arq_z80_cpc_key_r", CPC_2, "arq_z80_zx81_key_r", ZX81_2, "arq_z80_x1_key_r", '2', "arq_z80_pc88_key_r", PC88_ESC, "arq_z80_sam_key_r", SAM_2 },
+	{ RETRO_DEVICE_ID_JOYPAD_L2, "arq_z80_spec_key_l2", "L2", SPEC_3, "arq_z80_cpc_key_l2", CPC_3, "arq_z80_zx81_key_l2", ZX81_3, "arq_z80_x1_key_l2", X1_F1, "arq_z80_pc88_key_l2", PC88_F1, "arq_z80_sam_key_l2", SAM_3 },
+	{ RETRO_DEVICE_ID_JOYPAD_R2, "arq_z80_spec_key_r2", "R2", SPEC_4, "arq_z80_cpc_key_r2", CPC_4, "arq_z80_zx81_key_r2", ZX81_4, "arq_z80_x1_key_r2", X1_F1 + 1, "arq_z80_pc88_key_r2", PC88_F1 + 1, "arq_z80_sam_key_r2", SAM_Y },
+	{ RETRO_DEVICE_ID_JOYPAD_L3, "arq_z80_spec_key_l3", "L3", SPEC_5, "arq_z80_cpc_key_l3", CPC_5, "arq_z80_zx81_key_l3", ZX81_SPACE, "arq_z80_x1_key_l3", X1_ESC, "arq_z80_pc88_key_l3", PC88_0 + 1, "arq_z80_sam_key_l3", SAM_N },
+	{ RETRO_DEVICE_ID_JOYPAD_R3, "arq_z80_spec_key_r3", "R3", SPEC_P, "arq_z80_cpc_key_r3", CPC_P, "arq_z80_zx81_key_r3", ZX81_P, "arq_z80_x1_key_r3", 'Y', "arq_z80_pc88_key_r3", PC88_0 + 2, "arq_z80_sam_key_r3", SAM_ESC },
 };
 enum { KEY_BUTTONS = sizeof(keyButtons) / sizeof(*keyButtons) };
 
@@ -170,14 +188,19 @@ static const struct OptionChoice joysticks[] = {
 	"The X1 key this button of pad 1 presses.", NULL, "input_keys", { { NULL, NULL } }, key }
 #define PC88_KEY_OPTION(button, name, key) { "arq_z80_pc88_key_" button, name " Button's Key", name " Button", \
 	"The PC-88 key this button of pad 1 presses.", NULL, "input_keys", { { NULL, NULL } }, key }
+#define SAM_KEY_OPTION(button, name, key) { "arq_z80_sam_key_" button, name " Button's Key", name " Button", \
+	"The SAM Coupé key this button of pad 1 presses.", NULL, "input_keys", { { NULL, NULL } }, key }
 #define KEY_OPTION(button, name, key) { "arq_z80_spec_key_" button, name " Button's Key", name " Button", \
 	"The Spectrum key this button of pad 1 presses.", NULL, "input_keys", { { NULL, NULL } }, key }
 
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_computer", "Computer", NULL,
 		"The Spectrum and the Amstrad CPC share .dsk and .tzx files. Auto: by the game's folder, then by what's on the disk. "
-		"ZX81 and ZX80 programs are known by their files, and Sharp X1 and PC-88 disks by how they start. With no game, Auto is a Spectrum. Applies when a game is loaded.",
-		NULL, "system", { { "auto", "Auto" }, { "spectrum", "ZX Spectrum" }, { "cpc", "Amstrad CPC" }, { "zx81", "ZX81" }, { "zx80", "ZX80" }, { "x1", "Sharp X1" }, { "pc88", "NEC PC-88" }, { NULL, NULL } }, "auto" },
+		"ZX81 and ZX80 programs are known by their files, and Sharp X1, PC-88 and SAM Coupé disks by how they start. With no game, Auto is a Spectrum. Applies when a game is loaded.",
+		NULL, "system", { { "auto", "Auto" }, { "spectrum", "ZX Spectrum" }, { "cpc", "Amstrad CPC" }, { "zx81", "ZX81" }, { "zx80", "ZX80" }, { "x1", "Sharp X1" }, { "pc88", "NEC PC-88" }, { "sam", "SAM Coupé" }, { NULL, NULL } }, "auto" },
+	{ "arq_z80_sam_memory", "Memory", NULL,
+		"512K has the memory upgrade, which some games need. Applies when a game is loaded.",
+		NULL, "system", { { "512k", "512K" }, { "256k", "256K" }, { NULL, NULL } }, "512k" },
 	{ "arq_z80_zx81_ram", "Memory", NULL,
 		"16K has the RAM pack on the back, which most programs need. 1K is the ZX81 or ZX80 alone. Applies on Restart.",
 		NULL, "system", { { "16k", "16K" }, { "1k", "1K" }, { NULL, NULL } }, "16k" },
@@ -238,6 +261,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_zx81_stick", "Pad 1 Directions", NULL,
 		"The keys the D-pad and B press. Neither computer had a joystick; most games use the arrows on 5 to 8.",
 		NULL, "input", { { "cursor", "Keys 5, 6, 7, 8, 0" }, { "qaop", "Keys Q, A, O, P, Space" }, { "none", "None" }, { NULL, NULL } }, "cursor" },
+	{ "arq_z80_sam_stick", "Pad 1 Directions", NULL,
+		"The keys the D-pad and B press. The computer's joystick is its keys 6, 7, 8, 9 and 0, and pad 2 is the second one, on keys 1 to 5.",
+		NULL, "input", { { "joystick", "Joystick" }, { "cursor", "Cursor Keys, Space" }, { "qaop", "Keys Q, A, O, P, Space" }, { "none", "None" }, { NULL, NULL } }, "joystick" },
 	{ "arq_z80_pc88_stick", "Pad 1 Directions", NULL,
 		"What the D-pad and B are. Many games only read the keyboard: the number pad's 8, 2, 4 and 6, or the cursor keys, with Space.",
 		NULL, "input", { { "pad", "Joystick and Number Pad" }, { "cursor", "Joystick and Cursor Keys" }, { "joystick", "Joystick" }, { NULL, NULL } }, "pad" },
@@ -282,6 +308,16 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	PC88_KEY_OPTION("r2", "R2", "F2"),
 	PC88_KEY_OPTION("l3", "L3", "1"),
 	PC88_KEY_OPTION("r3", "R3", "2"),
+	SAM_KEY_OPTION("a", "A", "Space"),
+	SAM_KEY_OPTION("x", "X", "0"),
+	SAM_KEY_OPTION("y", "Y", "Return"),
+	SAM_KEY_OPTION("start", "Start", "Return"),
+	SAM_KEY_OPTION("l", "L", "1"),
+	SAM_KEY_OPTION("r", "R", "2"),
+	SAM_KEY_OPTION("l2", "L2", "3"),
+	SAM_KEY_OPTION("r2", "R2", "Y"),
+	SAM_KEY_OPTION("l3", "L3", "N"),
+	SAM_KEY_OPTION("r3", "R3", "Esc"),
 	{ "arq_z80_x1_drive2", "Second Disk Drive", NULL,
 		"The disk in the X1's second drive (some games call it drive 1). Auto: the game's second disk, or its next while that one is in the first drive. Change the first drive's "
 		"disk in the frontend's disk control.",
@@ -293,6 +329,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "media", { { "auto", "Auto" }, { "2d", "2D" }, { "2hd", "2HD" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_pc88_drive2", "Second Disk Drive", NULL,
 		"The disk in the PC-88's second drive. Auto: the game's second disk, or its next while that one is in the first drive. Change the first drive's "
+		"disk in the frontend's disk control.",
+		NULL, "media", { { "auto", "Auto" }, { "1", "Disk 1" }, { "2", "Disk 2" }, { "3", "Disk 3" }, { "4", "Disk 4" }, { "5", "Disk 5" }, { "6", "Disk 6" },
+			{ "7", "Disk 7" }, { "8", "Disk 8" }, { "none", "Empty" }, { NULL, NULL } }, "auto" },
+	{ "arq_z80_sam_drive2", "Second Disk Drive", NULL,
+		"The disk in the SAM Coupé's second drive. Auto: the game's second disk, or its next while that one is in the first drive. Change the first drive's "
 		"disk in the frontend's disk control.",
 		NULL, "media", { { "auto", "Auto" }, { "1", "Disk 1" }, { "2", "Disk 2" }, { "3", "Disk 3" }, { "4", "Disk 4" }, { "5", "Disk 5" }, { "6", "Disk 6" },
 			{ "7", "Disk 7" }, { "8", "Disk 8" }, { "none", "Empty" }, { NULL, NULL } }, "auto" },
@@ -322,6 +363,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_channel_pc88_b", "Channel B", NULL, "The PC-88's second SSG sound channel.", NULL, "advanced", SWITCH, "enabled" },
 	{ "arq_z80_channel_pc88_c", "Channel C", NULL, "The PC-88's third SSG sound channel.", NULL, "advanced", SWITCH, "enabled" },
 	{ "arq_z80_channel_pc88_fm", "FM", NULL, "The PC-88's FM sound channels, and the YM2608's drums and samples.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_sam_1", "Channel 1", NULL, "The SAM Coupé's sound channel 1.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_sam_2", "Channel 2", NULL, "The SAM Coupé's sound channel 2.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_sam_3", "Channel 3", NULL, "The SAM Coupé's sound channel 3.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_sam_4", "Channel 4", NULL, "The SAM Coupé's sound channel 4.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_sam_5", "Channel 5", NULL, "The SAM Coupé's sound channel 5.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_sam_6", "Channel 6", NULL, "The SAM Coupé's sound channel 6.", NULL, "advanced", SWITCH, "enabled" },
+	{ "arq_z80_channel_sam_7", "Beeper", NULL, "The SAM Coupé's speaker.", NULL, "advanced", SWITCH, "enabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
@@ -340,19 +388,19 @@ static struct retro_core_options_v2 options = { categories, optionDefinitions };
 
 static bool showOptions(void) {
 	bool const channels = optionIs(environ_cb, "arq_z80_channel_selection", "enabled");
-	bool const other = isCpc || isZx81 || isX1 || isPc88;
+	bool const other = isCpc || isZx81 || isX1 || isPc88 || isSam;
 	bool const hasAy = !loaded || other || specHasAy(model), has128 = !loaded || other || specHas128(model);
 	for (const struct retro_core_option_v2_definition* d = optionDefinitions; d->key; d++) {
 		bool show = strncmp(d->key, "arq_z80_channel_", 16) || !strcmp(d->key, "arq_z80_channel_selection") || channels;
 		// Only the machine that's running
-		if (loaded && ((other && strstr(d->key, "_spec_")) || (!isCpc && strstr(d->key, "_cpc_")) || (!isZx81 && strstr(d->key, "_zx81_")) || (!isX1 && strstr(d->key, "_x1_")) || (!isPc88 && strstr(d->key, "_pc88_")))) {
+		if (loaded && ((other && strstr(d->key, "_spec_")) || (!isCpc && strstr(d->key, "_cpc_")) || (!isZx81 && strstr(d->key, "_zx81_")) || (!isX1 && strstr(d->key, "_x1_")) || (!isPc88 && strstr(d->key, "_pc88_")) || (!isSam && strstr(d->key, "_sam_")))) {
 			show = false;
 		}
 		// The ZX81's tapes always load at once, and the X1's ROM and the PC-88's start their games, but for tapes on the latter
 		if (loaded && (isX1 || (isPc88 && !gameIsTape)) && !strcmp(d->key, "arq_z80_autostart")) {
 			show = false;
 		}
-		if (loaded && (isZx81 || (isPc88 && !gameIsTape)) && !strcmp(d->key, "arq_z80_tape_loading")) {
+		if (loaded && (isZx81 || isSam || (isPc88 && !gameIsTape)) && !strcmp(d->key, "arq_z80_tape_loading")) {
 			show = false;
 		}
 		if (!hasAy && (!strcmp(d->key, "arq_z80_spec_stereo") || !strcmp(d->key, "arq_z80_channel_spec_a") ||
@@ -369,7 +417,7 @@ static bool showOptions(void) {
 }
 
 static unsigned borderShown = 32;  // of its 48 pixels at each side, and three quarters of it above and below
-static int joystick[2], zx81Stick, pc88Stick;
+static int joystick[2], zx81Stick, pc88Stick, samStick;
 static bool pc88Monitor = true;  // the 24 kHz one
 static enum Pc88Board pc88Board;
 static bool pc88Later;          // its disk drives are the later models'
@@ -395,6 +443,13 @@ static void geometry(struct retro_game_geometry* g) {
 		g->base_width = PC88_WIDTH;
 		g->base_height = pc88Tall() ? PC88_HEIGHT_MOST : PC88_HEIGHT;
 		g->aspect_ratio = 4.0f / 3.0f;
+		return;
+	}
+	if (isSam) {
+		// (Its dots come at 12 MHz, with two lines of the picture for each of these)
+		g->base_width = SAM_WIDTH;
+		g->base_height = SAM_HEIGHT;
+		g->aspect_ratio = (float) SAM_WIDTH / (2 * SAM_HEIGHT) * 14.75f / 12.0f;
 		return;
 	}
 	if (isX1) {
@@ -425,12 +480,12 @@ static void geometry(struct retro_game_geometry* g) {
 
 static void giveInputs(void);
 
-// What's in the X1's second drive, or the PC-88's. The blank disk isn't put there by itself,
+// What's in the X1's second drive, the PC-88's or the SAM Coupé's. The blank disk isn't put there by itself,
 // but for a CD's game, which can want one in each.
 static void readDrive2(void) {
 	static const struct OptionChoice which[] = { { "auto", 0 }, { "1", 1 }, { "2", 2 }, { "3", 3 }, { "4", 4 }, { "5", 5 }, { "6", 6 }, { "7", 7 }, { "8", 8 }, { "none", DISKS_NONE } };
 	static int before = -1;
-	int const now = optionChoice(environ_cb, isPc88 ? "arq_z80_pc88_drive2" : "arq_z80_x1_drive2", which, 10, 0);
+	int const now = optionChoice(environ_cb, isSam ? "arq_z80_sam_drive2" : isPc88 ? "arq_z80_pc88_drive2" : "arq_z80_x1_drive2", which, 10, 0);
 	// (A state loaded brings its own back, until the option is changed)
 	if (now != before || !loaded) {
 		disksBeside(1, now || disksCount() > 1 || (gameDisc && discAlone) ? (unsigned) now : DISKS_NONE);
@@ -445,7 +500,7 @@ static void readOptions(void) {
 		borderShown = border;
 		struct retro_game_geometry g;
 		geometry(&g);
-		if (loaded && !isCpc && !isZx81 && !isX1 && !isPc88) {
+		if (loaded && !isCpc && !isZx81 && !isX1 && !isPc88 && !isSam) {
 			environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &g);
 		}
 	}
@@ -461,12 +516,15 @@ static void readOptions(void) {
 	static const struct OptionChoice sticks[] = { { "cursor", JOYSTICK_CURSOR }, { "qaop", JOYSTICK_QAOP }, { "none", JOYSTICK_NONE } };
 	zx81Stick = optionChoice(environ_cb, "arq_z80_zx81_stick", sticks, 3, JOYSTICK_CURSOR);
 	for (int i = 0; i < KEY_BUTTONS; i++) {
-		buttonKey[i] = isPc88 ? keysOption(environ_cb, keyButtons[i].pc88Option, pc88KeyNames, keyButtons[i].pc88Key)
+		buttonKey[i] = isSam ? keysOption(environ_cb, keyButtons[i].samOption, samKeyNames, keyButtons[i].samKey)
+			: isPc88 ? keysOption(environ_cb, keyButtons[i].pc88Option, pc88KeyNames, keyButtons[i].pc88Key)
 			: isX1 ? keysOption(environ_cb, keyButtons[i].x1Option, x1KeyNames, keyButtons[i].x1Key)
 			: isZx81 ? keysOption(environ_cb, keyButtons[i].zx81Option, zx81KeyNames, keyButtons[i].zx81Key)
 			: isCpc ? keysOption(environ_cb, keyButtons[i].cpcOption, cpcKeyNames, keyButtons[i].cpcKey)
 			: keysOption(environ_cb, keyButtons[i].option, keyNames, keyButtons[i].key);
 	}
+	static const struct OptionChoice samSticks[] = { { "joystick", JOYSTICK_KEMPSTON }, { "cursor", JOYSTICK_CURSOR }, { "qaop", JOYSTICK_QAOP }, { "none", JOYSTICK_NONE } };
+	samStick = optionChoice(environ_cb, "arq_z80_sam_stick", samSticks, 4, JOYSTICK_KEMPSTON);
 	static const struct OptionChoice pc88Sticks[] = { { "pad", JOYSTICK_KEMPSTON }, { "cursor", JOYSTICK_CURSOR }, { "joystick", JOYSTICK_NONE } };
 	static const struct OptionChoice sockets[] = { { "auto", PC88_SOCKET_AUTO }, { "joystick", PC88_SOCKET_JOYSTICK }, { "mouse", PC88_SOCKET_MOUSE } };
 	pc88.socket = (uint8_t) optionChoice(environ_cb, "arq_z80_pc88_socket", sockets, 3, PC88_SOCKET_AUTO);
@@ -474,7 +532,7 @@ static void readOptions(void) {
 	oskWanted = !optionIs(environ_cb, "arq_z80_osk", "disabled");
 	stickIsDpad = !optionIs(environ_cb, "arq_z80_left_stick_dpad", "disabled");
 	static const char* const channels[4] = { "a", "b", "c", "beeper" };
-	spec.muted = cpc.muted = zx81.muted = x1.muted = pc88.muted = 0;
+	spec.muted = cpc.muted = zx81.muted = x1.muted = pc88.muted = sam.muted = 0;
 	cpc.stereo = !optionIs(environ_cb, "arq_z80_cpc_stereo", "mono");
 	for (int i = 0; i < 4; i++) {
 		char key[40];
@@ -499,13 +557,20 @@ static void readOptions(void) {
 			pc88.muted |= (uint8_t) (1u << i);
 		}
 	}
+	for (int i = 0; i < 7; i++) {
+		char key[40];
+		snprintf(key, sizeof(key), "arq_z80_channel_sam_%d", i + 1);
+		if (optionIs(environ_cb, "arq_z80_channel_selection", "enabled") && optionIs(environ_cb, key, "disabled")) {
+			sam.muted |= (uint8_t) (1u << i);
+		}
+	}
 	if (optionIs(environ_cb, "arq_z80_channel_selection", "enabled") && optionIs(environ_cb, "arq_z80_channel_x1_fm", "disabled")) {
 		x1.muted |= 8;
 	}
 	if (optionIs(environ_cb, "arq_z80_channel_selection", "enabled") && optionIs(environ_cb, "arq_z80_channel_pc88_fm", "disabled")) {
 		pc88.muted |= 8;
 	}
-	if (loaded && (isX1 || isPc88)) {
+	if (loaded && (isX1 || isPc88 || isSam)) {
 		readDrive2();
 	}
 	if (loaded) {
@@ -528,6 +593,7 @@ void retro_set_environment(retro_environment_t cb) {
 	keysOptions(optionDefinitions, "arq_z80_zx81_key_", zx81KeyNames);
 	keysOptions(optionDefinitions, "arq_z80_x1_key_", x1KeyNames);
 	keysOptions(optionDefinitions, "arq_z80_pc88_key_", pc88KeyNames);
+	keysOptions(optionDefinitions, "arq_z80_sam_key_", samKeyNames);
 	optionsGive(cb, &options);
 	static struct retro_core_options_update_display_callback update = { showOptions };
 	cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK, &update);
@@ -569,7 +635,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = CD_IMAGES "|tap|tzx|cdt|wav|z80|sna|dsk|ipf|trd|scl|d88|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
+	info->valid_extensions = CD_IMAGES "|tap|tzx|cdt|wav|z80|sna|dsk|mgt|ipf|trd|scl|d88|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -578,7 +644,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
 	geometry(&info->geometry);
 	// (The X1's frames are as long as a program makes them: these are its ROM's, 112 characters by 258 lines)
-	info->timing.fps = isPc88 ? pc88FramesPerSecond(pc88Tall()) : isX1 ? 42954545.0 / (24 * 112 * 258) : isZx81 ? (double) ZX81_HZ / (ZX81_LINE * ZX81_LINES) : isCpc ? CPC_HZ / (64.0 * 312 * 4) : (double) specHz(model) / specFrameClocks(model);
+	info->timing.fps = isSam ? (double) SAM_HZ / (SAM_LINE * SAM_LINES) : isPc88 ? pc88FramesPerSecond(pc88Tall()) : isX1 ? 42954545.0 / (24 * 112 * 258) : isZx81 ? (double) ZX81_HZ / (ZX81_LINE * ZX81_LINES) : isCpc ? CPC_HZ / (64.0 * 312 * 4) : (double) specHz(model) / specFrameClocks(model);
 	info->timing.sample_rate = SPEC_RATE;
 }
 
@@ -702,13 +768,30 @@ static const struct OskKey pc88PadKeys[] = {
 static const struct OskPage pc88Page = { "KEYBOARD", pc88Keys, sizeof(pc88Keys) / sizeof(*pc88Keys) };
 static const struct OskPage pc88PadPage = { "NUMBERS", pc88PadKeys, sizeof(pc88PadKeys) / sizeof(*pc88PadKeys) };
 
+static const struct OskKey samOskKeys[] = {
+	K("ESC", 0, 0, 3, SAM_ESC), K("1", 0, 3, 2, SAM_1), K("2", 0, 5, 2, SAM_2), K("3", 0, 7, 2, SAM_3), K("4", 0, 9, 2, SAM_4), K("5", 0, 11, 2, SAM_5),
+	K("6", 0, 13, 2, SAM_6), K("7", 0, 15, 2, SAM_7), K("8", 0, 17, 2, SAM_8), K("9", 0, 19, 2, SAM_9), K("0", 0, 21, 2, SAM_0), K("-", 0, 23, 2, SAM_MINUS),
+	K("+", 0, 25, 2, SAM_PLUS), K("DEL", 0, 27, 3, SAM_DELETE), K("TAB", 1, 0, 4, SAM_TAB), K("Q", 1, 4, 2, SAM_Q), K("W", 1, 6, 2, SAM_W), K("E", 1, 8, 2, SAM_E),
+	K("R", 1, 10, 2, SAM_R), K("T", 1, 12, 2, SAM_T), K("Y", 1, 14, 2, SAM_Y), K("U", 1, 16, 2, SAM_U), K("I", 1, 18, 2, SAM_I), K("O", 1, 20, 2, SAM_O),
+	K("P", 1, 22, 2, SAM_P), K("=", 1, 24, 2, SAM_EQUALS), K("\"", 1, 26, 2, SAM_QUOTES), K("^", 1, 28, 2, SAM_UP), K("CAPS", 2, 0, 4, SAM_CAPS), K("A", 2, 4, 2, SAM_A),
+	K("S", 2, 6, 2, SAM_S), K("D", 2, 8, 2, SAM_D), K("F", 2, 10, 2, SAM_F), K("G", 2, 12, 2, SAM_G), K("H", 2, 14, 2, SAM_H), K("J", 2, 16, 2, SAM_J),
+	K("K", 2, 18, 2, SAM_K), K("L", 2, 20, 2, SAM_L), K(";", 2, 22, 2, SAM_SEMICOLON), K(":", 2, 24, 2, SAM_COLON), K("RETURN", 2, 26, 6, SAM_RETURN), K("SHIFT", 3, 0, 5, SAM_SHIFT),
+	K("Z", 3, 5, 2, SAM_Z), K("X", 3, 7, 2, SAM_X), K("C", 3, 9, 2, SAM_C), K("V", 3, 11, 2, SAM_V), K("B", 3, 13, 2, SAM_B), K("N", 3, 15, 2, SAM_N),
+	K("M", 3, 17, 2, SAM_M), K(",", 3, 19, 2, SAM_COMMA), K(".", 3, 21, 2, SAM_DOT), K("INV", 3, 23, 3, SAM_INV), K("{", 3, 26, 2, SAM_LEFT), K("~", 3, 28, 2, SAM_DOWN),
+	K("}", 3, 30, 2, SAM_RIGHT), K("SYMBOL", 4, 0, 5, SAM_SYMBOL), K("CTRL", 4, 5, 4, SAM_CONTROL), K("SPACE", 4, 9, 12, SAM_SPACE), K("EDIT", 4, 21, 4, SAM_EDIT), K("F1", 5, 0, 3, SAM_F1),
+	K("F2", 5, 3, 3, SAM_F2), K("F3", 5, 6, 3, SAM_F3), K("F4", 5, 9, 3, SAM_F4), K("F5", 5, 12, 3, SAM_F5), K("F6", 5, 15, 3, SAM_F6), K("F7", 5, 18, 3, SAM_F7),
+	K("F8", 5, 21, 3, SAM_F8), K("F9", 5, 24, 3, SAM_F9), K("F0", 5, 27, 3, SAM_F0),
+};
+static const struct OskPage samPage = { "KEYBOARD", samOskKeys, sizeof(samOskKeys) / sizeof(*samOskKeys) };
+
 static void giveInputs(void) {
+	const struct OskPage* const samPages[1] = { &samPage };
 	const struct OskPage* const pc88Pages[2] = { &pc88Page, &pc88PadPage };
 	const struct OskPage* const x1Pages[2] = { &x1Page, &x1PadPage };
 	const struct OskPage* const zx81Pages[2] = { &zx81Page, &cpcTapePage };
 	const struct OskPage* const pages[2] = { &keyboardPage, &tapePage };
 	const struct OskPage* const cpcPages[3] = { &cpcPage, &cpcPadPage, &cpcTapePage };
-	oskUse(isPc88 ? pc88Pages : isX1 ? x1Pages : isZx81 ? zx81Pages : isCpc ? cpcPages : pages, !loaded || !oskWanted ? 0 : isPc88 || isX1 ? 2 : isZx81 ? (zx81.programCount ? 2 : 1) : isCpc ? (cpc.tapeFile ? 3 : 2) : spec.tapeFile ? 2 : 1);
+	oskUse(isSam ? samPages : isPc88 ? pc88Pages : isX1 ? x1Pages : isZx81 ? zx81Pages : isCpc ? cpcPages : pages, !loaded || !oskWanted ? 0 : isSam ? 1 : isPc88 || isX1 ? 2 : isZx81 ? (zx81.programCount ? 2 : 1) : isCpc ? (cpc.tapeFile ? 3 : 2) : spec.tapeFile ? 2 : 1);
 	static const struct {
 		unsigned id;
 		const char* name;
@@ -726,7 +809,7 @@ static void giveInputs(void) {
 		}
 	}
 	for (int i = 0; i < KEY_BUTTONS; i++) {
-		for (const struct KeysName* k = isPc88 ? pc88KeyNames : isX1 ? x1KeyNames : isZx81 ? zx81KeyNames : isCpc ? cpcKeyNames : keyNames; k->name; k++) {
+		for (const struct KeysName* k = isSam ? samKeyNames : isPc88 ? pc88KeyNames : isX1 ? x1KeyNames : isZx81 ? zx81KeyNames : isCpc ? cpcKeyNames : keyNames; k->name; k++) {
 			if (k->key == buttonKey[i]) {
 				snprintf(names[i], sizeof(names[i]), "Key: %s", k->name);
 				list[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, keyButtons[i].id, names[i] };
@@ -749,7 +832,9 @@ static void giveInputs(void) {
 }
 
 static void pressKey(int key) {
-	if (isPc88) {
+	if (isSam) {
+		samKey((unsigned) key);
+	} else if (isPc88) {
 		if (key & PC88_JOY) {
 			pc88.stick |= (uint8_t) key;
 		} else {
@@ -847,6 +932,28 @@ static const struct KeysHeld x1HeldKeys[] = {
 	{ RETROK_F3, X1_F1 + 2, -1 }, { RETROK_F4, X1_F1 + 3, -1 }, { RETROK_F5, X1_F1 + 4, -1 }, { RETROK_UNKNOWN, 0, 0 },
 };
 
+// (Its number pad is the function keys)
+static const struct KeysHeld samHeldKeys[] = {
+	{ RETROK_a, SAM_A, -1 }, { RETROK_b, SAM_B, -1 }, { RETROK_c, SAM_C, -1 }, { RETROK_d, SAM_D, -1 }, { RETROK_e, SAM_E, -1 },
+	{ RETROK_f, SAM_F, -1 }, { RETROK_g, SAM_G, -1 }, { RETROK_h, SAM_H, -1 }, { RETROK_i, SAM_I, -1 }, { RETROK_j, SAM_J, -1 },
+	{ RETROK_k, SAM_K, -1 }, { RETROK_l, SAM_L, -1 }, { RETROK_m, SAM_M, -1 }, { RETROK_n, SAM_N, -1 }, { RETROK_o, SAM_O, -1 },
+	{ RETROK_p, SAM_P, -1 }, { RETROK_q, SAM_Q, -1 }, { RETROK_r, SAM_R, -1 }, { RETROK_s, SAM_S, -1 }, { RETROK_t, SAM_T, -1 },
+	{ RETROK_u, SAM_U, -1 }, { RETROK_v, SAM_V, -1 }, { RETROK_w, SAM_W, -1 }, { RETROK_x, SAM_X, -1 }, { RETROK_y, SAM_Y, -1 },
+	{ RETROK_z, SAM_Z, -1 }, { RETROK_0, SAM_0, -1 }, { RETROK_1, SAM_1, -1 }, { RETROK_2, SAM_2, -1 }, { RETROK_3, SAM_3, -1 },
+	{ RETROK_4, SAM_4, -1 }, { RETROK_5, SAM_5, -1 }, { RETROK_6, SAM_6, -1 }, { RETROK_7, SAM_7, -1 }, { RETROK_8, SAM_8, -1 },
+	{ RETROK_9, SAM_9, -1 }, { RETROK_F1, SAM_F1, -1 }, { RETROK_F2, SAM_F2, -1 }, { RETROK_F3, SAM_F3, -1 }, { RETROK_F4, SAM_F4, -1 },
+	{ RETROK_F5, SAM_F5, -1 }, { RETROK_F6, SAM_F6, -1 }, { RETROK_F7, SAM_F7, -1 }, { RETROK_F8, SAM_F8, -1 }, { RETROK_F9, SAM_F9, -1 },
+	{ RETROK_F10, SAM_F0, -1 }, { RETROK_KP0, SAM_F0, -1 }, { RETROK_KP1, SAM_F1, -1 }, { RETROK_KP2, SAM_F2, -1 }, { RETROK_KP3, SAM_F3, -1 },
+	{ RETROK_KP4, SAM_F4, -1 }, { RETROK_KP5, SAM_F5, -1 }, { RETROK_KP6, SAM_F6, -1 }, { RETROK_KP7, SAM_F7, -1 }, { RETROK_KP8, SAM_F8, -1 },
+	{ RETROK_KP9, SAM_F9, -1 }, { RETROK_RETURN, SAM_RETURN, -1 }, { RETROK_KP_ENTER, SAM_RETURN, -1 }, { RETROK_SPACE, SAM_SPACE, -1 }, { RETROK_ESCAPE, SAM_ESC, -1 },
+	{ RETROK_TAB, SAM_TAB, -1 }, { RETROK_CAPSLOCK, SAM_CAPS, -1 }, { RETROK_BACKSPACE, SAM_DELETE, -1 }, { RETROK_DELETE, SAM_DELETE, -1 }, { RETROK_LSHIFT, SAM_SHIFT, -1 },
+	{ RETROK_RSHIFT, SAM_SHIFT, -1 }, { RETROK_LCTRL, SAM_CONTROL, -1 }, { RETROK_RCTRL, SAM_CONTROL, -1 }, { RETROK_LALT, SAM_SYMBOL, -1 }, { RETROK_RALT, SAM_SYMBOL, -1 },
+	{ RETROK_INSERT, SAM_INV, -1 }, { RETROK_BACKQUOTE, SAM_EDIT, -1 }, { RETROK_UP, SAM_UP, -1 }, { RETROK_DOWN, SAM_DOWN, -1 }, { RETROK_LEFT, SAM_LEFT, -1 },
+	{ RETROK_RIGHT, SAM_RIGHT, -1 }, { RETROK_COMMA, SAM_COMMA, -1 }, { RETROK_PERIOD, SAM_DOT, -1 }, { RETROK_SEMICOLON, SAM_SEMICOLON, -1 }, { RETROK_QUOTE, SAM_COLON, -1 },
+	{ RETROK_BACKSLASH, SAM_QUOTES, -1 }, { RETROK_MINUS, SAM_MINUS, -1 }, { RETROK_EQUALS, SAM_EQUALS, -1 }, { RETROK_KP_PLUS, SAM_PLUS, -1 }, { RETROK_KP_MINUS, SAM_MINUS, -1 },
+	{ RETROK_UNKNOWN, 0, 0 },
+};
+
 static const struct KeysHeld pc88HeldKeys[] = {
 	{ RETROK_a, PC88_A + 0, -1 }, { RETROK_b, PC88_A + 1, -1 }, { RETROK_c, PC88_A + 2, -1 }, { RETROK_d, PC88_A + 3, -1 },
 	{ RETROK_e, PC88_A + 4, -1 }, { RETROK_f, PC88_A + 5, -1 }, { RETROK_g, PC88_A + 6, -1 }, { RETROK_h, PC88_A + 7, -1 },
@@ -926,6 +1033,22 @@ static uint8_t x1Stick(unsigned bits) {
 }
 
 // The joystick, with the keys that most games without one use
+static void pressSamStick(unsigned bits, int kind, unsigned port) {
+	static const struct {
+		unsigned bit;
+		uint8_t sticks[2], cursor, qaop;
+	} directions[] = {
+		{ SPEC_KEMPSTON_UP, { SAM_9, SAM_4 }, SAM_UP, SAM_Q }, { SPEC_KEMPSTON_DOWN, { SAM_8, SAM_3 }, SAM_DOWN, SAM_A },
+		{ SPEC_KEMPSTON_LEFT, { SAM_6, SAM_1 }, SAM_LEFT, SAM_O }, { SPEC_KEMPSTON_RIGHT, { SAM_7, SAM_2 }, SAM_RIGHT, SAM_P },
+		{ SPEC_KEMPSTON_FIRE, { SAM_0, SAM_5 }, SAM_SPACE, SAM_SPACE },
+	};
+	for (size_t i = 0; i < sizeof(directions) / sizeof(*directions) && kind != JOYSTICK_NONE; i++) {
+		if (bits & directions[i].bit) {
+			samKey(kind == JOYSTICK_CURSOR ? directions[i].cursor : kind == JOYSTICK_QAOP ? directions[i].qaop : directions[i].sticks[port]);
+		}
+	}
+}
+
 static void pressPc88Stick(unsigned bits) {
 	static const struct {
 		unsigned bit;
@@ -1013,10 +1136,11 @@ static void readInput(void) {
 	x1.modifiers = 0;
 	memset(pc88.keys, 0, sizeof(pc88.keys));
 	pc88.stick = 0;
+	memset(sam.keys, 0, sizeof(sam.keys));
 	memset(x1.sticks, 0, sizeof(x1.sticks));
 	spec.kempston = 0;
 	memset(spec.sticks, 0, sizeof(spec.sticks));
-	keysRead(input_state_cb, isPc88 ? pc88HeldKeys : isX1 ? x1HeldKeys : isZx81 ? zx81HeldKeys : isCpc ? cpcHeldKeys : heldKeys, pressKey);
+	keysRead(input_state_cb, isSam ? samHeldKeys : isPc88 ? pc88HeldKeys : isX1 ? x1HeldKeys : isZx81 ? zx81HeldKeys : isCpc ? cpcHeldKeys : heldKeys, pressKey);
 	if (oskHas()) {
 		unsigned buttons = button(0, RETRO_DEVICE_ID_JOYPAD_SELECT) ? OSK_TOGGLE | OSK_HOLDING : 0u;
 		if (oskTakesPad()) {
@@ -1031,7 +1155,9 @@ static void readInput(void) {
 		oskForEachDown(pressOsk);
 	}
 	if (!oskTakesPad()) {
-		if (isPc88) {
+		if (isSam) {
+			pressSamStick(stickBits(0, stickIsDpad), samStick, 0);
+		} else if (isPc88) {
 			pressPc88Stick(stickBits(0, stickIsDpad));
 		} else if (isX1) {
 			x1.sticks[0] |= x1Stick(stickBits(0, stickIsDpad));
@@ -1050,7 +1176,9 @@ static void readInput(void) {
 			}
 		}
 	}
-	if (isPc88) {
+	if (isSam) {
+		pressSamStick(stickBits(1, stickIsDpad), JOYSTICK_KEMPSTON, 1);
+	} else if (isPc88) {
 		readMouse();
 	} else if (isX1) {
 		readMouse();
@@ -1076,7 +1204,7 @@ static bool hasLoaded(void) {
 	enum { QUIET = 250 };
 	static uint32_t before;
 	const struct Upd765* const disk = isCpc ? &cpc.m.disk : &spec.m.disk;
-	uint32_t const now = isPc88 ? pc88.m.deck.block << 20 ^ pc88.m.deck.byte ^ (uint32_t) (pc88.m.sub.motor << 16 | pc88.m.sub.disk.drives[1].cylinder << 8 | pc88.m.sub.disk.drives[0].cylinder) : isX1 ? (x1TapeRuns() ? 1 + x1.m.tapeAt : (uint32_t) (x1.m.disk.motor << 16 | x1.m.disk.cylinder[1] << 8 | x1.m.disk.cylinder[0])) : (isZx81 ? zx81.m.program << 16 ^ zx81.m.at : isCpc ? cpc.m.tape.block << 20 ^ cpc.m.tape.byte : spec.m.tape.block << 20 ^ spec.m.tape.byte) ^
+	uint32_t const now = isSam ? (uint32_t) (sam.m.disk[0].busy << 24 | sam.m.disk[1].busy << 16 | sam.m.disk[1].cylinder[0] << 8 | sam.m.disk[0].cylinder[0]) : isPc88 ? pc88.m.deck.block << 20 ^ pc88.m.deck.byte ^ (uint32_t) (pc88.m.sub.motor << 16 | pc88.m.sub.disk.drives[1].cylinder << 8 | pc88.m.sub.disk.drives[0].cylinder) : isX1 ? (x1TapeRuns() ? 1 + x1.m.tapeAt : (uint32_t) (x1.m.disk.motor << 16 | x1.m.disk.cylinder[1] << 8 | x1.m.disk.cylinder[0])) : (isZx81 ? zx81.m.program << 16 ^ zx81.m.at : isCpc ? cpc.m.tape.block << 20 ^ cpc.m.tape.byte : spec.m.tape.block << 20 ^ spec.m.tape.byte) ^
 		(isZx81 ? 0 : disk->moved << 8 ^ disk->drives[0].cylinder);
 	quiet = now != before ? 0 : quiet;
 	before = now;
@@ -1121,12 +1249,24 @@ void retro_run(void) {
 	}
 	readInput();
 	if (hasLoaded() && cheatsAny()) {
-		cheatsRun(isPc88 ? pc88CheatAt : isX1 ? x1RamAt : isZx81 ? zx81RamAt : isCpc ? cpcRamAt : specCheatAt);
+		cheatsRun(isSam ? samRamAt : isPc88 ? pc88CheatAt : isX1 ? x1RamAt : isZx81 ? zx81RamAt : isCpc ? cpcRamAt : specCheatAt);
 	}
 	int av = RETRO_AV_ENABLE_VIDEO;
 	bool dupe = false;
-	spec.skipVideo = cpc.skipVideo = zx81.skipVideo = x1.skipVideo = pc88.skipVideo = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
+	spec.skipVideo = cpc.skipVideo = zx81.skipVideo = x1.skipVideo = pc88.skipVideo = sam.skipVideo = environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
 		environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe;
+	if (isSam) {
+		samRunFrame();
+		disksFrame(sam.m.disk[0].motor || sam.m.disk[1].motor);
+		if (sam.soundFrames) {
+			audio_batch_cb(sam.samples, (size_t) sam.soundFrames);
+		}
+		if (!sam.skipVideo) {
+			oskDraw(sam.picture, SAM_WIDTH, SAM_WIDTH, SAM_HEIGHT);
+		}
+		video_cb(sam.skipVideo ? NULL : sam.picture, SAM_WIDTH, SAM_HEIGHT, SAM_WIDTH * sizeof(uint16_t));
+		return;
+	}
 	if (isPc88) {
 		if (pc88Auto && pc88WantsV1()) {
 			pc88Found = PC88_V1S;
@@ -1286,6 +1426,7 @@ static bool findRom(uint32_t wanted, size_t length, uint8_t* out) {
 		{ 0xBD6EB062, { "n88jisho.rom", "N88JISHO.ROM", "jisyo.rom", "quasi88/n88jisho.rom", "pc8801mc.zip#mc_jisyo.rom", NULL } },
 		{ 0x5C230221, { "cdbios.rom", "CDBIOS.ROM", "quasi88/cdbios.rom", "pc8801mc.zip#cdbios.rom", NULL } },
 		{ 0x23C9E0D8, { "ym2608_adpcm_rom.bin", "ym2608.zip#ym2608_adpcm_rom.bin", "pc8801_23.zip#ym2608_adpcm_rom.bin", NULL } },
+		{ 0xE535C25D, { "samcoupe.rom", "samcoupe.zip#rom30.z5", "mame/bios/samcoupe.zip#rom30.z5", NULL } }, { 0x0B7E3585, { "samcoupe.rom", "samcoupe.zip#rom31.z5", "mame/bios/samcoupe.zip#rom31.z5", NULL } },
 		{ 0xA222ECF0, { "ma_disk.rom", "pc80s31k.zip#ma_disk.rom", "mame/bios/pc80s31k.zip#ma_disk.rom", NULL } }, { 0x2447516B, { "m2mr_disk.rom", "pc80s31k.zip#m2mr_disk.rom", "mame/bios/pc80s31k.zip#m2mr_disk.rom", NULL } },
 	};
 	for (size_t i = 0; i < sizeof(known) / sizeof(*known); i++) {
@@ -1500,6 +1641,13 @@ static bool findPc88Roms(void) {
 }
 
 static bool findRoms(unsigned wanted) {
+	if (isSam) {
+		if (!findRom(0xE535C25D, SAM_ROM_SIZE, sam.rom) && !findRom(0x0B7E3585, SAM_ROM_SIZE, sam.rom)) {
+			arqLoadError(environ_cb, log_cb, "arqZ80", "The SAM Coupé needs its ROM, version 3.0 or 3.1, in the system folder (samcoupe.rom, or MAME's samcoupe.zip)");
+			return false;
+		}
+		return true;
+	}
 	if (isPc88) {
 		return findPc88Roms();
 	}
@@ -1646,7 +1794,9 @@ static int openZx81Playlist(const char* path) {
 static void insertDisk(struct ArqDisk* disk, unsigned side) {
 	diskIn = disk;
 	diskSide = side;
-	if (isPc88) {
+	if (isSam) {
+		samInsertDisk(0, disk);
+	} else if (isPc88) {
 		pc88InsertDisk(0, disk);
 	} else if (isX1) {
 		x1InsertDisk(0, disk);
@@ -1841,6 +1991,38 @@ static bool openPc88Disks(const struct retro_game_info* game) {
 	return good;
 }
 
+// The SAM Coupé's: 80 tracks of ten sectors on both sides, which a .mgt and most .dsk files hold side by side
+enum { SAM_TRACKS = 80, SAM_SECTORS = 10, SAM_DISK = SAM_TRACKS * 2 * SAM_SECTORS * 512 };
+
+static struct ArqDisk* openSamDisk(const uint8_t* data, size_t size, const char* name) {
+	(void) name;
+	return size == SAM_DISK ? arqDiskOpenSectors(data, size, 2, SAM_SECTORS, 2) : arqDiskOpen(data, size);
+}
+
+static unsigned samStarts(struct ArqDisk* disk, const char* name) {
+	(void) name;
+	return diskStartsSam(disk);
+}
+
+static bool openSamDisks(const struct retro_game_info* game) {
+	static const struct DisksKind kind = {
+		openSamDisk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, arqDiskChangesMost, arqDiskChangesSave, arqDiskChangesLoad,
+	};
+	uint8_t* const blank = calloc(1, SAM_DISK);   // (its directory is empty)
+	struct DisksGame const how = {
+		.extensions = "dsk|mgt", .cylinders = SAM_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = blank ? SAM_DISK : 0,
+		.kind = &kind, .more = 1, .insertMore = samInsertDisk, .starts = samStarts,
+	};
+	isCpc = isBeta = isX1 = isPc88 = false;
+	isSam = true;  // (which insertDisk goes by)
+	isSam = disksOpen(environ_cb, log_cb, game, &how);
+	free(blank);
+	if (isSam) {
+		readDrive2();
+	}
+	return isSam;
+}
+
 // The X1 and the PC-88 share .d88 images
 static bool openD88(const struct retro_game_info* game) {
 	static const struct OptionChoice computers[] = { { "x1", COMPUTER_X1 }, { "pc88", COMPUTER_PC88 } };
@@ -1872,16 +2054,24 @@ static bool openDisksHere(const struct retro_game_info* game) {
 
 // The game's disks, on the computer they're for
 static bool openDisks(const struct retro_game_info* game) {
-	static const struct OptionChoice computers[] = { { "auto", COMPUTER_UNKNOWN }, { "spectrum", COMPUTER_SPECTRUM }, { "cpc", COMPUTER_CPC }, { "x1", COMPUTER_X1 }, { "pc88", COMPUTER_PC88 } };
-	int computer = optionChoice(environ_cb, "arq_z80_computer", computers, 5, COMPUTER_UNKNOWN);
+	static const struct OptionChoice computers[] = { { "auto", COMPUTER_UNKNOWN }, { "spectrum", COMPUTER_SPECTRUM }, { "cpc", COMPUTER_CPC }, { "x1", COMPUTER_X1 }, { "pc88", COMPUTER_PC88 }, { "sam", COMPUTER_SAM } };
+	int computer = optionChoice(environ_cb, "arq_z80_computer", computers, 6, COMPUTER_UNKNOWN);
 	computer = computer == COMPUTER_UNKNOWN ? (int) computerOfPath(game->path ? game->path : "") : computer;
 	isCpc = computer == COMPUTER_CPC;
 	isBeta = false;
 	if (computer == COMPUTER_X1 || computer == COMPUTER_PC88) {
 		return openD88(game);
 	}
+	if (computer == COMPUTER_SAM) {
+		return openSamDisks(game);
+	}
 	if (!openDisksHere(game)) {
-		return openD88(game);
+		// (only a SAM Coupé's says nothing of itself)
+		return openSamDisks(game) || openD88(game);
+	}
+	if (computer == COMPUTER_UNKNOWN && diskIn && diskStartsSam(diskIn)) {
+		disksForget();
+		return openSamDisks(game);
 	}
 	// (A .2d in a playlist has opened as sectors alone, 80 tracks of 4K, which no other machine here has)
 	if (diskIn && (arqDiskKind(diskIn) == ARQ_DISK_D88 || (arqDiskKind(diskIn) == ARQ_DISK_SECTORS && arqDiskHeads(diskIn) * arqDiskCylinders(diskIn) == 80))) {
@@ -2002,6 +2192,18 @@ static void setClock(void) {
 // The machine switched on, and the game in it started
 static bool start(void) {
 	quiet = 0;
+	if (isSam) {
+		samPower(model);
+		if (gameIsDisk && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
+			// Its test of the memory isn't waited for
+			samStartDisk();
+			while (sam.m.starting) {
+				memset(sam.keys, 0, sizeof(sam.keys));
+				samRunFrame();
+			}
+		}
+		return true;
+	}
 	if (isPc88) {
 		static const struct OptionChoice modes[] = { { "auto", -1 }, { "v2", PC88_V2 }, { "v1h", PC88_V1H }, { "v1s", PC88_V1S }, { "n", PC88_N }, { "n80", PC88_N80 }, { "n80sr", PC88_N80SR } };
 		int const mode = optionChoice(environ_cb, "arq_z80_pc88_mode", modes, 7, -1);
@@ -2085,7 +2287,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	optionsForget();
-	isCpc = isZx81 = isX1 = isPc88 = false;
+	isCpc = isZx81 = isX1 = isPc88 = isSam = false;
 	pc88Found = -1;
 	monitorChanged = false;
 	pc88Monitor = !optionIs(environ_cb, "arq_z80_pc88_monitor", "15");
@@ -2095,6 +2297,11 @@ bool retro_load_game(const struct retro_game_info* game) {
 	pc88.cardBanks = (unsigned) optionChoice(environ_cb, "arq_z80_pc88_memory", cards, 5, 0);
 	pc88Later = false;
 	pc88.drives = (struct Upd765Drives) { .heads = { 2, 2 }, .cylinders = PC88_CYLINDERS, .four = true, .clock = 4000000 };
+	for (unsigned i = 0; i < 128; i++) {
+		// Two bits of each colour, and a third that all of them share
+		unsigned const half = i >> 3 & 1, b = (i >> 3 & 2) << 1 | (i & 1) << 1 | half, red = (i >> 5 & 1) << 2 | (i & 2) | half, g = (i >> 6 & 1) << 2 | (i >> 1 & 2) | half;
+		sam.palette[i] = (uint16_t) (red * 31 / 7 << 11 | g * 63 / 7 << 5 | b * 31 / 7);
+	}
 	for (unsigned i = 0; i < 8; i++) {
 		x1.palette[i] = (uint16_t) ((i & 2 ? 0xF800 : 0) | (i & 4 ? 0x07E0 : 0) | (i & 1 ? 0x001F : 0));
 	}
@@ -2164,7 +2371,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 			retro_unload_game();
 			return false;
 		}
-		best = isX1 || isPc88 ? X1_PLAIN : isBeta ? SPEC_PENTAGON : best;
+		best = isX1 || isPc88 || isSam ? X1_PLAIN : isBeta ? SPEC_PENTAGON : best;
 	} else if (game) {
 		char name[1024];
 		bool with48k;
@@ -2186,7 +2393,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 			best = specSnapshotModel(gameData, gameSize);
 			// Without a Pentagon's ROMs a 128K runs what uses only its memory and sound
 			best = best == SPEC_PENTAGON && !(findRom(0x124AD9E0, 0x4000, spec.rom[0]) && findRom(0x10751ABA, 0x4000, spec.rom[2])) ? SPEC_128K : best;
-		} else if (arqHasExtension(name, "dsk") || arqHasExtension(name, "ipf") || arqHasExtension(name, "trd") || arqHasExtension(name, "scl")) {
+		} else if (arqHasExtension(name, "dsk") || arqHasExtension(name, "mgt") || arqHasExtension(name, "ipf") || arqHasExtension(name, "trd") || arqHasExtension(name, "scl")) {
 			gameIsDisk = true;
 			gameIn48 = false;
 			best = !openDisks(game) ? -1 : isBeta ? SPEC_PENTAGON : SPEC_PLUS3;
@@ -2231,8 +2438,12 @@ bool retro_load_game(const struct retro_game_info* game) {
 		isPc88 = true;
 		best = PC88_V2;
 	}
+	isSam |= !game && optionIs(environ_cb, "arq_z80_computer", "sam");
 	if (isZx81 || isX1 || isPc88) {
 		model = (unsigned) best;
+	}
+	if (isSam) {
+		model = optionIs(environ_cb, "arq_z80_sam_memory", "256k") ? 16 : 32;  // (pages of 16K)
 	}
 	if (isCpc) {
 		model = (unsigned) optionChoice(environ_cb, "arq_z80_cpc_model", cpcModels, 6, CPC_6128);
@@ -2301,8 +2512,8 @@ unsigned retro_get_region(void) {
 
 // The machine's own state, at the start of a save state; all have their model in it
 static void* machine(size_t* size) {
-	*size = isPc88 ? pc88StateSize(pc88Board) : isX1 ? x1StateSize(model) : isZx81 ? sizeof(zx81.m) : isCpc ? sizeof(cpc.m) : sizeof(spec.m);
-	return isPc88 ? (void*) &pc88.m : isX1 ? (void*) &x1.m : isZx81 ? (void*) &zx81.m : isCpc ? (void*) &cpc.m : (void*) &spec.m;
+	*size = isSam ? sizeof(sam.m) : isPc88 ? pc88StateSize(pc88Board) : isX1 ? x1StateSize(model) : isZx81 ? sizeof(zx81.m) : isCpc ? sizeof(cpc.m) : sizeof(spec.m);
+	return isSam ? (void*) &sam.m : isPc88 ? (void*) &pc88.m : isX1 ? (void*) &x1.m : isZx81 ? (void*) &zx81.m : isCpc ? (void*) &cpc.m : (void*) &spec.m;
 }
 
 // The PC-88's memory card, which isn't in its own state
@@ -2357,7 +2568,7 @@ bool retro_unserialize(const void* data, size_t size) {
 			return false;
 		}
 	}
-	memcpy(&from, (const uint8_t*) data + (isPc88 ? offsetof(struct Pc88State, mode) : isX1 ? offsetof(struct X1State, model) : isZx81 ? offsetof(struct Zx81State, model) : isCpc ? offsetof(struct CpcState, model) : offsetof(struct SpecState, model)), sizeof(from));
+	memcpy(&from, (const uint8_t*) data + (isSam ? offsetof(struct SamState, pages) : isPc88 ? offsetof(struct Pc88State, mode) : isX1 ? offsetof(struct X1State, model) : isZx81 ? offsetof(struct Zx81State, model) : isCpc ? offsetof(struct CpcState, model) : offsetof(struct SpecState, model)), sizeof(from));
 	if (isPc88 && pc88Auto && (from == PC88_V2 || from == PC88_V1S)) {
 		pc88Found = (int) from;
 		model = from;
@@ -2373,7 +2584,7 @@ bool retro_unserialize(const void* data, size_t size) {
 	memcpy(pc88.card, (const uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize() + tapesRecordSize(), cardSize());
 	memcpy(&pc88.cd.s, (const uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize() + tapesRecordSize() + cardSize(), driveSize());
 	oskLoad((const uint8_t*) data + own, OSK_STATE_SIZE);
-	return isPc88 ? pc88Loaded(model, pc88Monitor) : isX1 ? x1Loaded(model) : isZx81 ? zx81Loaded(model) : isCpc ? cpcLoaded(model) : specLoaded(model);
+	return isSam ? samLoaded(model) : isPc88 ? pc88Loaded(model, pc88Monitor) : isX1 ? x1Loaded(model) : isZx81 ? zx81Loaded(model) : isCpc ? cpcLoaded(model) : specLoaded(model);
 }
 
 void* retro_get_memory_data(unsigned id) {
@@ -2381,14 +2592,14 @@ void* retro_get_memory_data(unsigned id) {
 	if (loaded && id == RETRO_MEMORY_SAVE_RAM) {
 		return isPc88 && pc88.cd.fitted ? pc88.cd.s.switches : NULL;
 	}
-	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? NULL : isPc88 ? (void*) pc88.m.ram : isX1 ? (void*) x1.m.ram : isZx81 ? (void*) zx81.m.ram : isCpc ? (void*) cpc.m.ram : (void*) spec.m.ram;
+	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? NULL : isSam ? (void*) sam.m.ram : isPc88 ? (void*) pc88.m.ram : isX1 ? (void*) x1.m.ram : isZx81 ? (void*) zx81.m.ram : isCpc ? (void*) cpc.m.ram : (void*) spec.m.ram;
 }
 
 size_t retro_get_memory_size(unsigned id) {
 	if (loaded && id == RETRO_MEMORY_SAVE_RAM) {
 		return isPc88 && pc88.cd.fitted ? PC88_SWITCHES : 0;
 	}
-	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? 0 : isPc88 ? sizeof(pc88.m.ram) : isX1 ? sizeof(x1.m.ram) : isZx81 ? zx81.m.ramSize : isCpc ? sizeof(cpc.m.ram) : sizeof(spec.m.ram);
+	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? 0 : isSam ? model * (size_t) SAM_PAGE : isPc88 ? sizeof(pc88.m.ram) : isX1 ? sizeof(x1.m.ram) : isZx81 ? zx81.m.ramSize : isCpc ? sizeof(cpc.m.ram) : sizeof(spec.m.ram);
 }
 
 void retro_cheat_reset(void) {

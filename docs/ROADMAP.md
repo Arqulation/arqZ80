@@ -84,6 +84,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] PC-88: the PC-8001mkII's N80 mode, and the PC-8001's disks in the N mode by themselves
 - [x] PC-88: the PC-8001mkIISR's N80SR mode, by itself for disks made with its system disk
 - [x] PC-88: the PC-8801MA's and later ones' dictionary ROM
+- [x] SAM Coupé: the four screen modes, 256 and 512 KB, both disk drives and the SAA1099
+- [ ] SAM Coupé: tapes, the mouse, MIDI, and the 1 MB memory pack
 
 ## Open questions about the hardware
 
@@ -126,3 +128,6 @@ under `src/`. Arqulators holds what other emulators can use too.
   has red, green and magenta, and marks that as unfinished.
 - How loud a PC-88's YM2608 is beside its PSG. Here one of its FM channels is as loud as one of the YM2203's, so that music
   written for either has the same balance. MAME has the YM2608's FM half as loud again beside the PSG, and says that's unconfirmed.
+- The SAM Coupé's timing: here its screen begins 68 lines after the frame's interrupt, and an interrupt is asked for during 128
+  T-states. Memory is waited for as MAME has it: 8 T-states a turn where the picture is drawn, 4 elsewhere, and in mode 1 8 in every
+  other 64 T-states of the borders too. None of it has been compared with the real computer.

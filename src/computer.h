@@ -15,3 +15,6 @@ enum Computer computerOfPath(const char* path);
 enum Computer computerOfDisk(struct ArqDisk* disk, unsigned side);
 // Whether an X1 or a PC-88 can start from it, or it's one with a game's data or to save on
 bool d88Starts(struct ArqDisk* disk, enum Computer computer);
+// The same, for one of a game's disks by its name: 0 for no, and more for one that's called the system's than for one called the data's or
+// the player's, which often starts too, to say it's the wrong one
+unsigned d88StartsNamed(struct ArqDisk* disk, enum Computer computer, const char* name);

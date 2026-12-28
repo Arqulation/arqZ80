@@ -57,11 +57,11 @@ enum Computer computerOfPath(const char* path) {
 bool d88Starts(struct ArqDisk* disk, enum Computer computer) {
 	uint8_t s[DISK_SECTOR / 2];
 	unsigned first;
+	if (computer == COMPUTER_X1) {
+		return diskFirst(disk, s) && s[0] == 1 && !memcmp(s + 14, "Sys", 3);
+	}
 	if (!diskSmallSector(disk, 0, 0, 0, s, &first)) {
 		return false;
-	}
-	if (computer == COMPUTER_X1) {
-		return s[0] == 1 && !memcmp(s + 14, "Sys", 3);
 	}
 	// A PC-88's is a program: not a few values over and over, nor the jump to itself that some data disks have, and
 	// it soon calls, jumps or sets a port, which a game's data hardly does
@@ -111,4 +111,29 @@ enum Computer computerOfDisk(struct ArqDisk* disk, unsigned side) {
 		}
 	}
 	return COMPUTER_CPC;
+}
+
+unsigned d88StartsNamed(struct ArqDisk* disk, enum Computer computer, const char* name) {
+	static const char* const likely[] = { "system", "program", "boot", "master" };
+	static const char* const unlikely[] = { "data", "user", "player", "scenario", "visual" };
+	size_t const length = strlen(name);
+	uint8_t s[DISK_SECTOR / 2];
+	unsigned first;
+	if (!d88Starts(disk, computer)) {
+		return 0;
+	}
+	// Data can pass for a program, whatever its disk is called. A program hardly opens with a move or a sum between registers
+	// it hasn't set yet, but for the ways to clear A
+	bool const opens = computer == COMPUTER_X1 || (diskSmallSector(disk, 0, 0, 0, s, &first) && (s[0] < 0x40 || s[0] >= 0xC0 || s[0] == 0xAF || s[0] == 0x97));
+	for (unsigned i = 0; opens && i < sizeof(likely) / sizeof(*likely); i++) {
+		if (has(name, length, likely[i])) {
+			return 3;
+		}
+	}
+	for (unsigned i = 0; i < sizeof(unlikely) / sizeof(*unlikely); i++) {
+		if (has(name, length, unlikely[i])) {
+			return 1;
+		}
+	}
+	return 2;
 }

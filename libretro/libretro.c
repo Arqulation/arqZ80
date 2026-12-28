@@ -1716,8 +1716,8 @@ static void insertX1Disk(unsigned drive, struct ArqDisk* disk) {
 	x1InsertDisk(drive, disk);
 }
 
-static bool x1Starts(struct ArqDisk* disk) {
-	return d88Starts(disk, COMPUTER_X1);
+static unsigned x1Starts(struct ArqDisk* disk, const char* name) {
+	return d88StartsNamed(disk, COMPUTER_X1, name);
 }
 
 static bool openX1DisksWith(const struct retro_game_info* game, uint8_t* blank, size_t blankSize) {
@@ -1761,8 +1761,8 @@ static size_t pc88ChangesMost(const struct ArqDisk* disk, unsigned cylinders, un
 	return arqDiskChangesMost(disk, pc88Later ? PC88_CYLINDERS_LATER : cylinders, heads);
 }
 
-static bool pc88Starts(struct ArqDisk* disk) {
-	return d88Starts(disk, COMPUTER_PC88);
+static unsigned pc88Starts(struct ArqDisk* disk, const char* name) {
+	return d88StartsNamed(disk, COMPUTER_PC88, name);
 }
 
 static bool openPc88DisksWith(const struct retro_game_info* game) {
@@ -1808,7 +1808,7 @@ static bool openD88(const struct retro_game_info* game) {
 		return openPc88Disks(game);
 	}
 	bool const good = openX1Disks(game);
-	if (good && computer != COMPUTER_X1 && diskIn && !x1Starts(diskIn)) {
+	if (good && computer != COMPUTER_X1 && diskIn && !d88Starts(diskIn, COMPUTER_X1)) {
 		// (No disk of it starts an X1. One that's only for its BASIC is still an X1's if it's a .2d, which the PC-88 has none of)
 		disksForget();
 		return openPc88Disks(game) || openX1Disks(game);

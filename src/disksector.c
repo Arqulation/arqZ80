@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "disksector.h"
 
+#include <string.h>
+
 static unsigned cellByte(const struct ArqDiskTrack* t, uint32_t cell) {
 	unsigned v = 0;
 	for (unsigned i = 0; i < 8; i++) {
@@ -53,4 +55,16 @@ bool diskSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nt
 
 bool diskSmallSector(struct ArqDisk* disk, unsigned side, unsigned track, unsigned nth, uint8_t out[DISK_SECTOR / 2], unsigned* first) {
 	return sector(disk, side, track, nth, out, DISK_SECTOR / 2, first);
+}
+
+bool diskFirst(struct ArqDisk* disk, uint8_t out[DISK_SECTOR / 2]) {
+	uint8_t whole[DISK_SECTOR * 2];
+	unsigned first;
+	for (unsigned size = DISK_SECTOR / 2; size <= sizeof(whole); size *= 2) {
+		if ((sector(disk, 0, 0, 0, whole, size, &first) && first == 1) || (sector(disk, 0, 0, 1, whole, size, &first) && first == 0)) {
+			memcpy(out, whole, DISK_SECTOR / 2);
+			return true;
+		}
+	}
+	return false;
 }

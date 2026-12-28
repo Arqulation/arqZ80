@@ -147,7 +147,9 @@ static void showInks(void) {
 }
 
 static void draw(const struct Mc6845* c) {
-	uint32_t const x = M.beamX - LEFT, y = M.beamY - TOP;
+	// Amstrad's own chips hold the horizontal sync back to where the pixels are. A monitor shows the picture further left
+	// until it's set up for them; here it stays in the middle.
+	uint32_t const x = M.beamX - LEFT + (c->type >= MC6845_AMS40489), y = M.beamY - TOP;
 	bool const plus = cpcIsPlus(M.model) && c->de;
 	if (x >= COLUMNS || y >= CPC_HEIGHT || cpc.skipVideo) {
 		if (plus) {
@@ -157,7 +159,7 @@ static void draw(const struct Mc6845* c) {
 	}
 	uint16_t* const to = &cpc.picture[y * CPC_WIDTH + x * 16];
 	if (!c->de) {
-		uint16_t const colour = c->hsync || c->vsync ? cpc.palette[20] : cpc.shown[16];
+		uint16_t const colour = mc6845InSync(c) || c->vsync ? cpc.palette[20] : cpc.shown[16];
 		for (unsigned i = 0; i < 16; i++) {
 			to[i] = colour;
 		}
@@ -200,6 +202,8 @@ static void videoTo(uint32_t clock) {
 	struct Mc6845* const c = &M.crtc;
 	while (M.videoClock < target) {
 		M.videoClock++;
+		// The character from the last step: the gate array shows each a microsecond after the 6845 asks for it
+		draw(c);
 		uint8_t const hsync = c->hsync, vsync = c->vsync;
 		uint16_t const next = c->next;
 		mc6845Step(c);
@@ -228,7 +232,6 @@ static void videoTo(uint32_t clock) {
 		if (hsync && !c->hsync) {
 			lineCounted();
 		}
-		draw(c);
 	}
 }
 

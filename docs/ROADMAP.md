@@ -36,7 +36,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] .tzx's CSW and generalized data blocks
 - [x] For arqMSX: .cas images and .tsx's Kansas City blocks (Arqulators, `tape/`; no real .tsx tried yet)
 - [x] The Spectrum's timing tests: the 48K suite (72 of 72) and Fuse's on the 48K, 128K, +2, +2A and +3; four Z80 suites
-- [ ] The Spectrum's refresh address in slow memory, and the border: neither suite tests them
+- [x] The Spectrum's refresh address in slow memory, and the border: neither suite tests them, so test tapes of our own
+      compare them with Fuse on the 48K, 128K and +3, the same on every line
 - [x] The CPC's instruction timing, and an interrupt's after each instruction
 - [x] The CPC Plus suite's timing tests on a 6128 Plus, interrupts in mode 0 included
 
@@ -56,7 +57,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] ZX81: a ZON X-81's sound, tested with a game's music
 - [x] ZX81: Quicksilva's character and sound boards, and a program's several tapes in one zip
 - [x] ZX81: the 8K of RAM many boards put between the ROM and the usual RAM, for a program's own characters
-- [ ] ZX81: several tapes in a playlist
+- [x] ZX81: several tapes in a playlist
 - [x] Sharp X1: the machine, its two drives and .d88 and .2d disks
 - [x] Sharp X1: its clock, at the time here when it is switched on
 - [x] Sharp X1: tapes, with the deck's winding and its search for the next program, and those in BASIC started by themselves

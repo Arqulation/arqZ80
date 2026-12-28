@@ -279,17 +279,17 @@ static void videoTo(uint32_t clock) {
 	}
 }
 
-// The border, counted in T-states (2 dots each), 176 a line. Sinclair's video chip takes a new colour only every fourth;
-// the Pentagon's at once.
+// The border, counted in T-states (2 dots each), 176 a line. Sinclair's and Amstrad's video chips show a new colour from
+// the start of the four it comes in; the Pentagon's at once.
 enum { DOTS = 2, CELLS = SPEC_WIDTH / DOTS };
 
 static void borderTo(uint32_t clock) {
 	// (Before the interrupt, for a 60 Hz picture)
-	int32_t const first = (int32_t) (t.delays + 1) - SPEC_BORDER * (int32_t) t.line - SPEC_BORDER / DOTS;
+	int32_t const first = (int32_t) (t.delays + (plus3 ? 4 : 1)) - SPEC_BORDER * (int32_t) t.line - SPEC_BORDER / DOTS;
 	uint32_t target = 0;
 	if ((int32_t) clock > first) {
 		uint32_t const since = (uint32_t) ((int32_t) clock - first), line = since / t.line, in = since % t.line;
-		uint32_t const cell = M.model == SPEC_PENTAGON ? in : (in + 3) & ~3u;
+		uint32_t const cell = M.model == SPEC_PENTAGON ? in : in & ~3u;
 		target = line >= SPEC_HEIGHT ? SPEC_HEIGHT * CELLS : line * CELLS + (cell < CELLS ? cell : CELLS);
 	}
 	uint32_t cell = M.borderCell;

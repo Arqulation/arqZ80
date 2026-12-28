@@ -63,6 +63,10 @@ struct Zx81State {
 	uint8_t patterned;
 	uint8_t selected;
 	uint8_t patterns[0x400];
+	// 8K of RAM between the ROM and the usual RAM, on many boards, for a program's own characters: there from when
+	// one is first shown from it, with what was written before. A game for the bare machine writes there and reads the ROM
+	uint8_t between;
+	uint8_t low[0x2000];
 	uint8_t ram[0x4000];
 };
 

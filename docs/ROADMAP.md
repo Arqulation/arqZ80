@@ -55,7 +55,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] ZX81: high resolution through the refresh address, seen in two games and a picture program
 - [x] ZX81: a ZON X-81's sound, tested with a game's music
 - [x] ZX81: Quicksilva's character and sound boards, and a program's several tapes in one zip
-- [ ] ZX81: other character boards and graphics add-ons, and several tapes in a playlist
+- [x] ZX81: the 8K of RAM many boards put between the ROM and the usual RAM, for a program's own characters
+- [ ] ZX81: several tapes in a playlist
 - [x] Sharp X1: the machine, its two drives and .d88 and .2d disks
 - [x] Sharp X1: its clock, at the time here when it is switched on
 - [x] Sharp X1: tapes, with the deck's winding and its search for the next program, and those in BASIC started by themselves

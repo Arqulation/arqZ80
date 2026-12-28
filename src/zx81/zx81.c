@@ -18,7 +18,7 @@ uint32_t zx81Rom(unsigned model, size_t* size) {
 static uint32_t romMask, ramMask;
 
 static inline uint8_t peek(uint32_t address) {
-	return address & 0x4000 ? M.ram[address & ramMask] : zx81.rom[address & romMask];
+	return address & 0x4000 ? M.ram[address & ramMask] : M.between && address >> 13 == 1 ? M.low[address & 0x1FFF] : zx81.rom[address & romMask];
 }
 
 static inline bool inPatterns(uint16_t address) {
@@ -87,15 +87,18 @@ static inline void hold(int32_t clocks) {
 }
 
 static void showCharacter(uint8_t code, uint8_t refresh) {
+	unsigned const i = M.cpu.ir.byte.hi;
+	// (Before the frames that aren't drawn turn back, as this is the machine's)
+	M.between |= i >> 5 == 1 && M.model == ZX_81;
 	uint32_t const y = (uint32_t) M.beamY - TOP;
 	int32_t const x = (M.clock - M.syncAt - LEFT) * 2;
 	if (y >= ZX81_HEIGHT || x <= -8 || x >= ZX81_WIDTH || zx81.skipVideo || M.blank) {
 		return;
 	}
-	unsigned const i = M.cpu.ir.byte.hi;
 	// The ROM's patterns are found by the character. In the RAM the refresh address is left as the CPU gives it
 	uint8_t bits = i & 0x40 ? peek((unsigned) i << 8 | refresh) : peek((i & 0xFEu) << 8 | (code & 63u) << 3 | M.row);
-	if (M.patterned && !(i & 0x40)) {
+	if (M.patterned && (i & 0xFE) == 0x1E) {
+		// The board takes the place of the ROM's own patterns, and of nothing else in it: high resolution uses the rest.
 		// (The inverse characters have patterns of their own, and are still inverted)
 		bits = M.patterns[((code & 63u) | (code & 0x80u) >> 1) << 3 | M.row];
 	}
@@ -235,6 +238,8 @@ static inline void memoryWrite(uint16_t address, uint8_t value) {
 	if (inPatterns(address)) {
 		M.patterns[address & 0x3FF] = value;
 		M.patterned = 1;
+	} else if (address >> 13 == 1 && M.model == ZX_81) {
+		M.low[address & 0x1FFF] = value;
 	} else if (address >= 0x7FFE && address < 0x8000) {
 		soundBoard(address, value);
 	}
@@ -412,6 +417,7 @@ void zx81Power(unsigned model, uint32_t ramSize) {
 	// (A real board has anything in it. The ROM's own leave the text readable for a program that only writes some)
 	memcpy(M.patterns, &zx81.rom[0x1E00], 0x200);
 	memcpy(&M.patterns[0x200], &zx81.rom[0x1E00], 0x200);
+	memcpy(M.low, zx81.rom, sizeof(M.low));
 	resampleFilter(&filter, ZX81_HZ / SLOT);
 	z80Power(MOSFET_NMOS);
 	zx81Reset();
@@ -470,6 +476,7 @@ bool zx81Loaded(unsigned model) {
 	}
 	M.synced &= 1;
 	M.patterned &= 1;
+	M.between &= 1;
 	M.selected &= 1;
 	M.event = M.lineAt + (M.synced ? ZX81_LINE : SYNC_AT);
 	if (M.syncAt < -4 * ZX81_LINE || M.syncAt > M.event) {

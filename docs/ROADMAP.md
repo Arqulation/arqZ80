@@ -26,7 +26,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] The CPC 464, 664 and 6128 start: the 6845 (Arqulators), the gate array and its waits, the keyboard and AY sound
 - [x] CPC games from disk, started by themselves
 - [x] Which machine a .dsk is for: its folder's name, then its boot sector and its files' headers, or the player's choice
-- [ ] The 6845's types, checked against hardware tests
+- [ ] The 6845's types: their syncs and line ends follow what is documented; not checked against hardware tests yet, and Amstrad's later horizontal sync (1 microsecond) is left out
 - [ ] A protection that reads a sector's gap with interrupts on: it passes about one time in five, and otherwise ends 3 bytes
   past the gap
 

@@ -2213,6 +2213,19 @@ static void setClock(void) {
 	(isPc88 ? pc88SetTime : x1SetTime)(day * 86400 + (uint32_t) (t->tm_hour * 3600 + t->tm_min * 60 + t->tm_sec));
 }
 
+// The Spectrum's RAM where RetroAchievements' map of it has each bank: 5 and 2 where the Z80 has them,
+// 0 at C000, and the others in order past its 64 KB (rcheevos' consoleinfo.c). Without this map an
+// achievement would read the banks in number order, and find the screen nowhere near.
+static void setSpectrumMap(void) {
+	static const uint8_t banks[8] = { 5, 2, 0, 1, 3, 4, 6, 7 };
+	static struct retro_memory_descriptor descriptors[8];
+	static struct retro_memory_map map = { descriptors, 8 };
+	for (int i = 0; i < 8; i++) {
+		descriptors[i] = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, spec.m.ram[banks[i]], 0, (size_t) (i + 1) * 0x4000, 0, 0, 0x4000, NULL };
+	}
+	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
+}
+
 // The machine switched on, and the game in it started
 // --- MIDI, the SAM Coupé's sockets ---
 
@@ -2537,6 +2550,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	loaded = true;
+	if (!isCpc && !isZx81 && !isX1 && !isPc88 && !isSam) {
+		setSpectrumMap();
+	}
 	giveInputs();
 	showOptions();
 	return true;

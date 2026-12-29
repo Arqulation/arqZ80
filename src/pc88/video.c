@@ -226,13 +226,22 @@ static inline void put(uint8_t* to, uint64_t dots, uint8_t colour) {  // where t
 }
 
 bool pc88VideoIsBlank(void) {
+	// (Text that's all black says nothing: BASIC's, on a computer that isn't the one its program set the colours for)
 	unsigned const row = T.columns + T.attributes * 2u;
+	bool text = false, black = false, seen = T.kind != KIND_COLOUR;
 	for (unsigned i = 0; (T.status & TEXT_ON) && T.fetching && i < row * T.rows; i++) {
 		uint16_t const at = (uint16_t) (D.address[3] + i);
 		uint8_t const byte = at >= 0xF000 && pc88FastText() ? M.fast[at & 0xFFF] : M.ram[at];
-		if (i % row < T.columns && byte && byte != ' ') {
-			return false;
+		unsigned const column = i % row;
+		if (column < T.columns) {
+			text = text || (byte && byte != ' ');
+		} else if ((column - T.columns) % 2 && (byte & 8)) {
+			black = black || !(byte >> 5);
+			seen = seen || byte >> 5;
 		}
+	}
+	if (text && (seen || !black)) {
+		return false;
 	}
 	// (What's drawn may be in a colour that's the same as the one behind it: in black that's a picture which isn't to be seen yet, and
 	// in another a program that's lost)

@@ -242,6 +242,8 @@ static inline void memoryWrite(uint16_t address, uint8_t value) {
 
 // --- The clock, a uPD1990A ---
 
+enum { CLOCK_SHIFT = 1, CLOCK_SET, CLOCK_READ };
+
 void pc88SetTime(uint32_t seconds) {
 	M.time = seconds;
 	M.timeRest = 0;
@@ -251,23 +253,55 @@ static uint8_t bcd(unsigned n) {
 	return (uint8_t) (n / 10 << 4 | n % 10);
 }
 
+static unsigned fromBcd(uint8_t n, unsigned most) {
+	unsigned const value = (n >> 4) * 10u + (n & 15);
+	return value > most ? most : value;
+}
+
+static unsigned monthLength(unsigned year, unsigned month) {
+	static const uint8_t lengths[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+	return lengths[month] + (month == 1 && !(year & 3) ? 1u : 0);
+}
+
+// The day of the year from the day since 1980, whose year it finds
+static unsigned dayOfYear(unsigned days, unsigned* year) {
+	for (*year = 1980; days >= (*year & 3 ? 365u : 366u); ++*year) {
+		days -= *year & 3 ? 365 : 366;
+	}
+	return days;
+}
+
+// Programs set it to 0 and time themselves by its next second. It has no year, which stays, and the weekday follows from the date
+static void clockSet(void) {
+	unsigned year, days = M.time / DAY;
+	days -= dayOfYear(days, &year);
+	unsigned const month = M.clockShift[4] >> 4, day = fromBcd(M.clockShift[3], 31);
+	unsigned const months = month < 1 ? 0 : month > 12 ? 11 : month - 1;
+	for (unsigned i = 0; i < months; i++) {
+		days += monthLength(year, i);
+	}
+	days += day ? day - 1 : 0;
+	M.time = days * DAY + fromBcd(M.clockShift[2], 23) * 3600 + fromBcd(M.clockShift[1], 59) * 60 + fromBcd(M.clockShift[0], 59);
+}
+
 static void clockLatch(void) {
+	if (M.clockCommand == CLOCK_SET) {
+		// It stood still until now. (M.clock is still to be added to the rest, at the frame's end)
+		M.time--;
+		M.timeRest = PC88_HZ - M.clock;
+	}
 	M.clockCommand = M.portData & 7;
-	if (M.clockCommand != 3) {
+	if (M.clockCommand == CLOCK_SET) {
+		clockSet();
+	}
+	if (M.clockCommand != CLOCK_READ) {
 		return;
 	}
-	unsigned days = M.time / DAY, year = 1980, month = 0;
-	unsigned const second = M.time % DAY, weekday = (days + 2) % 7;   // (1980 began on a Tuesday)
-	for (; days >= (year & 3 ? 365u : 366u); year++) {
-		days -= year & 3 ? 365 : 366;
-	}
-	static const uint8_t lengths[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-	for (;; month++) {
-		unsigned const length = lengths[month] + (month == 1 && !(year & 3) ? 1u : 0);
-		if (days < length) {
-			break;
-		}
-		days -= length;
+	uint32_t const time = M.time + (M.timeRest + M.clock) / PC88_HZ;
+	unsigned year, month = 0, days = dayOfYear(time / DAY, &year);
+	unsigned const second = time % DAY, weekday = (time / DAY + 2) % 7;   // (1980 began on a Tuesday)
+	for (; days >= monthLength(year, month); month++) {
+		days -= monthLength(year, month);
 	}
 	M.clockShift[0] = bcd(second % 60);
 	M.clockShift[1] = bcd(second / 60 % 60);
@@ -277,7 +311,7 @@ static void clockLatch(void) {
 }
 
 static void clockShifts(void) {
-	if (M.clockCommand == 1) {
+	if (M.clockCommand == CLOCK_SHIFT) {
 		for (unsigned i = 0; i < 5; i++) {
 			M.clockShift[i] = (uint8_t) (M.clockShift[i] >> 1 | (i < 4 ? M.clockShift[i + 1] : M.portData >> 3) << 7);
 		}
@@ -599,9 +633,11 @@ void pc88RunFrame(void) {
 	pc88TapeFrame(over);
 	pc88MouseFrame(over);
 	pc88TapeTypes();
-	M.timeRest += over;
-	M.time += M.timeRest / PC88_HZ;
-	M.timeRest %= PC88_HZ;
+	if (M.clockCommand != CLOCK_SET) {
+		M.timeRest += over;
+		M.time += M.timeRest / PC88_HZ;
+		M.timeRest %= PC88_HZ;
+	}
 	M.clock = 0;
 	M.videoClock -= over < M.videoClock ? over : M.videoClock;
 	M.frames++;

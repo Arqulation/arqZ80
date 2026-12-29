@@ -182,14 +182,16 @@ static void bringRow(void) {
 			}
 		}
 	}
+	// The whole screen reversed: that's for what's given a decoration, not for what has a colour alone
+	uint8_t const reverse = T.reverse && T.attributes ? STYLE_REVERSE : 0;
 	for (unsigned i = 0; i < 80; i++) {
 		if (T.kind == KIND_COLOUR) {
-			*(styles[i] & STYLE_COLOUR ? &T.colour : &T.decoration) = styles[i];
+			*(styles[i] & STYLE_COLOUR ? &T.colour : &T.decoration) = styles[i] & STYLE_COLOUR ? styles[i] : styles[i] ^ reverse;
 			T.styles[0][i] = T.colour;
 			T.styles[1][i] = T.decoration;
 		} else {
 			T.styles[0][i] = (uint8_t) (0xE0 | (styles[i] & STYLE_MONO_BLOCKS ? STYLE_BLOCKS : 0));
-			T.styles[1][i] = styles[i];
+			T.styles[1][i] = styles[i] ^ reverse;
 		}
 	}
 }
@@ -347,7 +349,7 @@ static void drawText(uint8_t* dots, unsigned row, unsigned y) {
 		if ((!y && (style & STYLE_OVER)) || (y + 1u == T.height && (style & STYLE_UNDER))) {
 			dot = 0xFF;
 		}
-		dot ^= !(style & STYLE_REVERSE) != !T.reverse ? 0xFF : 0;
+		dot ^= style & STYLE_REVERSE ? 0xFF : 0;
 		if (!dot) {
 			continue;
 		}

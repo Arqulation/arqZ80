@@ -127,6 +127,8 @@ under `src/`. Arqulators holds what other emulators can use too.
   anywhere; here it's 42, for the graphics alone. M88 has V1S wait for every access to the RAM as well, 1 or 2 T-states; here it's 1
   for each instruction's first bytes alone, as several loaders of 1984 give the disk unit a command's bytes too late otherwise. The
   time that bringing the text takes from the processor is counted by itself.
+- What a PC-88's text controller reverses when the whole screen is to be. Here it's M88's: what is given a decoration, and not what
+  has a colour alone, as one game's picture is behind such text. MAME reverses everything.
 - A few PC-88 disks stay black in every mode. One checks for a protection that its image doesn't have, and in two the computer and
   the disk unit wait for each other after a command that the unit didn't expect.
 - The PC-8001mkII's four colours. Here they're M88's: black, red, green, or blue, magenta, cyan, and the one that's chosen. MAME

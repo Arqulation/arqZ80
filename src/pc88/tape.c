@@ -283,14 +283,25 @@ static int rawAt(const struct ArqTape* t, uint32_t n) {
 	return -1;
 }
 
-// The byte so far into the tape's files, or -1. Noise the recorder took for bytes before the first isn't theirs
+// The byte so far into the tape's files, or -1. Noise the recorder took for bytes before the first isn't theirs: FFs, or anything
+// before the ten D3s that a BASIC program starts with
 static int byteAt(const struct ArqTape* t, uint32_t n) {
-	enum { NOISE_MOST = 64 };
+	enum { NOISE_MOST = 64, SEARCH_MOST = 512, MARKS = 10 };
 	uint32_t noise = 0;
 	while (noise < NOISE_MOST && rawAt(t, noise) == 0xFF) {
 		noise++;
 	}
-	return rawAt(t, noise < NOISE_MOST ? n + noise : n);
+	noise = noise < NOISE_MOST ? noise : 0;
+	int const first = rawAt(t, noise);
+	if (first != '$' && first != 0x3A && first != 0xD3) {
+		unsigned marks = 0;
+		uint32_t i = noise;
+		while (i < SEARCH_MOST && marks < MARKS) {
+			marks = rawAt(t, i++) == 0xD3 ? marks + 1 : 0;
+		}
+		noise = marks == MARKS ? i - MARKS : noise;
+	}
+	return rawAt(t, n + noise);
 }
 
 static uint32_t clocksPerByte(const struct ArqTape* t) {

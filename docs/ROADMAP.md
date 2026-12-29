@@ -122,9 +122,13 @@ under `src/`. Arqulators holds what other emulators can use too.
 - Whether a PC-88's disk controller tells of a drive that becomes ready. Here it doesn't: the disk unit's ROM would then find
   the first drive faulty at every start, and one game stops at a black screen after its opening.
 - Where an X1's deck stops when it searches for a program. Here it's after 4 seconds with nothing on the tape, as MAME's notes say.
-- The PC-88's waits are M88's figures, measured by others: nothing here has been compared with the real computer. In V1S its
+- The PC-88's waits are mostly M88's figures, measured by others: nothing here has been compared with the real computer. In V1S its
   notes give 42 T-states for each access to the graphics while the picture is drawn, and its table 30 for every access
-  anywhere; here it's 42, for the graphics alone. The time that bringing the text takes from the processor is counted by itself.
+  anywhere; here it's 42, for the graphics alone. M88 has V1S wait for every access to the RAM as well, 1 or 2 T-states; here it's 1
+  for each instruction's first bytes alone, as several loaders of 1984 give the disk unit a command's bytes too late otherwise. The
+  time that bringing the text takes from the processor is counted by itself.
+- A few PC-88 disks stay black in every mode. One checks for a protection that its image doesn't have, and in two the computer and
+  the disk unit wait for each other after a command that the unit didn't expect.
 - The PC-8001mkII's four colours. Here they're M88's: black, red, green, or blue, magenta, cyan, and the one that's chosen. MAME
   has red, green and magenta, and marks that as unfinished.
 - How loud a PC-88's YM2608 is beside its PSG. Here one of its FM channels is as loud as one of the YM2203's, so that music

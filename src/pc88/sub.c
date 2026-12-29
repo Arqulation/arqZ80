@@ -39,7 +39,7 @@ uint8_t pc88PortRead(const struct Pc88Port* p, const struct Pc88Port* other, uns
 }
 
 static void diskTo(uint32_t clock) {
-	if (clock <= S.diskClock) {
+	if ((int32_t) (clock - S.diskClock) <= 0) {
 		return;
 	}
 	uint64_t const time = (uint64_t) (clock - S.diskClock) * 312500 + S.diskRest;   // (1,248 to a nanosecond)
@@ -137,10 +137,21 @@ static void portOut(uint16_t port, uint8_t value) {
 #pragma GCC diagnostic pop
 #undef z80
 
-enum { DISK_STEP = 16 };
+enum { DISK_STEP = 16, LONGEST_TO_PORT = 16 };
 
+// How many T-states into the next instruction it reads or writes a port, 0 for one that doesn't
+static uint32_t toPort(void) {
+	uint8_t const code = memoryRead(S.cpu.pc);
+	if (code == 0xDB || code == 0xD3) {
+		return 11;
+	}
+	uint8_t const more = code == 0xED ? memoryRead((uint16_t) (S.cpu.pc + 1)) : 0;
+	return (more & 0xC6) == 0x40 ? 12 : (more & 0xE6) == 0xA2 ? (more & 1 ? 16 : 13) : 0;
+}
+
+// Up to the main CPU's time, and no port is reached after it: what that one writes now would come too late for it
 void pc88SubTo(uint32_t clock) {
-	while (S.clock < clock) {
+	while ((int32_t) (S.clock - clock) < 0) {
 		if (S.cpu.iff1) {
 			if (S.clock - S.diskClock >= DISK_STEP || S.cpu.halt) {
 				diskTo(S.clock);
@@ -152,6 +163,10 @@ void pc88SubTo(uint32_t clock) {
 		if (S.cpu.halt) {
 			S.clock += clock - S.clock < DISK_STEP ? 4 : DISK_STEP;
 			continue;
+		}
+		uint32_t const port = (int32_t) (S.clock + LONGEST_TO_PORT - clock) > 0 ? toPort() : 0;
+		if (port && (int32_t) (S.clock + port - clock) > 0) {
+			break;
 		}
 		z80Instruction();
 	}
@@ -182,7 +197,7 @@ void pc88SubFrame(uint32_t clocks) {
 
 void pc88SubLoaded(void) {
 	z80Loaded();
-	S.clock = S.clock > 64 ? 0 : S.clock;
+	S.clock = S.clock + LONGEST_TO_PORT > 64 ? 0 : S.clock;
 	S.diskClock = S.clock;
 	S.diskRest %= 1248;
 	pc88SubDrives();

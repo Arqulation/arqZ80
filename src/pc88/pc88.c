@@ -23,6 +23,7 @@ enum { FRAME_MOST = PC88_HZ / 25 };
 static const uint8_t* reads[64];   // by the KB; NULL for what takes more than looking
 static uint8_t* writes[64];
 static uint8_t waits[64];           // and the T-states that each access takes longer there
+static uint8_t codeWaits;           // and an instruction's first bytes, wherever they are
 static bool frameOver;
 
 static uint32_t dotRate(void) {
@@ -43,14 +44,16 @@ static uint8_t* ramAt(uint16_t address) {
 	return address >= 0xF000 && pc88FastText() && !(M.misc & MISC_MAIN) ? &M.fast[address & 0xFFF] : &M.ram[address];
 }
 
-// How long the CPU waits for its memory: a T-state for each access in V1S and N, as in the first PC-8801, and none in the
-// others. The graphics are shared with the picture, and in V1S wait for it to end unless the program asks for quick access.
-// At 8 MHz they're T-states of that, and there's always one at least
+// How long the CPU waits for its memory: a T-state for each instruction's first bytes in V1S and N, as in the first PC-8801, and
+// none in the others. (With one for every access, some loaders of 1984 give the disk unit a command's bytes too late.) The
+// graphics are shared with the picture, and in V1S wait for it to end unless the program asks for quick access. At 8 MHz they're
+// T-states of that, and there's always one at least
 static void setWaits(void) {
 	bool const slow = M.mode >= PC88_V1S && M.mode < PC88_N80SR, quick = M.strobe & STROBE_QUICK;
 	static const uint8_t shared[2][3][2] = { { { 2, 1 }, { 42, 1 }, { 4, 3 } }, { { 5, 3 }, { 72, 7 }, { 8, 4 } } };
 	uint8_t const graphics = shared[M.eight][slow ? 1 + quick : 0][M.blank];
-	memset(waits, slow || M.eight, sizeof(waits));
+	codeWaits = slow && !M.eight;
+	memset(waits, M.eight, sizeof(waits));
 	for (unsigned i = M.mode >= PC88_N80 ? 32 : 48; i < 64; i++) {
 		waits[i] = reads[i] ? waits[i] : graphics;
 	}
@@ -220,6 +223,11 @@ static inline uint8_t memoryRead(uint16_t address) {
 	const uint8_t* const page = reads[address >> 10];
 	spend(waits[address >> 10]);
 	return page ? page[address & 0x3FF] : specialRead(address);
+}
+
+static inline uint8_t codeRead(uint16_t address) {
+	spend(codeWaits);
+	return memoryRead(address);
 }
 
 static inline void memoryWrite(uint16_t address, uint8_t value) {
@@ -472,7 +480,7 @@ static void portOut(uint16_t port, uint8_t value) {
 #define z80 M.cpu
 #define Z80_STEP(n) spend((n))
 #define Z80_READ(address) memoryRead((address))
-#define Z80_FETCH(address) memoryRead((address))
+#define Z80_FETCH(address) codeRead((address))
 #define Z80_WRITE(address, data) memoryWrite((address), (data))
 #define Z80_IN(address) portIn((address))
 #define Z80_OUT(address, data) portOut((address), (data))

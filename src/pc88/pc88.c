@@ -605,11 +605,12 @@ void pc88RunFrame(void) {
 	M.clock = 0;
 	M.videoClock -= over < M.videoClock ? over : M.videoClock;
 	M.frames++;
-	// (Some set the old colours first, and their own soon after.) One that has set none, with nothing to see and the disks at rest,
-	// is given twice as long
-	bool const old = M.digital == 0xFF && !M.analogue, none = !M.digital && !M.analogue && !M.sub.motor;
+	// (Some set the old colours first, and their own soon after.) One that has set none, with nothing to see and nothing asked of the
+	// disks (whose motors it may have left on) all the while, is given twice as long
+	bool const reads = upd765Status(&M.sub.disk) != 0x80;
+	bool const old = M.digital == 0xFF && !M.analogue, none = !M.digital && !M.analogue && !reads;
 	unsigned const next = M.digitalFor + (old || (none && M.frames & 1));
-	M.digitalFor = (uint8_t) (!old && (!none || (next >= 0xFF && !pc88VideoIsBlank())) ? 0 : next < 0xFF ? next : 0xFF);
+	M.digitalFor = (uint8_t) (!old && (!none || (next % 16 == 15 && !pc88VideoIsBlank())) ? 0 : next < 0xFF ? next : 0xFF);
 }
 
 // A disk of 40 tracks that an 80-track drive made the image of: it has nothing on the first of every two cylinders between

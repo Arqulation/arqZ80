@@ -232,10 +232,31 @@ bool pc88VideoIsBlank(void) {
 			return false;
 		}
 	}
-	for (unsigned i = 0; i < 3; i++) {
-		if (memcmp(M.graphics[i], M.graphics[i] + 1, 80 * 200 - 1)) {
+	// (What's drawn may be in a colour that's the same as the one behind it: in black that's a picture which isn't to be seen yet, and
+	// in another a program that's lost)
+	uint8_t shown[8] = { 0 };
+	bool even = true;
+	for (unsigned i = 0; i < 80 * 200; i++) {
+		uint8_t const b = M.graphics[0][i], r = M.graphics[1][i], g = M.graphics[2][i];
+		for (unsigned c = 0; c < 8; c++) {
+			shown[c] |= (uint8_t) ((c & 1 ? b : ~b) & (c & 2 ? r : ~r) & (c & 4 ? g : ~g));
+		}
+		even = even && b == M.graphics[0][0] && r == M.graphics[1][0] && g == M.graphics[2][0];
+	}
+	if (even || !(M.control & 0x10)) {
+		return even;
+	}
+	unsigned first = 0;
+	while (!shown[first]) {
+		first++;
+	}
+	for (unsigned c = first + 1; c < 8; c++) {
+		if (shown[c] && memcmp(M.palette[c], M.palette[first], sizeof(*M.palette))) {
 			return false;
 		}
+	}
+	if (!(M.palette[first][0] | M.palette[first][1] | M.palette[first][2])) {
+		return false;
 	}
 	return true;
 }

@@ -301,7 +301,7 @@ bool pc88SoundInterrupt(bool silent);   // silent: port 32 keeps the one built i
 
 void pc88VideoReset(void);
 void pc88VideoLine(void);       // draws the line that starts now, and brings its text
-bool pc88VideoIsBlank(void);    // there's no text, and the graphics are all one colour
+bool pc88VideoIsBlank(void);    // there's no text, and the graphics show one colour alone
 uint32_t pc88VideoDots(void);   // how many a line has
 unsigned pc88VideoLines(void);
 void pc88VideoLoaded(void);

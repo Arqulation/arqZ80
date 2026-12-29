@@ -239,9 +239,9 @@ int main(int argc, char** argv) {
 			if (every && !(f % every)) {
 				shot(argv[2], argv[n], f);
 				if (getenv("PC88RUN_TRACE")) {
-					printf("%d\tpc=%04X sub=%04X cylinder=%u,%u ports 30=%02X 31=%02X 32=%02X 53=%02X text=%02X dma=%02X %ux%u kind=%u\n", f, pc88.m.cpu.pc, pc88.m.sub.cpu.pc,
+					printf("%d\tpc=%04X sub=%04X cylinder=%u,%u ports 30=%02X 31=%02X 32=%02X 53=%02X text=%02X dma=%02X %ux%u kind=%u colours=%02X,%u motor=%X\n", f, pc88.m.cpu.pc, pc88.m.sub.cpu.pc,
 						pc88.m.sub.disk.drives[0].cylinder, pc88.m.sub.disk.drives[1].cylinder, pc88.m.width, pc88.m.control, pc88.m.misc, pc88.m.layers, pc88.m.text.status,
-						pc88.m.dma.mode, pc88.m.text.rows, pc88.m.text.height, pc88.m.text.kind);
+						pc88.m.dma.mode, pc88.m.text.rows, pc88.m.text.height, pc88.m.text.kind, pc88.m.digital, pc88.m.analogue, pc88.m.sub.motor);
 				}
 			}
 		}

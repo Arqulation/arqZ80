@@ -635,7 +635,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = CD_IMAGES "|tap|tzx|cdt|wav|z80|sna|dsk|mgt|ipf|trd|scl|d88|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
+	info->valid_extensions = CD_IMAGES "|tap|tzx|cdt|wav|z80|sna|dsk|mgt|ipf|trd|scl|d88|mfm|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -1708,7 +1708,7 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {
-		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|wav|t88|cmt|n80|z80|sna|dsk|mgt|ipf|trd|scl|d88|2d|rom|dck|cpr|bin|p|p81|81|o|80");
+		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|wav|t88|cmt|n80|z80|sna|dsk|mgt|ipf|trd|scl|d88|mfm|2d|rom|dck|cpr|bin|p|p81|81|o|80");
 		const char* pick = NULL;
 		for (size_t i = 0; list && i < list->size; i++) {
 			const char* const file = list->elems[i].data;
@@ -1933,7 +1933,7 @@ static bool openX1DisksWith(const struct retro_game_info* game, uint8_t* blank, 
 		openX1Disk, arqDiskClose, arqDiskChanged, arqDiskChangesSize, x1ChangesMost, arqDiskChangesSave, arqDiskChangesLoad,
 	};
 	struct DisksGame const how = {
-		.extensions = "d88|2d", .cylinders = X1_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = blank ? blankSize : 0,
+		.extensions = "d88|mfm|2d", .cylinders = X1_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = blank ? blankSize : 0,
 		.kind = &kind, .more = 1, .insertMore = insertX1Disk, .starts = x1Starts,
 	};
 	isCpc = isBeta = isPc88 = false;
@@ -1979,7 +1979,7 @@ static bool openPc88DisksWith(const struct retro_game_info* game) {
 	};
 	uint8_t* const blank = blankD88(pc88Later);
 	struct DisksGame const how = {
-		.extensions = "d88", .cylinders = PC88_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = !blank ? 0 : pc88Later ? HIGH_BLANK : LOW_BLANK,
+		.extensions = "d88|mfm", .cylinders = PC88_CYLINDERS, .heads = 2, .insert = insertDisk, .blank = blank, .blankSize = !blank ? 0 : pc88Later ? HIGH_BLANK : LOW_BLANK,
 		.kind = &kind, .more = 1, .insertMore = pc88InsertDisk, .starts = pc88Starts,
 		.blanks = gameDisc ? 2 : 1, .blankAlone = gameDisc && discAlone, .others = CD_IMAGES,
 	};
@@ -2039,7 +2039,7 @@ static bool openSamDisks(const struct retro_game_info* game) {
 	return isSam;
 }
 
-// The X1 and the PC-88 share .d88 images
+// The X1 and the PC-88 share .d88 images, and .mfm
 static bool openD88(const struct retro_game_info* game) {
 	static const struct OptionChoice computers[] = { { "x1", COMPUTER_X1 }, { "pc88", COMPUTER_PC88 } };
 	int computer = optionChoice(environ_cb, "arq_z80_computer", computers, 2, COMPUTER_UNKNOWN);
@@ -2090,7 +2090,7 @@ static bool openDisks(const struct retro_game_info* game) {
 		return openSamDisks(game);
 	}
 	// (A .2d in a playlist has opened as sectors alone, 80 tracks of 4K, which no other machine here has)
-	if (diskIn && (arqDiskKind(diskIn) == ARQ_DISK_D88 || (arqDiskKind(diskIn) == ARQ_DISK_SECTORS && arqDiskHeads(diskIn) * arqDiskCylinders(diskIn) == 80))) {
+	if (diskIn && (arqDiskKind(diskIn) == ARQ_DISK_D88 || arqDiskKind(diskIn) == ARQ_DISK_MFM || (arqDiskKind(diskIn) == ARQ_DISK_SECTORS && arqDiskHeads(diskIn) * arqDiskCylinders(diskIn) == 80))) {
 		disksForget();
 		return openD88(game);
 	}
@@ -2484,7 +2484,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		} else if (arqHasExtension(name, "n80")) {
 			isPc88 = gameIsMemory = true;
 			best = PC88_N;
-		} else if (arqHasExtension(name, "d88") || arqHasExtension(name, "2d")) {
+		} else if (arqHasExtension(name, "d88") || arqHasExtension(name, "mfm") || arqHasExtension(name, "2d")) {
 			gameIsDisk = true;
 			best = openD88(game) ? X1_PLAIN : -1;
 		} else if (!optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc") &&

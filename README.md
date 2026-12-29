@@ -13,14 +13,14 @@ A game on several tapes, or both sides of one, is changed from the frontend's di
 
 ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN. The `.tzx` files of a zip play one after another, for a game whose characters are on a tape of their own, and so do the tapes in an `.m3u`. Quicksilva's character and sound boards are there for the games that use them. So is the 8K of RAM that many add-ons put at 2000, once a program shows its own characters from it.
 
-A Sharp X1's disks are `.d88` and `.2d` ones, started by its own ROM. It has two drives, and many games want a disk in each: the second has the game's second disk by itself, and Second Disk Drive in the options puts another there. A few disks
+A Sharp X1's disks are `.d88`, `.mfm` and `.2d` ones, started by its own ROM. It has two drives, and many games want a disk in each: the second has the game's second disk by itself, and Second Disk Drive in the options puts another there. A few disks
 only hold programs for Sharp's BASIC, and stop at the ROM's menu with "File mode error". With the X1 turbo's files in the system folder they run on a turbo, as games for it need, and plain X1 games too; Sharp X1 Model in the options chooses. The turbo Z there has 4,096 colours and 64 KB more memory, for the few programs made for it. The turbo also reads and writes high-density `.d88` disks, with a blank one
 to save on beside them, and has
 Sharp's mouse: yours moves it, or the right stick, with R2 and L2 as its left and right buttons once a program uses it.
 
 Its tapes are Sharp's `.tap` ones and `.wav` recordings. The ROM starts those in machine code. One in BASIC needs Sharp's BASIC in the system folder, or dB-BASIC if it was made for that, and is given LOAD and RUN by itself.
 
-NEC PC-88 disks are `.d88` ones too. Which of the two computers one is for goes by its folder's name (one with PC88 or PC-88 in it, or X1), then by how the disk starts, and Computer in the options settles it by hand. It has two drives like the X1, with an option of
+NEC PC-88 disks are `.d88` and `.mfm` ones too. Which of the two computers one is for goes by its folder's name (one with PC88 or PC-88 in it, or X1), then by how the disk starts, and Computer in the options settles it by hand. It has two drives like the X1, with an option of
 their own, and a blank disk to save on. When several disks of a game can start, one called the system or program disk goes before one called the data or user disk. The computer has a switch for the kind of BASIC: V2 for games of 1985 and after, V1 for older ones. Auto, in PC-88 Mode in the options, starts in V2 and again in V1 when a game sets its colours the old way, or shows nothing at all for about ten seconds. An older game that
 still stops or has odd colours may need V1S picked by hand, and one that says it wants V2 needs V2.
 

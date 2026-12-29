@@ -606,8 +606,9 @@ void pc88RunFrame(void) {
 	M.videoClock -= over < M.videoClock ? over : M.videoClock;
 	M.frames++;
 	// (Some set the old colours first, and their own soon after.) One that has set none, with nothing to see and nothing asked of the
-	// disks (whose motors it may have left on) all the while, is given twice as long
-	bool const reads = upd765Status(&M.sub.disk) != 0x80;
+	// disks all the while, is given twice as long. (A disk's motor may be left on by one that's lost in BASIC's ROM. One that has RAM in
+	// its place may be taking its time)
+	bool const reads = upd765Status(&M.sub.disk) != 0x80 || (M.sub.motor && (M.control & CONTROL_RAM));
 	bool const old = M.digital == 0xFF && !M.analogue, none = !M.digital && !M.analogue && !reads;
 	unsigned const next = M.digitalFor + (old || (none && M.frames & 1));
 	M.digitalFor = (uint8_t) (!old && (!none || (next % 16 == 15 && !pc88VideoIsBlank())) ? 0 : next < 0xFF ? next : 0xFF);

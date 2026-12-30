@@ -181,6 +181,16 @@ static void draw(const struct Mc6845* c) {
 	}
 }
 
+// A line or a frame over before the picture's edge: the beam doesn't get to the rest, which is black
+static void cutShort(bool frame) {
+	int const x = (int) M.beamX - LEFT + (M.crtc.type >= MC6845_AMS40489), y = (int) M.beamY - TOP;
+	if (y < 0 || y >= CPC_HEIGHT || cpc.skipVideo) {
+		return;
+	}
+	int const from = y * CPC_WIDTH + (x < 0 ? 0 : x > COLUMNS ? COLUMNS : x) * 16, to = frame ? CPC_WIDTH * CPC_HEIGHT : (y + 1) * CPC_WIDTH;
+	memset(&cpc.picture[from], 0, (size_t) (to - from) * sizeof(*cpc.picture));
+}
+
 // A horizontal sync's end, which the gate array counts
 static void lineCounted(void) {
 	M.lines++;
@@ -216,6 +226,7 @@ static void videoTo(uint32_t clock) {
 		if (c->vsync && !vsync) {
 			M.afterSync = 2;
 			if (M.beamY >= FRAME_LEAST) {
+				cutShort(true);
 				frameOver = true;
 				M.beamY = 0;
 			}
@@ -224,6 +235,7 @@ static void videoTo(uint32_t clock) {
 			M.mode = M.control & 3;
 		}
 		if ((c->hsync && !hsync && M.beamX >= LINE_LEAST) || M.beamX >= LINE_MOST) {
+			cutShort(false);
 			M.beamX = 0;
 			M.beamY++;
 			if (M.beamY >= FRAME_MOST) {

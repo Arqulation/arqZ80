@@ -27,6 +27,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [x] CPC games from disk, started by themselves
 - [x] Which machine a .dsk is for: its folder's name, then its boot sector and its files' headers, or the player's choice
 - [x] The 6845's type 0: how it ends its lines, rows and frames, as SHAKER's tests on real ones have it (C's R and E's 6, all of their cases)
+- [x] Its type 1: the lines added to a frame, and their start addresses, by the same tests (C's E and E's 1 and 2, all of their cases)
 - [ ] The 6845's other types, and what else SHAKER tests: they follow what is documented, not checked against its results yet
 - [x] A protection that reads a sector's gap with interrupts on: it passes from nine places in ten in the disk's turn, the
       one a disk starts from included

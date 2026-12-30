@@ -275,9 +275,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"either way, for a game that has one.",
 		NULL, "input", SWITCH, "enabled" },
 	{ "arq_z80_osk", "On-Screen Keyboard", NULL,
-		"Select opens a keyboard over the picture. The D-pad moves, B presses a key, Y holds it down (for the shifts), "
-		"and L and R turn to the tape's buttons.",
+		"Select opens a keyboard over the picture. Each stick moves over half of it and L2 and R2 type, or the D-pad and A. "
+		"Y holds a key down, X deletes, Start enters, and L and R change pages. On a touch screen, touch the keys.",
 		NULL, "input", SWITCH, "enabled" },
+	{ "arq_z80_osk_thumbs", "Two-Thumb Typing", NULL,
+		"How two thumbs type on the on-screen keyboard. Buttons, for a controller without sticks: the D-pad moves over the "
+		"left half and A, B, X and Y over the right, and L and R type.",
+		NULL, "input", { { "sticks", "Sticks" }, { "buttons", "Buttons" }, { NULL, NULL } }, "sticks" },
 	KEY_OPTION("a", "A", "Space"), KEY_OPTION("x", "X", "0"), KEY_OPTION("y", "Y", "S"), KEY_OPTION("start", "Start", "Enter"),
 	KEY_OPTION("l", "L", "1"), KEY_OPTION("r", "R", "2"), KEY_OPTION("l2", "L2", "3"), KEY_OPTION("r2", "R2", "4"),
 	KEY_OPTION("l3", "L3", "5"), KEY_OPTION("r3", "R3", "P"),
@@ -530,6 +534,7 @@ static void readOptions(void) {
 	pc88.socket = (uint8_t) optionChoice(environ_cb, "arq_z80_pc88_socket", sockets, 3, PC88_SOCKET_AUTO);
 	pc88Stick = optionChoice(environ_cb, "arq_z80_pc88_stick", pc88Sticks, 3, JOYSTICK_KEMPSTON);
 	oskWanted = !optionIs(environ_cb, "arq_z80_osk", "disabled");
+	oskPadThumbs(optionIs(environ_cb, "arq_z80_osk_thumbs", "buttons"));
 	stickIsDpad = !optionIs(environ_cb, "arq_z80_left_stick_dpad", "disabled");
 	static const char* const channels[4] = { "a", "b", "c", "beeper" };
 	spec.muted = cpc.muted = zx81.muted = x1.muted = pc88.muted = sam.muted = 0;
@@ -655,20 +660,23 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
 
 // --- Input ---
 
-// The rubber keyboard's four rows of ten; its key's legends in BASIC aren't on it
-enum { TARGET_KEY, TARGET_TAPE };
+// The rubber keyboard's four rows of ten; its keywords in BASIC aren't on it, but for Symbol Shift's
+enum { TARGET_KEY, TARGET_TAPE, TARGET_DELETE };
 enum { TAPE_PLAY, TAPE_STOP, TAPE_REWIND };
 #define K(label, row, x, width, key) { label, row, x, width, TARGET_KEY, key }
+// Sinclair's deleted with two keys: here one key presses both
+#define DELETE_KEY(x, width, shift, key) { "DEL", 0, x, width, TARGET_DELETE, (shift) << 8 | (key) }
 static const struct OskKey keyboardKeys[] = {
-	K("1", 0, 0, 2, SPEC_1), K("2", 0, 2, 2, SPEC_2), K("3", 0, 4, 2, SPEC_3), K("4", 0, 6, 2, SPEC_4), K("5", 0, 8, 2, SPEC_5),
-	K("6", 0, 10, 2, SPEC_6), K("7", 0, 12, 2, SPEC_7), K("8", 0, 14, 2, SPEC_8), K("9", 0, 16, 2, SPEC_9), K("0", 0, 18, 2, SPEC_0),
-	K("Q", 1, 1, 2, SPEC_Q), K("W", 1, 3, 2, SPEC_W), K("E", 1, 5, 2, SPEC_E), K("R", 1, 7, 2, SPEC_R), K("T", 1, 9, 2, SPEC_T),
-	K("Y", 1, 11, 2, SPEC_Y), K("U", 1, 13, 2, SPEC_U), K("I", 1, 15, 2, SPEC_I), K("O", 1, 17, 2, SPEC_O), K("P", 1, 19, 2, SPEC_P),
-	K("A", 2, 1, 2, SPEC_A), K("S", 2, 3, 2, SPEC_S), K("D", 2, 5, 2, SPEC_D), K("F", 2, 7, 2, SPEC_F), K("G", 2, 9, 2, SPEC_G),
-	K("H", 2, 11, 2, SPEC_H), K("J", 2, 13, 2, SPEC_J), K("K", 2, 15, 2, SPEC_K), K("L", 2, 17, 2, SPEC_L), K("ENTER", 2, 19, 3, SPEC_ENTER),
-	K("CAPS", 3, 0, 3, SPEC_CAPS), K("Z", 3, 3, 2, SPEC_Z), K("X", 3, 5, 2, SPEC_X), K("C", 3, 7, 2, SPEC_C), K("V", 3, 9, 2, SPEC_V),
-	K("B", 3, 11, 2, SPEC_B), K("N", 3, 13, 2, SPEC_N), K("M", 3, 15, 2, SPEC_M), K("SYM", 3, 17, 2, SPEC_SYMBOL),
-	K("SPACE", 3, 19, 3, SPEC_SPACE),
+	K("1\nEDIT\n!", 0, 0, 2, SPEC_1), K("2\nCAPS\n@", 0, 2, 2, SPEC_2), K("3\nTRUE\n#", 0, 4, 2, SPEC_3), K("4\nINV\n$", 0, 6, 2, SPEC_4), K("5\n{\n%", 0, 8, 2, SPEC_5),
+	K("6\n~\n&", 0, 10, 2, SPEC_6), K("7\n^\n'", 0, 12, 2, SPEC_7), K("8\n}\n(", 0, 14, 2, SPEC_8), K("9\nGRAPH\n)", 0, 16, 2, SPEC_9), K("0\nDEL\n_", 0, 18, 2, SPEC_0),
+	DELETE_KEY(20, 2, SPEC_CAPS, SPEC_0),
+	K("Q\n\n<=", 1, 1, 2, SPEC_Q), K("W\n\n<>", 1, 3, 2, SPEC_W), K("E\n\n>=", 1, 5, 2, SPEC_E), K("R\n\n<", 1, 7, 2, SPEC_R), K("T\n\n>", 1, 9, 2, SPEC_T),
+	K("Y\n\nAND", 1, 11, 2, SPEC_Y), K("U\n\nOR", 1, 13, 2, SPEC_U), K("I\n\nAT", 1, 15, 2, SPEC_I), K("O\n\n;", 1, 17, 2, SPEC_O), K("P\n\n\"", 1, 19, 2, SPEC_P),
+	K("A\n\nSTOP", 2, 1, 2, SPEC_A), K("S\n\nNOT", 2, 3, 2, SPEC_S), K("D\n\nSTEP", 2, 5, 2, SPEC_D), K("F\n\nTO", 2, 7, 2, SPEC_F), K("G\n\nTHEN", 2, 9, 2, SPEC_G),
+	K("H\n\n^", 2, 11, 2, SPEC_H), K("J\n\n-", 2, 13, 2, SPEC_J), K("K\n\n+", 2, 15, 2, SPEC_K), K("L\n\n=", 2, 17, 2, SPEC_L), K("ENTER", 2, 19, 3, SPEC_ENTER),
+	K("CAPS\n\1", 3, 0, 3, SPEC_CAPS), K("Z\n\n:", 3, 3, 2, SPEC_Z), K("X\n\nPOUND", 3, 5, 2, SPEC_X), K("C\n\n?", 3, 7, 2, SPEC_C), K("V\n\n/", 3, 9, 2, SPEC_V),
+	K("B\n\n*", 3, 11, 2, SPEC_B), K("N\n\n,", 3, 13, 2, SPEC_N), K("M\n\n.", 3, 15, 2, SPEC_M), K("SYM\n\2", 3, 17, 2, SPEC_SYMBOL),
+	K("SPACE\nBREAK", 3, 19, 3, SPEC_SPACE),
 };
 static const struct OskKey tapeKeys[] = {
 	{ "PLAY", 0, 0, 4, TARGET_TAPE, TAPE_PLAY }, { "STOP", 0, 4, 4, TARGET_TAPE, TAPE_STOP },
@@ -676,57 +684,87 @@ static const struct OskKey tapeKeys[] = {
 };
 // The CPC's keyboard, its number pad and cursor keys on a page of their own
 static const struct OskKey cpcKeys[] = {
-	K("ESC", 0, 0, 2, CPC_ESC), K("1", 0, 2, 2, CPC_1), K("2", 0, 4, 2, CPC_2), K("3", 0, 6, 2, CPC_3), K("4", 0, 8, 2, CPC_4),
-	K("5", 0, 10, 2, CPC_5), K("6", 0, 12, 2, CPC_6), K("7", 0, 14, 2, CPC_7), K("8", 0, 16, 2, CPC_8), K("9", 0, 18, 2, CPC_9),
-	K("0", 0, 20, 2, CPC_0), K("-", 0, 22, 2, CPC_MINUS), K("DEL", 0, 24, 3, CPC_DEL),
+	K("ESC", 0, 0, 2, CPC_ESC), K("1\n!", 0, 2, 2, CPC_1), K("2\n\"", 0, 4, 2, CPC_2), K("3\n#", 0, 6, 2, CPC_3), K("4\n$", 0, 8, 2, CPC_4),
+	K("5\n%", 0, 10, 2, CPC_5), K("6\n&", 0, 12, 2, CPC_6), K("7\n'", 0, 14, 2, CPC_7), K("8\n(", 0, 16, 2, CPC_8), K("9\n)", 0, 18, 2, CPC_9),
+	K("0\n_", 0, 20, 2, CPC_0), K("-\n=", 0, 22, 2, CPC_MINUS), K("DEL", 0, 24, 3, CPC_DEL),
 	K("TAB", 1, 0, 3, CPC_TAB), K("Q", 1, 3, 2, CPC_Q), K("W", 1, 5, 2, CPC_W), K("E", 1, 7, 2, CPC_E), K("R", 1, 9, 2, CPC_R),
 	K("T", 1, 11, 2, CPC_T), K("Y", 1, 13, 2, CPC_Y), K("U", 1, 15, 2, CPC_U), K("I", 1, 17, 2, CPC_I), K("O", 1, 19, 2, CPC_O),
-	K("P", 1, 21, 2, CPC_P), K("@", 1, 23, 2, CPC_AT), K("[", 1, 25, 2, CPC_OPEN),
+	K("P", 1, 21, 2, CPC_P), K("@\n|", 1, 23, 2, CPC_AT), K("[\n\5", 1, 25, 2, CPC_OPEN),
 	K("CAPS", 2, 0, 3, CPC_CAPS), K("A", 2, 3, 2, CPC_A), K("S", 2, 5, 2, CPC_S), K("D", 2, 7, 2, CPC_D), K("F", 2, 9, 2, CPC_F),
 	K("G", 2, 11, 2, CPC_G), K("H", 2, 13, 2, CPC_H), K("J", 2, 15, 2, CPC_J), K("K", 2, 17, 2, CPC_K), K("L", 2, 19, 2, CPC_L),
-	K(":", 2, 21, 2, CPC_COLON), K(";", 2, 23, 2, CPC_SEMICOLON), K("]", 2, 25, 2, CPC_CLOSE),
-	K("SHIFT", 3, 0, 4, CPC_SHIFT), K("Z", 3, 4, 2, CPC_Z), K("X", 3, 6, 2, CPC_X), K("C", 3, 8, 2, CPC_C), K("V", 3, 10, 2, CPC_V),
-	K("B", 3, 12, 2, CPC_B), K("N", 3, 14, 2, CPC_N), K("M", 3, 16, 2, CPC_M), K(",", 3, 18, 2, CPC_COMMA), K(".", 3, 20, 2, CPC_DOT),
-	K("/", 3, 22, 2, CPC_SLASH), K("\\", 3, 24, 2, CPC_BACKSLASH),
+	K(":\n*", 2, 21, 2, CPC_COLON), K(";\n+", 2, 23, 2, CPC_SEMICOLON), K("]\n\6", 2, 25, 2, CPC_CLOSE),
+	K("SHIFT\n\1", 3, 0, 4, CPC_SHIFT), K("Z", 3, 4, 2, CPC_Z), K("X", 3, 6, 2, CPC_X), K("C", 3, 8, 2, CPC_C), K("V", 3, 10, 2, CPC_V),
+	K("B", 3, 12, 2, CPC_B), K("N", 3, 14, 2, CPC_N), K("M", 3, 16, 2, CPC_M), K(",\n<", 3, 18, 2, CPC_COMMA), K(".\n>", 3, 20, 2, CPC_DOT),
+	K("/\n?", 3, 22, 2, CPC_SLASH), K("\\\n`", 3, 24, 2, CPC_BACKSLASH),
 	K("CTRL", 4, 0, 4, CPC_CONTROL), K("COPY", 4, 4, 4, CPC_COPY), K("SPACE", 4, 8, 10, CPC_SPACE), K("RETURN", 4, 18, 6, CPC_RETURN),
 };
 static const struct OskKey cpcPadKeys[] = {
 	K("F7", 0, 0, 2, CPC_F7), K("F8", 0, 2, 2, CPC_F8), K("F9", 0, 4, 2, CPC_F9), K("^", 0, 10, 2, CPC_UP), K("CLR", 0, 16, 3, CPC_CLR),
 	K("F4", 1, 0, 2, CPC_F4), K("F5", 1, 2, 2, CPC_F5), K("F6", 1, 4, 2, CPC_F6), K("{", 1, 8, 2, CPC_LEFT), K("}", 1, 12, 2, CPC_RIGHT),
 	K("F1", 2, 0, 2, CPC_F1), K("F2", 2, 2, 2, CPC_F2), K("F3", 2, 4, 2, CPC_F3), K("~", 2, 10, 2, CPC_DOWN),
-	K("F0", 3, 0, 2, CPC_F0), K("F.", 3, 2, 2, CPC_FDOT), K("ENTER", 3, 4, 4, CPC_SMALL_ENTER), K("POUND", 3, 10, 5, CPC_CARET),
+	K("F0", 3, 0, 2, CPC_F0), K("F.", 3, 2, 2, CPC_FDOT), K("ENTER", 3, 4, 4, CPC_SMALL_ENTER), K("\3 POUND", 3, 10, 5, CPC_CARET),
 };
 // The CPC works its recorder itself, and the ZX81's loads at once: only winding back is left to the player
 static const struct OskKey cpcTapeKeys[] = { { "REWIND", 0, 0, 4, TARGET_TAPE, TAPE_REWIND } };
-static const struct OskPage cpcTapePage = { "TAPE", cpcTapeKeys, 1 };
-static const struct OskPage cpcPage = { "KEYBOARD", cpcKeys, sizeof(cpcKeys) / sizeof(*cpcKeys) };
-static const struct OskPage cpcPadPage = { "NUMBERS", cpcPadKeys, sizeof(cpcPadKeys) / sizeof(*cpcPadKeys) };
-static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
-static const struct OskPage tapePage = { "TAPE", tapeKeys, sizeof(tapeKeys) / sizeof(*tapeKeys) };
+static const struct OskPage cpcTapePage = { "TAPE", cpcTapeKeys, 1, NULL, NULL };
+static const struct OskPage cpcPage = { "KEYBOARD", cpcKeys, sizeof(cpcKeys) / sizeof(*cpcKeys), "DEL", "RETURN" };
+static const struct OskPage cpcPadPage = { "NUMBERS", cpcPadKeys, sizeof(cpcPadKeys) / sizeof(*cpcPadKeys), "CLR", "ENTER" };
+static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys), "DEL", "ENTER" };
+static const struct OskPage tapePage = { "TAPE", tapeKeys, sizeof(tapeKeys) / sizeof(*tapeKeys), NULL, NULL };
 
 static const struct OskKey zx81Keys[] = {
-	K("1", 0, 0, 2, ZX81_1), K("2", 0, 2, 2, ZX81_2), K("3", 0, 4, 2, ZX81_3), K("4", 0, 6, 2, ZX81_4), K("5", 0, 8, 2, ZX81_5), K("6", 0, 10, 2, ZX81_6), K("7", 0, 12, 2, ZX81_7), K("8", 0, 14, 2, ZX81_8), K("9", 0, 16, 2, ZX81_9), K("0", 0, 18, 2, ZX81_0),
-	K("Q", 1, 1, 2, ZX81_Q), K("W", 1, 3, 2, ZX81_W), K("E", 1, 5, 2, ZX81_E), K("R", 1, 7, 2, ZX81_R), K("T", 1, 9, 2, ZX81_T), K("Y", 1, 11, 2, ZX81_Y), K("U", 1, 13, 2, ZX81_U), K("I", 1, 15, 2, ZX81_I), K("O", 1, 17, 2, ZX81_O), K("P", 1, 19, 2, ZX81_P),
-	K("A", 2, 1, 2, ZX81_A), K("S", 2, 3, 2, ZX81_S), K("D", 2, 5, 2, ZX81_D), K("F", 2, 7, 2, ZX81_F), K("G", 2, 9, 2, ZX81_G), K("H", 2, 11, 2, ZX81_H), K("J", 2, 13, 2, ZX81_J), K("K", 2, 15, 2, ZX81_K), K("L", 2, 17, 2, ZX81_L),
-	K("NEWLINE", 2, 19, 4, ZX81_NEWLINE), K("SHIFT", 3, 0, 3, ZX81_SHIFT),
-	K("Z", 3, 3, 2, ZX81_Z), K("X", 3, 5, 2, ZX81_X), K("C", 3, 7, 2, ZX81_C), K("V", 3, 9, 2, ZX81_V), K("B", 3, 11, 2, ZX81_B), K("N", 3, 13, 2, ZX81_N), K("M", 3, 15, 2, ZX81_M), K(".", 3, 17, 2, ZX81_DOT),
-	K("SPACE", 3, 19, 4, ZX81_SPACE),
+	K("1\nEDIT", 0, 0, 2, ZX81_1), K("2\nAND", 0, 2, 2, ZX81_2), K("3\nTHEN", 0, 4, 2, ZX81_3), K("4\nTO", 0, 6, 2, ZX81_4), K("5\n{", 0, 8, 2, ZX81_5), K("6\n~", 0, 10, 2, ZX81_6), K("7\n^", 0, 12, 2, ZX81_7), K("8\n}", 0, 14, 2, ZX81_8), K("9\nGRAPH", 0, 16, 2, ZX81_9), K("0\nDEL", 0, 18, 2, ZX81_0), DELETE_KEY(20, 3, ZX81_SHIFT, ZX81_0),
+	K("Q\n\"\"", 1, 1, 2, ZX81_Q), K("W\nOR", 1, 3, 2, ZX81_W), K("E\nSTEP", 1, 5, 2, ZX81_E), K("R\n<=", 1, 7, 2, ZX81_R), K("T\n<>", 1, 9, 2, ZX81_T), K("Y\n>=", 1, 11, 2, ZX81_Y), K("U\n$", 1, 13, 2, ZX81_U), K("I\n(", 1, 15, 2, ZX81_I), K("O\n)", 1, 17, 2, ZX81_O), K("P\n\"", 1, 19, 2, ZX81_P),
+	K("A\nSTOP", 2, 1, 2, ZX81_A), K("S\nLPRINT", 2, 3, 2, ZX81_S), K("D\nSLOW", 2, 5, 2, ZX81_D), K("F\nFAST", 2, 7, 2, ZX81_F), K("G\nLLIST", 2, 9, 2, ZX81_G), K("H\n**", 2, 11, 2, ZX81_H), K("J\n-", 2, 13, 2, ZX81_J), K("K\n+", 2, 15, 2, ZX81_K), K("L\n=", 2, 17, 2, ZX81_L),
+	K("NEWLINE\nFUNCTION", 2, 19, 4, ZX81_NEWLINE), K("SHIFT\n\1", 3, 0, 3, ZX81_SHIFT),
+	K("Z\n:", 3, 3, 2, ZX81_Z), K("X\n;", 3, 5, 2, ZX81_X), K("C\n?", 3, 7, 2, ZX81_C), K("V\n/", 3, 9, 2, ZX81_V), K("B\n*", 3, 11, 2, ZX81_B), K("N\n<", 3, 13, 2, ZX81_N), K("M\n>", 3, 15, 2, ZX81_M), K(".\n,", 3, 17, 2, ZX81_DOT),
+	K("SPACE\nPOUND", 3, 19, 4, ZX81_SPACE),
 };
-static const struct OskPage zx81Page = { "KEYBOARD", zx81Keys, sizeof(zx81Keys) / sizeof(*zx81Keys) };
+static const struct OskPage zx81Page = { "KEYBOARD", zx81Keys, sizeof(zx81Keys) / sizeof(*zx81Keys), "DEL", "NEWLINE" };
+
+// The ZX80's: the same keys, whose signs with SHIFT are partly others
+static struct OskKey zx80Keys[sizeof(zx81Keys) / sizeof(*zx81Keys)];
+static const struct OskPage zx80Page = { "KEYBOARD", zx80Keys, sizeof(zx80Keys) / sizeof(*zx80Keys), "DEL", "NEWLINE" };
+static const char* zx80Label(const struct OskKey* k) {
+	switch (k->target == TARGET_KEY ? (int) k->code : -1) {
+	case ZX81_1: return "1\nNOT";
+	case ZX81_2: return "2\nAND";
+	case ZX81_3: return "3\nTHEN";
+	case ZX81_4: return "4\nTO";
+	case ZX81_9: return "9\nHOME";
+	case ZX81_P: return "P\n*";
+	case ZX81_O: return "O\n)";
+	case ZX81_I: return "I\n(";
+	case ZX81_U: return "U\n$";
+	case ZX81_Y: return "Y\n\"";
+	case ZX81_NEWLINE: return "NEWLINE\nEDIT";
+	case ZX81_B: return "B\nOR";
+	case ZX81_Q: return "Q"; case ZX81_W: return "W"; case ZX81_E: return "E"; case ZX81_R: return "R"; case ZX81_T: return "T";
+	case ZX81_A: return "A"; case ZX81_S: return "S"; case ZX81_D: return "D"; case ZX81_F: return "F"; case ZX81_G: return "G";
+	default: return k->label;
+	}
+}
+static const struct OskPage* zx80PageMade(void) {
+	for (unsigned i = 0; i < zx80Page.count; i++) {
+		zx80Keys[i] = zx81Keys[i];
+		zx80Keys[i].label = zx80Label(&zx81Keys[i]);
+	}
+	return &zx80Page;
+}
 
 // The X1's keyboard, and its number pad, function and cursor keys
 static const struct OskKey x1Keys[] = {
-	K("ESC", 0, 0, 2, X1_ESC), K("1", 0, 2, 2, '1'), K("2", 0, 4, 2, '2'), K("3", 0, 6, 2, '3'), K("4", 0, 8, 2, '4'),
-	K("5", 0, 10, 2, '5'), K("6", 0, 12, 2, '6'), K("7", 0, 14, 2, '7'), K("8", 0, 16, 2, '8'), K("9", 0, 18, 2, '9'),
-	K("0", 0, 20, 2, '0'), K("-", 0, 22, 2, '-'), K("^", 0, 24, 2, '^'), K("DEL", 0, 26, 3, X1_DEL), K("TAB", 1, 0, 3, X1_TAB),
+	K("ESC", 0, 0, 2, X1_ESC), K("1\n!", 0, 2, 2, '1'), K("2\n\"", 0, 4, 2, '2'), K("3\n#", 0, 6, 2, '3'), K("4\n$", 0, 8, 2, '4'),
+	K("5\n%", 0, 10, 2, '5'), K("6\n&", 0, 12, 2, '6'), K("7\n'", 0, 14, 2, '7'), K("8\n(", 0, 16, 2, '8'), K("9\n)", 0, 18, 2, '9'),
+	K("0", 0, 20, 2, '0'), K("-\n=", 0, 22, 2, '-'), K("\3\n\4", 0, 24, 2, '^'), K("DEL\nINS", 0, 26, 3, X1_DEL), K("TAB", 1, 0, 3, X1_TAB),
 	K("Q", 1, 3, 2, 'Q'), K("W", 1, 5, 2, 'W'), K("E", 1, 7, 2, 'E'), K("R", 1, 9, 2, 'R'), K("T", 1, 11, 2, 'T'),
 	K("Y", 1, 13, 2, 'Y'), K("U", 1, 15, 2, 'U'), K("I", 1, 17, 2, 'I'), K("O", 1, 19, 2, 'O'), K("P", 1, 21, 2, 'P'),
-	K("@", 1, 23, 2, '@'), K("[", 1, 25, 2, '['), K("CTRL", 2, 0, 4, X1_HOLDS | X1_CONTROL), K("A", 2, 4, 2, 'A'), K("S", 2, 6, 2, 'S'),
+	K("@\n`", 1, 23, 2, '@'), K("[\n\5", 1, 25, 2, '['), K("CTRL", 2, 0, 4, X1_HOLDS | X1_CONTROL), K("A", 2, 4, 2, 'A'), K("S", 2, 6, 2, 'S'),
 	K("D", 2, 8, 2, 'D'), K("F", 2, 10, 2, 'F'), K("G", 2, 12, 2, 'G'), K("H", 2, 14, 2, 'H'), K("J", 2, 16, 2, 'J'),
-	K("K", 2, 18, 2, 'K'), K("L", 2, 20, 2, 'L'), K(";", 2, 22, 2, ';'), K(":", 2, 24, 2, ':'), K("]", 2, 26, 2, ']'),
-	K("SHIFT", 3, 0, 5, X1_HOLDS | X1_SHIFT), K("Z", 3, 5, 2, 'Z'), K("X", 3, 7, 2, 'X'), K("C", 3, 9, 2, 'C'), K("V", 3, 11, 2, 'V'),
-	K("B", 3, 13, 2, 'B'), K("N", 3, 15, 2, 'N'), K("M", 3, 17, 2, 'M'), K(",", 3, 19, 2, ','), K(".", 3, 21, 2, '.'),
-	K("/", 3, 23, 2, '/'), K("_", 3, 25, 2, '_'), K("GRAPH", 4, 0, 4, X1_HOLDS | X1_GRAPH), K("KANA", 4, 4, 3, X1_HOLDS | X1_KANA), K("SPACE", 4, 7, 9, X1_SPACE),
+	K("K", 2, 18, 2, 'K'), K("L", 2, 20, 2, 'L'), K(";\n+", 2, 22, 2, ';'), K(":\n*", 2, 24, 2, ':'), K("]\n\6", 2, 26, 2, ']'),
+	K("SHIFT\n\1", 3, 0, 5, X1_HOLDS | X1_SHIFT), K("Z", 3, 5, 2, 'Z'), K("X", 3, 7, 2, 'X'), K("C", 3, 9, 2, 'C'), K("V", 3, 11, 2, 'V'),
+	K("B", 3, 13, 2, 'B'), K("N", 3, 15, 2, 'N'), K("M", 3, 17, 2, 'M'), K(",\n<", 3, 19, 2, ','), K(".\n>", 3, 21, 2, '.'),
+	K("/\n?", 3, 23, 2, '/'), K("_", 3, 25, 2, '_'), K("GRAPH", 4, 0, 4, X1_HOLDS | X1_GRAPH), K("KANA", 4, 4, 3, X1_HOLDS | X1_KANA), K("SPACE", 4, 7, 9, X1_SPACE),
 	K("CAPS", 4, 16, 4, X1_HOLDS | X1_CAPS), K("RETURN", 4, 20, 6, X1_RETURN),
 };
 static const struct OskKey x1PadKeys[] = {
@@ -737,22 +775,22 @@ static const struct OskKey x1PadKeys[] = {
 	K("{", 2, 12, 2, X1_LEFT), K("~", 2, 14, 2, X1_DOWN), K("}", 2, 16, 2, X1_RIGHT), K("0", 3, 0, 4, X1_PAD0), K(".", 3, 4, 2, X1_PAD_DOT),
 	K("ENTER", 3, 6, 4, X1_PAD_RETURN), K("HOME", 3, 12, 3, X1_HOME), K("BREAK", 3, 15, 4, X1_BREAK),
 };
-static const struct OskPage x1Page = { "KEYBOARD", x1Keys, sizeof(x1Keys) / sizeof(*x1Keys) };
-static const struct OskPage x1PadPage = { "NUMBERS", x1PadKeys, sizeof(x1PadKeys) / sizeof(*x1PadKeys) };
+static const struct OskPage x1Page = { "KEYBOARD", x1Keys, sizeof(x1Keys) / sizeof(*x1Keys), "DEL", "RETURN" };
+static const struct OskPage x1PadPage = { "NUMBERS", x1PadKeys, sizeof(x1PadKeys) / sizeof(*x1PadKeys), NULL, "ENTER" };
 
 // The PC-88's keyboard, laid out as the X1's here
 static const struct OskKey pc88Keys[] = {
-	K("ESC", 0, 0, 2, PC88_ESC), K("1", 0, 2, 2, PC88_0 + 1), K("2", 0, 4, 2, PC88_0 + 2), K("3", 0, 6, 2, PC88_0 + 3), K("4", 0, 8, 2, PC88_0 + 4),
-	K("5", 0, 10, 2, PC88_0 + 5), K("6", 0, 12, 2, PC88_0 + 6), K("7", 0, 14, 2, PC88_0 + 7), K("8", 0, 16, 2, PC88_0 + 8), K("9", 0, 18, 2, PC88_0 + 9),
-	K("0", 0, 20, 2, PC88_0 + 0), K("-", 0, 22, 2, PC88_MINUS), K("^", 0, 24, 2, PC88_CARET), K("DEL", 0, 26, 3, PC88_DEL), K("TAB", 1, 0, 3, PC88_TAB),
+	K("ESC", 0, 0, 2, PC88_ESC), K("1\n!", 0, 2, 2, PC88_0 + 1), K("2\n\"", 0, 4, 2, PC88_0 + 2), K("3\n#", 0, 6, 2, PC88_0 + 3), K("4\n$", 0, 8, 2, PC88_0 + 4),
+	K("5\n%", 0, 10, 2, PC88_0 + 5), K("6\n&", 0, 12, 2, PC88_0 + 6), K("7\n'", 0, 14, 2, PC88_0 + 7), K("8\n(", 0, 16, 2, PC88_0 + 8), K("9\n)", 0, 18, 2, PC88_0 + 9),
+	K("0", 0, 20, 2, PC88_0 + 0), K("-\n=", 0, 22, 2, PC88_MINUS), K("\3\n\4", 0, 24, 2, PC88_CARET), K("DEL\nINS", 0, 26, 3, PC88_DEL), K("TAB", 1, 0, 3, PC88_TAB),
 	K("Q", 1, 3, 2, PC88_A + 16), K("W", 1, 5, 2, PC88_A + 22), K("E", 1, 7, 2, PC88_A + 4), K("R", 1, 9, 2, PC88_A + 17), K("T", 1, 11, 2, PC88_A + 19),
 	K("Y", 1, 13, 2, PC88_A + 24), K("U", 1, 15, 2, PC88_A + 20), K("I", 1, 17, 2, PC88_A + 8), K("O", 1, 19, 2, PC88_A + 14), K("P", 1, 21, 2, PC88_A + 15),
-	K("@", 1, 23, 2, PC88_AT_SIGN), K("[", 1, 25, 2, PC88_BRACKET), K("CTRL", 2, 0, 4, PC88_CONTROL), K("A", 2, 4, 2, PC88_A + 0), K("S", 2, 6, 2, PC88_A + 18),
+	K("@\n\4", 1, 23, 2, PC88_AT_SIGN), K("[\n\5", 1, 25, 2, PC88_BRACKET), K("CTRL", 2, 0, 4, PC88_CONTROL), K("A", 2, 4, 2, PC88_A + 0), K("S", 2, 6, 2, PC88_A + 18),
 	K("D", 2, 8, 2, PC88_A + 3), K("F", 2, 10, 2, PC88_A + 5), K("G", 2, 12, 2, PC88_A + 6), K("H", 2, 14, 2, PC88_A + 7), K("J", 2, 16, 2, PC88_A + 9),
-	K("K", 2, 18, 2, PC88_A + 10), K("L", 2, 20, 2, PC88_A + 11), K(";", 2, 22, 2, PC88_SEMICOLON), K(":", 2, 24, 2, PC88_COLON), K("]", 2, 26, 2, PC88_BRACKET_CLOSE),
-	K("SHIFT", 3, 0, 5, PC88_SHIFT), K("Z", 3, 5, 2, PC88_A + 25), K("X", 3, 7, 2, PC88_A + 23), K("C", 3, 9, 2, PC88_A + 2), K("V", 3, 11, 2, PC88_A + 21),
-	K("B", 3, 13, 2, PC88_A + 1), K("N", 3, 15, 2, PC88_A + 13), K("M", 3, 17, 2, PC88_A + 12), K(",", 3, 19, 2, PC88_COMMA), K(".", 3, 21, 2, PC88_DOT),
-	K("/", 3, 23, 2, PC88_SLASH), K("_", 3, 25, 2, PC88_UNDERLINE), K("GRAPH", 4, 0, 4, PC88_GRAPH), K("KANA", 4, 4, 3, PC88_KANA), K("SPACE", 4, 7, 9, PC88_SPACE),
+	K("K", 2, 18, 2, PC88_A + 10), K("L", 2, 20, 2, PC88_A + 11), K(";\n+", 2, 22, 2, PC88_SEMICOLON), K(":\n*", 2, 24, 2, PC88_COLON), K("]\n\6", 2, 26, 2, PC88_BRACKET_CLOSE),
+	K("SHIFT\n\1", 3, 0, 5, PC88_SHIFT), K("Z", 3, 5, 2, PC88_A + 25), K("X", 3, 7, 2, PC88_A + 23), K("C", 3, 9, 2, PC88_A + 2), K("V", 3, 11, 2, PC88_A + 21),
+	K("B", 3, 13, 2, PC88_A + 1), K("N", 3, 15, 2, PC88_A + 13), K("M", 3, 17, 2, PC88_A + 12), K(",\n<", 3, 19, 2, PC88_COMMA), K(".\n>", 3, 21, 2, PC88_DOT),
+	K("/\n?", 3, 23, 2, PC88_SLASH), K("_", 3, 25, 2, PC88_UNDERLINE), K("GRAPH", 4, 0, 4, PC88_GRAPH), K("KANA", 4, 4, 3, PC88_KANA), K("SPACE", 4, 7, 9, PC88_SPACE),
 	K("CAPS", 4, 16, 4, PC88_CAPS), K("RETURN", 4, 20, 6, PC88_RETURN),
 };
 static const struct OskKey pc88PadKeys[] = {
@@ -765,30 +803,30 @@ static const struct OskKey pc88PadKeys[] = {
 	K("HELP", 4, 12, 3, PC88_HELP), K("COPY", 4, 15, 4, PC88_COPY), K("ROLL^", 4, 0, 5, PC88_ROLL_UP), K("ROLL~", 4, 5, 5, PC88_ROLL_DOWN),
 	K("CONVERT", 5, 0, 5, PC88_XFER), K("DECIDE", 5, 5, 5, PC88_DECIDE), K("WIDE", 5, 12, 4, PC88_WIDE), K("PC", 5, 16, 3, PC88_PC),
 };
-static const struct OskPage pc88Page = { "KEYBOARD", pc88Keys, sizeof(pc88Keys) / sizeof(*pc88Keys) };
-static const struct OskPage pc88PadPage = { "NUMBERS", pc88PadKeys, sizeof(pc88PadKeys) / sizeof(*pc88PadKeys) };
+static const struct OskPage pc88Page = { "KEYBOARD", pc88Keys, sizeof(pc88Keys) / sizeof(*pc88Keys), "DEL", "RETURN" };
+static const struct OskPage pc88PadPage = { "NUMBERS", pc88PadKeys, sizeof(pc88PadKeys) / sizeof(*pc88PadKeys), NULL, "RETURN" };
 
 static const struct OskKey samOskKeys[] = {
-	K("ESC", 0, 0, 3, SAM_ESC), K("1", 0, 3, 2, SAM_1), K("2", 0, 5, 2, SAM_2), K("3", 0, 7, 2, SAM_3), K("4", 0, 9, 2, SAM_4), K("5", 0, 11, 2, SAM_5),
-	K("6", 0, 13, 2, SAM_6), K("7", 0, 15, 2, SAM_7), K("8", 0, 17, 2, SAM_8), K("9", 0, 19, 2, SAM_9), K("0", 0, 21, 2, SAM_0), K("-", 0, 23, 2, SAM_MINUS),
-	K("+", 0, 25, 2, SAM_PLUS), K("DEL", 0, 27, 3, SAM_DELETE), K("TAB", 1, 0, 4, SAM_TAB), K("Q", 1, 4, 2, SAM_Q), K("W", 1, 6, 2, SAM_W), K("E", 1, 8, 2, SAM_E),
-	K("R", 1, 10, 2, SAM_R), K("T", 1, 12, 2, SAM_T), K("Y", 1, 14, 2, SAM_Y), K("U", 1, 16, 2, SAM_U), K("I", 1, 18, 2, SAM_I), K("O", 1, 20, 2, SAM_O),
-	K("P", 1, 22, 2, SAM_P), K("=", 1, 24, 2, SAM_EQUALS), K("\"", 1, 26, 2, SAM_QUOTES), K("^", 1, 28, 2, SAM_UP), K("CAPS", 2, 0, 4, SAM_CAPS), K("A", 2, 4, 2, SAM_A),
-	K("S", 2, 6, 2, SAM_S), K("D", 2, 8, 2, SAM_D), K("F", 2, 10, 2, SAM_F), K("G", 2, 12, 2, SAM_G), K("H", 2, 14, 2, SAM_H), K("J", 2, 16, 2, SAM_J),
-	K("K", 2, 18, 2, SAM_K), K("L", 2, 20, 2, SAM_L), K(";", 2, 22, 2, SAM_SEMICOLON), K(":", 2, 24, 2, SAM_COLON), K("RETURN", 2, 26, 6, SAM_RETURN), K("SHIFT", 3, 0, 5, SAM_SHIFT),
-	K("Z", 3, 5, 2, SAM_Z), K("X", 3, 7, 2, SAM_X), K("C", 3, 9, 2, SAM_C), K("V", 3, 11, 2, SAM_V), K("B", 3, 13, 2, SAM_B), K("N", 3, 15, 2, SAM_N),
-	K("M", 3, 17, 2, SAM_M), K(",", 3, 19, 2, SAM_COMMA), K(".", 3, 21, 2, SAM_DOT), K("INV", 3, 23, 3, SAM_INV), K("{", 3, 26, 2, SAM_LEFT), K("~", 3, 28, 2, SAM_DOWN),
-	K("}", 3, 30, 2, SAM_RIGHT), K("SYMBOL", 4, 0, 5, SAM_SYMBOL), K("CTRL", 4, 5, 4, SAM_CONTROL), K("SPACE", 4, 9, 12, SAM_SPACE), K("EDIT", 4, 21, 4, SAM_EDIT), K("F1", 5, 0, 3, SAM_F1),
+	K("ESC", 0, 0, 3, SAM_ESC), K("1\n!", 0, 3, 2, SAM_1), K("2\n@", 0, 5, 2, SAM_2), K("3\n#", 0, 7, 2, SAM_3), K("4\n$", 0, 9, 2, SAM_4), K("5\n%", 0, 11, 2, SAM_5),
+	K("6\n&", 0, 13, 2, SAM_6), K("7\n'", 0, 15, 2, SAM_7), K("8\n(", 0, 17, 2, SAM_8), K("9\n)\n|", 0, 19, 2, SAM_9), K("0\n\4\n\4", 0, 21, 2, SAM_0), K("-\n/\n/", 0, 23, 2, SAM_MINUS),
+	K("+\n*\n*", 0, 25, 2, SAM_PLUS), K("DEL", 0, 27, 3, SAM_DELETE), K("TAB", 1, 0, 4, SAM_TAB), K("Q\n\n<", 1, 4, 2, SAM_Q), K("W\n\n>", 1, 6, 2, SAM_W), K("E", 1, 8, 2, SAM_E),
+	K("R\n\n[", 1, 10, 2, SAM_R), K("T\n\n]", 1, 12, 2, SAM_T), K("Y", 1, 14, 2, SAM_Y), K("U", 1, 16, 2, SAM_U), K("I", 1, 18, 2, SAM_I), K("O", 1, 20, 2, SAM_O),
+	K("P", 1, 22, 2, SAM_P), K("=\n_\n_", 1, 24, 2, SAM_EQUALS), K("\"", 1, 26, 2, SAM_QUOTES), K("^", 1, 28, 2, SAM_UP), K("CAPS", 2, 0, 4, SAM_CAPS), K("A", 2, 4, 2, SAM_A),
+	K("S", 2, 6, 2, SAM_S), K("D", 2, 8, 2, SAM_D), K("F\n\n\5", 2, 10, 2, SAM_F), K("G\n\n\6", 2, 12, 2, SAM_G), K("H\n\n\3", 2, 14, 2, SAM_H), K("J\n\n-", 2, 16, 2, SAM_J),
+	K("K\n\n+", 2, 18, 2, SAM_K), K("L", 2, 20, 2, SAM_L), K(";\n\n+", 2, 22, 2, SAM_SEMICOLON), K(":\n\n*", 2, 24, 2, SAM_COLON), K("RETURN", 2, 26, 6, SAM_RETURN), K("SHIFT\n\1", 3, 0, 5, SAM_SHIFT),
+	K("Z", 3, 5, 2, SAM_Z), K("X\n\n?", 3, 7, 2, SAM_X), K("C", 3, 9, 2, SAM_C), K("V", 3, 11, 2, SAM_V), K("B", 3, 13, 2, SAM_B), K("N", 3, 15, 2, SAM_N),
+	K("M", 3, 17, 2, SAM_M), K(",\n\n<", 3, 19, 2, SAM_COMMA), K(".\n\n>", 3, 21, 2, SAM_DOT), K("INV", 3, 23, 3, SAM_INV), K("{", 3, 26, 2, SAM_LEFT), K("~", 3, 28, 2, SAM_DOWN),
+	K("}", 3, 30, 2, SAM_RIGHT), K("SYMBOL\n\2", 4, 0, 5, SAM_SYMBOL), K("CTRL", 4, 5, 4, SAM_CONTROL), K("SPACE", 4, 9, 12, SAM_SPACE), K("EDIT", 4, 21, 4, SAM_EDIT), K("F1", 5, 0, 3, SAM_F1),
 	K("F2", 5, 3, 3, SAM_F2), K("F3", 5, 6, 3, SAM_F3), K("F4", 5, 9, 3, SAM_F4), K("F5", 5, 12, 3, SAM_F5), K("F6", 5, 15, 3, SAM_F6), K("F7", 5, 18, 3, SAM_F7),
 	K("F8", 5, 21, 3, SAM_F8), K("F9", 5, 24, 3, SAM_F9), K("F0", 5, 27, 3, SAM_F0),
 };
-static const struct OskPage samPage = { "KEYBOARD", samOskKeys, sizeof(samOskKeys) / sizeof(*samOskKeys) };
+static const struct OskPage samPage = { "KEYBOARD", samOskKeys, sizeof(samOskKeys) / sizeof(*samOskKeys), "DEL", "RETURN" };
 
 static void giveInputs(void) {
 	const struct OskPage* const samPages[2] = { &samPage, &cpcTapePage };
 	const struct OskPage* const pc88Pages[2] = { &pc88Page, &pc88PadPage };
 	const struct OskPage* const x1Pages[2] = { &x1Page, &x1PadPage };
-	const struct OskPage* const zx81Pages[2] = { &zx81Page, &cpcTapePage };
+	const struct OskPage* const zx81Pages[2] = { isZx81 && model == ZX_80 ? zx80PageMade() : &zx81Page, &cpcTapePage };
 	const struct OskPage* const pages[2] = { &keyboardPage, &tapePage };
 	const struct OskPage* const cpcPages[3] = { &cpcPage, &cpcPadPage, &cpcTapePage };
 	oskUse(isSam ? samPages : isPc88 ? pc88Pages : isX1 ? x1Pages : isZx81 ? zx81Pages : isCpc ? cpcPages : pages, !loaded || !oskWanted ? 0 : isSam ? (sam.tapeFile ? 2 : 1) : isPc88 || isX1 ? 2 : isZx81 ? (zx81.programCount ? 2 : 1) : isCpc ? (cpc.tapeFile ? 3 : 2) : spec.tapeFile ? 2 : 1);
@@ -1090,6 +1128,9 @@ static void pressStick(int type, unsigned bits) {
 static void pressOsk(const struct OskKey* k) {
 	if (k->target == TARGET_KEY) {
 		pressKey((int) k->code);
+	} else if (k->target == TARGET_DELETE) {
+		pressKey((int) (k->code >> 8));
+		pressKey((int) (k->code & 0xFF));
 	} else if (isSam) {
 		samRewindTape();
 	} else if (isZx81) {
@@ -1123,7 +1164,11 @@ static void readMouse(void) {
 	bool const pads = mouseUsed() && !oskTakesPad();
 	x1.mouseX = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X) + stickMouse(RETRO_DEVICE_ID_ANALOG_X);
 	x1.mouseY = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y) + stickMouse(RETRO_DEVICE_ID_ANALOG_Y);
-	x1.mouseButtons = (input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) || (pads && button(0, RETRO_DEVICE_ID_JOYPAD_R2)) ? 1 : 0) |
+	if (oskOpen()) {
+		// (A finger on its keys may be the frontend's mouse too)
+		x1.mouseX = x1.mouseY = 0;
+	}
+	x1.mouseButtons = oskOpen() ? 0 : (input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) || (pads && button(0, RETRO_DEVICE_ID_JOYPAD_R2)) ? 1 : 0) |
 		(input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT) || (pads && button(0, RETRO_DEVICE_ID_JOYPAD_L2)) ? 2 : 0);
 	sam.mouseX = x1.mouseX;
 	sam.mouseY = x1.mouseY;
@@ -1147,16 +1192,7 @@ static void readInput(void) {
 	memset(spec.sticks, 0, sizeof(spec.sticks));
 	keysRead(input_state_cb, isSam ? samHeldKeys : isPc88 ? pc88HeldKeys : isX1 ? x1HeldKeys : isZx81 ? zx81HeldKeys : isCpc ? cpcHeldKeys : heldKeys, pressKey);
 	if (oskHas()) {
-		unsigned buttons = button(0, RETRO_DEVICE_ID_JOYPAD_SELECT) ? OSK_TOGGLE | OSK_HOLDING : 0u;
-		if (oskTakesPad()) {
-			unsigned const bits = stickBits(0, true);
-			buttons |= (bits & SPEC_KEMPSTON_UP ? OSK_UP : 0u) | (bits & SPEC_KEMPSTON_DOWN ? OSK_DOWN : 0u) |
-				(bits & SPEC_KEMPSTON_LEFT ? OSK_LEFT : 0u) | (bits & SPEC_KEMPSTON_RIGHT ? OSK_RIGHT : 0u) |
-				(bits & SPEC_KEMPSTON_FIRE || button(0, RETRO_DEVICE_ID_JOYPAD_A) ? OSK_PRESS : 0u) |
-				(button(0, RETRO_DEVICE_ID_JOYPAD_Y) ? OSK_LATCH : 0u) |
-				(button(0, RETRO_DEVICE_ID_JOYPAD_L) ? OSK_PREVIOUS : 0u) | (button(0, RETRO_DEVICE_ID_JOYPAD_R) ? OSK_NEXT : 0u);
-		}
-		oskUpdate(buttons);
+		oskUpdate(oskButtons(input_state_cb, 0, button(0, RETRO_DEVICE_ID_JOYPAD_SELECT)));
 		oskForEachDown(pressOsk);
 	}
 	if (!oskTakesPad()) {
@@ -1242,6 +1278,22 @@ static uint8_t* specCheatAt(int bank, uint16_t address) {
 
 static void midiFlush(void);
 
+// The picture for the frontend. The on-screen keyboard goes over a copy: the machine's own keeps what it doesn't draw anew.
+static void show(const uint16_t* picture, unsigned stride, unsigned width, unsigned height) {
+	static uint16_t copy[640 * 400];
+	_Static_assert((int) (PC88_WIDTH * PC88_HEIGHT_MOST) <= 640 * 400 && (int) (X1_WIDTH * X1_HEIGHT_MOST) <= 640 * 400 && (int) (CPC_WIDTH * CPC_HEIGHT) <= 640 * 400 &&
+		(int) (SAM_WIDTH * SAM_HEIGHT) <= 640 * 400 && (int) (SPEC_WIDTH * 2 * SPEC_HEIGHT) <= 640 * 400, "the largest picture");
+	if (oskOpen()) {
+		for (unsigned y = 0; y < height; y++) {
+			memcpy(&copy[y * width], &picture[y * stride], width * sizeof(*copy));
+		}
+		oskDraw(copy, width, width, height);
+		picture = copy;
+		stride = width;
+	}
+	video_cb(picture, width, height, stride * sizeof(*picture));
+}
+
 void retro_run(void) {
 	input_poll_cb();
 	bool updated = false;
@@ -1277,10 +1329,11 @@ void retro_run(void) {
 		if (sam.soundFrames) {
 			audio_batch_cb(sam.samples, (size_t) sam.soundFrames);
 		}
-		if (!sam.skipVideo) {
-			oskDraw(sam.picture, SAM_WIDTH, SAM_WIDTH, SAM_HEIGHT);
+		if (sam.skipVideo) {
+			video_cb(NULL, SAM_WIDTH, SAM_HEIGHT, SAM_WIDTH * sizeof(uint16_t));
+		} else {
+			show(sam.picture, SAM_WIDTH, SAM_WIDTH, SAM_HEIGHT);
 		}
-		video_cb(sam.skipVideo ? NULL : sam.picture, SAM_WIDTH, SAM_HEIGHT, SAM_WIDTH * sizeof(uint16_t));
 		return;
 	}
 	if (isPc88) {
@@ -1300,10 +1353,11 @@ void retro_run(void) {
 		if (pc88.soundFrames) {
 			audio_batch_cb(pc88.samples, (size_t) pc88.soundFrames);
 		}
-		if (!pc88.skipVideo) {
-			oskDraw(pc88.picture, PC88_WIDTH, PC88_WIDTH, (unsigned) pc88.height);
+		if (pc88.skipVideo) {
+			video_cb(NULL, PC88_WIDTH, (unsigned) pc88.height, PC88_WIDTH * sizeof(uint16_t));
+		} else {
+			show(pc88.picture, PC88_WIDTH, PC88_WIDTH, (unsigned) pc88.height);
 		}
-		video_cb(pc88.skipVideo ? NULL : pc88.picture, PC88_WIDTH, (unsigned) pc88.height, PC88_WIDTH * sizeof(uint16_t));
 		return;
 	}
 	if (isX1) {
@@ -1319,10 +1373,11 @@ void retro_run(void) {
 		if (x1.soundFrames) {
 			audio_batch_cb(x1.samples, (size_t) x1.soundFrames);
 		}
-		if (!x1.skipVideo) {
-			oskDraw(x1.picture, X1_WIDTH, X1_WIDTH, (unsigned) x1.height);
+		if (x1.skipVideo) {
+			video_cb(NULL, X1_WIDTH, (unsigned) x1.height, X1_WIDTH * sizeof(uint16_t));
+		} else {
+			show(x1.picture, X1_WIDTH, X1_WIDTH, (unsigned) x1.height);
 		}
-		video_cb(x1.skipVideo ? NULL : x1.picture, X1_WIDTH, (unsigned) x1.height, X1_WIDTH * sizeof(uint16_t));
 		return;
 	}
 	if (isZx81) {
@@ -1330,10 +1385,11 @@ void retro_run(void) {
 		if (zx81.soundFrames) {
 			audio_batch_cb(zx81.samples, (size_t) zx81.soundFrames);
 		}
-		if (!zx81.skipVideo) {
-			oskDraw(zx81.picture, ZX81_WIDTH, ZX81_WIDTH, ZX81_HEIGHT);
+		if (zx81.skipVideo) {
+			video_cb(NULL, ZX81_WIDTH, ZX81_HEIGHT, ZX81_WIDTH * sizeof(uint16_t));
+		} else {
+			show(zx81.picture, ZX81_WIDTH, ZX81_WIDTH, ZX81_HEIGHT);
 		}
-		video_cb(zx81.skipVideo ? NULL : zx81.picture, ZX81_WIDTH, ZX81_HEIGHT, ZX81_WIDTH * sizeof(uint16_t));
 		return;
 	}
 	if (isCpc) {
@@ -1348,10 +1404,11 @@ void retro_run(void) {
 		if (cpc.soundFrames) {
 			audio_batch_cb(cpc.samples, (size_t) cpc.soundFrames);
 		}
-		if (!cpc.skipVideo) {
-			oskDraw(cpc.picture, CPC_WIDTH, CPC_WIDTH, CPC_HEIGHT);
+		if (cpc.skipVideo) {
+			video_cb(NULL, CPC_WIDTH, CPC_HEIGHT, CPC_WIDTH * sizeof(uint16_t));
+		} else {
+			show(cpc.picture, CPC_WIDTH, CPC_WIDTH, CPC_HEIGHT);
 		}
-		video_cb(cpc.skipVideo ? NULL : cpc.picture, CPC_WIDTH, CPC_HEIGHT, CPC_WIDTH * sizeof(uint16_t));
 		return;
 	}
 	specRunFrame();
@@ -1370,13 +1427,11 @@ void retro_run(void) {
 	}
 	if (spec.isWide) {
 		uint16_t* const dots = &spec.wide[((SPEC_BORDER - borderRows()) * SPEC_WIDTH + SPEC_BORDER - borderShown) * 2];
-		oskDraw(dots, SPEC_WIDTH * 2, width * 2, height);
-		video_cb(dots, width * 2, height, pitch * 2);
+		show(dots, SPEC_WIDTH * 2, width * 2, height);
 		return;
 	}
 	uint16_t* const shown = &spec.picture[(SPEC_BORDER - borderRows()) * SPEC_WIDTH + SPEC_BORDER - borderShown];
-	oskDraw(shown, SPEC_WIDTH, width, height);
-	video_cb(shown, width, height, pitch);
+	show(shown, SPEC_WIDTH, width, height);
 }
 
 // --- Loading ---

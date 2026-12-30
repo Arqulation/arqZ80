@@ -102,6 +102,15 @@ static uint8_t portIn(uint16_t port) {
 	return 0xFF;
 }
 
+// One wait for each of an instruction's first bytes. It's inferred, from a loader that begins a command while the last one's bytes are
+// still being asked for: without it that's a race which is lost nearly half the time
+enum { CODE_WAIT = 1 };
+
+static uint8_t codeRead(uint16_t address) {
+	S.clock += CODE_WAIT;
+	return memoryRead(address);
+}
+
 static void portOut(uint16_t port, uint8_t value) {
 	port &= 0xFF;
 	switch (port) {
@@ -127,7 +136,7 @@ static void portOut(uint16_t port, uint8_t value) {
 #define z80 S.cpu
 #define Z80_STEP(n) (S.clock += (n))
 #define Z80_READ(address) memoryRead((address))
-#define Z80_FETCH(address) memoryRead((address))
+#define Z80_FETCH(address) codeRead((address))
 #define Z80_WRITE(address, data) memoryWrite((address), (data))
 #define Z80_IN(address) portIn((address))
 #define Z80_OUT(address, data) portOut((address), (data))
@@ -137,16 +146,17 @@ static void portOut(uint16_t port, uint8_t value) {
 #pragma GCC diagnostic pop
 #undef z80
 
-enum { DISK_STEP = 16, LONGEST_TO_PORT = 16 };
+enum { DISK_STEP = 16, LONGEST_TO_PORT = 16 + 2 * CODE_WAIT };
 
 // How many T-states into the next instruction it reads or writes a port, 0 for one that doesn't
 static uint32_t toPort(void) {
 	uint8_t const code = memoryRead(S.cpu.pc);
 	if (code == 0xDB || code == 0xD3) {
-		return 11;
+		return 11 + CODE_WAIT;
 	}
 	uint8_t const more = code == 0xED ? memoryRead((uint16_t) (S.cpu.pc + 1)) : 0;
-	return (more & 0xC6) == 0x40 ? 12 : (more & 0xE6) == 0xA2 ? (more & 1 ? 16 : 13) : 0;
+	uint32_t const states = (more & 0xC6) == 0x40 ? 12 : (more & 0xE6) == 0xA2 ? (more & 1 ? 16 : 13) : 0;
+	return states ? states + 2 * CODE_WAIT : 0;
 }
 
 // Up to the main CPU's time, and no port is reached after it: what that one writes now would come too late for it

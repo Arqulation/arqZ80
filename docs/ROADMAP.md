@@ -66,7 +66,7 @@ under `src/`. Arqulators holds what other emulators can use too.
 - [ ] Sharp X1: waits on its video memory, once there's a figure for them
 - [x] Sharp X1 turbo: its timers and DMA, kanji, 400 lines, twice the video memory, and the FM sound board
 - [x] Sharp X1 turbo: high-density disks, and the mouse on its serial chip
-- [ ] Sharp X1 turbo: one game that stays black after its maker's logo (in MAME too)
+- [x] Sharp X1 turbo: the game that stayed black after its maker's logo (it does in MAME)
 - [x] Sharp X1 turbo Z: its 4,096 colours and the turbo Z II's bank memory. It has no picture from a video camera, mosaics or chroma key
 - [x] PC-88: the PC-8801mkIISR in V2, V1H, V1S and N modes, its disk unit with a CPU of its own, the FM sound chip, 24 and 15 kHz monitors
 - [x] PC-88: .d88 disks in two drives, with those that an 80-track drive made of a 40-track disk, and protected tracks longer than a turn
@@ -121,6 +121,8 @@ under `src/`. Arqulators holds what other emulators can use too.
   taken: two games crash if it's asked for again at once.
 - Whether a PC-88's disk controller tells of a drive that becomes ready. Here it doesn't: the disk unit's ROM would then find
   the first drive faulty at every start, and one game stops at a black screen after its opening.
+- What the Z80 CTC does with an interrupt that comes while the channel's last is being served. Here it's lost, inferred from one X1
+  turbo game whose routine takes longer than its timer. Zilog's data sheet doesn't say, and MAME keeps it.
 - Where an X1's deck stops when it searches for a program. Here it's after 4 seconds with nothing on the tape, as MAME's notes say.
 - The PC-88's waits are mostly M88's figures, measured by others: nothing here has been compared with the real computer. In V1S its
   notes give 42 T-states for each access to the graphics while the picture is drawn, and its table 30 for every access
@@ -128,7 +130,7 @@ under `src/`. Arqulators holds what other emulators can use too.
   for each instruction's first bytes alone, as several loaders of 1984 give the disk unit a command's bytes too late otherwise. The
   time that bringing the text takes from the processor is counted by itself.
 - Whether a PC-88's disk unit waits for its memory. Here it's 1 T-state for each of an instruction's first bytes, which no document
-  or other emulator has: it's inferred from a loader that otherwise loses a race with the disk unit and stops at a black screen.
+  or other emulator has: it's inferred from two loaders that otherwise lose a race with the disk unit and stop.
 - What a PC-88's text controller reverses when the whole screen is to be. Here it's M88's: what is given a decoration, and not what
   has a colour alone, as one game's picture is behind such text. MAME reverses everything.
 - A few PC-88 disks stay black in every mode. One checks for a protection that its image doesn't have, and one meets a fault in the

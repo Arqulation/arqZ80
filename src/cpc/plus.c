@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#define MC6845_INTERLACE 2
 #include "cpc.h"
 
 #include <string.h>

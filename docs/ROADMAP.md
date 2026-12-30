@@ -32,7 +32,9 @@ under `src/`. Arqulators holds what other emulators can use too.
       Return, all of their cases that say what's right)
 - [x] Types 3 and 4, Amstrad's own: counts that can't pass their registers, and lines added in the last row, by the same tests (E's 4 and 1,
       C's E, all of their cases)
-- [ ] The 6845's interlace, and what else SHAKER tests: they follow what is documented, not checked against its results yet
+- [x] Interlace on all five types: the half line, which frame is which, and the lines each counts, by the same tests (C's P, S, O, Y and 5,
+      all of their cases that say what's right)
+- [ ] What else SHAKER tests: it follows what is documented, not checked against its results yet
 - [x] A protection that reads a sector's gap with interrupts on: it passes from nine places in ten in the disk's turn, the
       one a disk starts from included
 

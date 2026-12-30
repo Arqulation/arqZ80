@@ -1,6 +1,8 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+// Interlace as each make does it
+#define MC6845_INTERLACE 2
 #include "cpc.h"
 
 #include <stdio.h>
@@ -169,7 +171,7 @@ static void draw(const struct Mc6845* c) {
 		plusDraw(to);
 		return;
 	}
-	unsigned const at = (c->ma & 0x3FF) << 1 | (c->line & 7u) << 11;
+	unsigned const at = (c->ma & 0x3FF) << 1 | (mc6845Raster(c) & 7u) << 11;
 	const uint8_t* const bytes = &M.ram[c->ma >> 12 & 3][at];
 	for (unsigned n = 0; n < 2; n++) {
 		const uint8_t* const p = pens[M.mode][bytes[n]];
@@ -451,7 +453,7 @@ static void gateArrayWrite(uint8_t value) {
 
 static void videoChipWrite(uint16_t port, uint8_t value) {
 	if (port & 0x0100) {
-		mc6845Write(&M.crtc, value);
+		mc6845WriteFields(&M.crtc, value);
 		return;
 	}
 	mc6845Address(&M.crtc, value);

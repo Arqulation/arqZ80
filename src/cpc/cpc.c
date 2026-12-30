@@ -449,20 +449,23 @@ static void gateArrayWrite(uint8_t value) {
 	}
 }
 
+static void videoChipWrite(uint16_t port, uint8_t value) {
+	if (port & 0x0100) {
+		mc6845Write(&M.crtc, value);
+		return;
+	}
+	mc6845Address(&M.crtc, value);
+	if (cpcIsPlus(M.model)) {
+		plusSequence(value);
+	}
+}
+
 static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 	if ((port & 0xC000) == 0x4000) {
 		gateArrayWrite(value);
 	}
-	if (!(port & 0x4000)) {
-		unsigned const which = port >> 8 & 3;
-		if (which == 0) {
-			mc6845Address(&M.crtc, value);
-			if (cpcIsPlus(M.model)) {
-				plusSequence(value);
-			}
-		} else if (which == 1) {
-			mc6845Write(&M.crtc, value);
-		}
+	if (!(port & 0x4200) && M.crtc.type >= MC6845_AMS40489) {
+		videoChipWrite(port, value);
 	}
 	if (!(port & 0x2000)) {
 		M.upper = value;
@@ -541,6 +544,12 @@ static uint8_t portIn(uint16_t port) {
 }
 
 static void portOut(uint16_t port, uint8_t value) {
+	// The 6845s have a write as the CPU begins to ask for it, in its second T-state, and Amstrad's own video chips when it's over: OUT (C)
+	// waits between the two ("Amstrad CPC CRTC Compendium" by Longshot, 4.4.3)
+	if (!(port & 0x4200) && M.crtc.type < MC6845_AMS40489) {
+		videoTo(M.clock - 3);
+		videoChipWrite(port, value);
+	}
 	turn(4, 3);
 	videoTo(M.clock);
 	ppiTurn(port, (port >> 8 & 3) == 2 && value >> 6 == 2);
@@ -668,7 +677,8 @@ void cpcPower(unsigned model, unsigned crtcType) {
 	cpcReset();
 	// A disk stands wherever it last stopped. Not at its index hole, where the +3's isn't either: started there, one
 	// disk's check always meets the firmware's two longest interrupts, which it only does at one place in ten.
-	M.disk.angle = 110000000;
+	// Another's meets one at a place in twenty, 5 ms after this.
+	M.disk.angle = 105000000;
 	cpcRewindTape();
 }
 

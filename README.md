@@ -99,6 +99,10 @@ cmake --build build --target arq_z80_libretro
 `-DARQ_Z80_APP=ON` builds the app too (`arq_z80-app`). `specrun` runs games with no frontend, and `coretest` drives the
 core as a frontend does.
 
+## Credits
+
+How the CPC's video chip behaves is after the ["Amstrad CPC CRTC Compendium"](https://shaker.logonsystem.eu/ACCC1.11-EN.pdf) by Longshot of Logon System (CC BY-NC-ND): technical information sourced from it, and compared with the results of his SHAKER tests, on [their site](https://shaker.logonsystem.eu).
+
 ## License
 
 GPL-2.0-or-later. The parts from Arqulators keep their own notices (its README lists them).

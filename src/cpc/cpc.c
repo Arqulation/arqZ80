@@ -460,11 +460,18 @@ static void videoChipWrite(uint16_t port, uint8_t value) {
 	}
 }
 
+// The 6845s have a write as the CPU begins to ask for it, in its second T-state, and Amstrad's own video chips when it's over: OUT (C)
+// waits between the two. The Plus's has it early too when the write is also to the upper ROM's select ("Amstrad CPC CRTC Compendium" by
+// Longshot, 4.4.3 and 12.5)
+static bool videoChipEarly(uint16_t port) {
+	return M.crtc.type < MC6845_AMS40489 || (M.crtc.type == MC6845_AMS40489 && !(port & 0x2000));
+}
+
 static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 	if ((port & 0xC000) == 0x4000) {
 		gateArrayWrite(value);
 	}
-	if (!(port & 0x4200) && M.crtc.type >= MC6845_AMS40489) {
+	if (!(port & 0x4200) && !videoChipEarly(port)) {
 		videoChipWrite(port, value);
 	}
 	if (!(port & 0x2000)) {
@@ -544,9 +551,7 @@ static uint8_t portIn(uint16_t port) {
 }
 
 static void portOut(uint16_t port, uint8_t value) {
-	// The 6845s have a write as the CPU begins to ask for it, in its second T-state, and Amstrad's own video chips when it's over: OUT (C)
-	// waits between the two ("Amstrad CPC CRTC Compendium" by Longshot, 4.4.3)
-	if (!(port & 0x4200) && M.crtc.type < MC6845_AMS40489) {
+	if (!(port & 0x4200) && videoChipEarly(port)) {
 		videoTo(M.clock - 3);
 		videoChipWrite(port, value);
 	}

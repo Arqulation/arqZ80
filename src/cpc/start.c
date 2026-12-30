@@ -62,6 +62,20 @@ static bool sameLetters(const uint8_t* text, const char* name, unsigned length) 
 	return true;
 }
 
+// Whether RUN has something to run in a file, by its start: machine code with an address to start at, BASIC, or a
+// text of BASIC's lines, each with its number
+static bool runs(const struct Program* p, const uint8_t* file, unsigned size) {
+	if (hasHeader(file, size)) {
+		bool const code = file[18] >> 1 & 7;   // (its kind: 0 BASIC, 1 machine code; bit 0 is that it's protected)
+		return !code || file[26] || file[27];
+	}
+	unsigned i = 0;
+	while (i < size && (file[i] == ' ' || file[i] == '\r' || file[i] == '\n')) {
+		i++;
+	}
+	return i < size && isdigit(file[i]) && strcmp(p->type, "BIN");
+}
+
 // Whether a BASIC program has another's name in quotes, with the ! that keeps its loading quiet or without
 static bool names(const uint8_t* file, unsigned size, const char* name) {
 	unsigned const length = (unsigned) strlen(name);
@@ -123,12 +137,10 @@ void cpcDiskCommand(struct ArqDisk* disk, unsigned side, char command[24]) {
 	unsigned loadedBy[ENTRIES] = { 0 };
 	for (unsigned i = 0; i < count; i++) {
 		unsigned const size = readProgram(disk, side, &programs[i], file);
-		bool const header = hasHeader(file, size);
-		if (!strcmp(programs[i].type, "BIN") && !header) {
+		if (!runs(&programs[i], file, size)) {
 			programs[i].rank = 0;
 		}
-		// 18 is the file's kind: BASIC's are 0, and 1 when it's protected
-		for (unsigned j = 0; j < count && header && file[18] < 2; j++) {
+		for (unsigned j = 0; j < count && hasHeader(file, size) && file[18] < 2; j++) {
 			loadedBy[j] += i != j && names(file, size, programs[j].name);
 		}
 	}

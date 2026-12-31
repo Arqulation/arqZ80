@@ -1051,7 +1051,7 @@ static void readAnalogue(void) {
 // The CPC's two joysticks are keys: the second's are letters and digits
 static void pressCpcStick(unsigned port, unsigned bits) {
 	static const uint8_t keys[2][5] = {
-		{ CPC_JOY_RIGHT, CPC_JOY_LEFT, CPC_JOY_DOWN, CPC_JOY_UP, CPC_JOY_FIRE1 }, { CPC_T, CPC_R, CPC_5, CPC_6, CPC_F },
+		{ CPC_JOY_RIGHT, CPC_JOY_LEFT, CPC_JOY_DOWN, CPC_JOY_UP, CPC_JOY_FIRE1 }, { CPC_T, CPC_R, CPC_5, CPC_6, CPC_G },
 	};
 	for (unsigned i = 0; i < 5; i++) {
 		if (bits >> i & 1) {

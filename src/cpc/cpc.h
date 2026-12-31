@@ -23,7 +23,8 @@ enum { CPC_HZ = 4000000, CPC_SOUND_MOST = 1200 };
 
 enum CpcModel { CPC_464, CPC_664, CPC_6128, CPC_464PLUS, CPC_6128PLUS, CPC_GX4000, CPC_MODELS };
 
-// A key: its line of the keyboard times 8, and its bit there. Line 9 also has the first joystick.
+// A key: its line of the keyboard times 8, and its bit there. Line 9 also has the first joystick. Its fire 1 here is the
+// button of a joystick with one, which Amstrad's own manual calls fire 2.
 enum CpcKey {
 	CPC_UP, CPC_RIGHT, CPC_DOWN, CPC_F9, CPC_F6, CPC_F3, CPC_SMALL_ENTER, CPC_FDOT,
 	CPC_LEFT, CPC_COPY, CPC_F7, CPC_F8, CPC_F5, CPC_F1, CPC_F2, CPC_F0,
@@ -34,7 +35,7 @@ enum CpcKey {
 	CPC_6, CPC_5, CPC_R, CPC_T, CPC_G, CPC_F, CPC_B, CPC_V,
 	CPC_4, CPC_3, CPC_E, CPC_W, CPC_S, CPC_D, CPC_C, CPC_X,
 	CPC_1, CPC_2, CPC_ESC, CPC_Q, CPC_TAB, CPC_A, CPC_CAPS, CPC_Z,
-	CPC_JOY_UP, CPC_JOY_DOWN, CPC_JOY_LEFT, CPC_JOY_RIGHT, CPC_JOY_FIRE2, CPC_JOY_FIRE1, CPC_JOY_FIRE3, CPC_DEL,
+	CPC_JOY_UP, CPC_JOY_DOWN, CPC_JOY_LEFT, CPC_JOY_RIGHT, CPC_JOY_FIRE1, CPC_JOY_FIRE2, CPC_JOY_FIRE3, CPC_DEL,
 	CPC_KEYS,
 };
 

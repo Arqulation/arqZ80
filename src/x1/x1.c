@@ -261,13 +261,18 @@ static void draw(const struct Mc6845* c) {
 	M.second = wide;
 }
 
+static uint64_t characterTime(void) {
+	uint64_t const one = IS_TURBO && T.screen & SCREEN_FAST ? FAST_CHARACTER : CHARACTER;
+	return M.portC & WIDE ? 2 * one : one;
+}
+
 static void videoTo(uint32_t clock) {
 	if (clock <= M.videoClock) {
 		return;
 	}
 	struct Mc6845* const c = &M.crtc;
 	uint64_t have = M.videoRest + (uint64_t) (clock - M.videoClock) * VIDEO_HZ;
-	uint64_t const one = IS_TURBO && T.screen & SCREEN_FAST ? FAST_CHARACTER : CHARACTER, each = M.portC & WIDE ? 2 * one : one;
+	uint64_t const each = characterTime();
 	while (have >= each) {
 		have -= each;
 		uint8_t const vsync = c->vsync;
@@ -1254,14 +1259,48 @@ static inline void memoryWrite(uint16_t address, uint8_t value) {
 	M.ram[address] = value;
 }
 
+// The text's and the graphics' memory is shared: half of each character's time is the picture's and half the processor's. An access waits
+// for the next of its halves and is over with it, but for the one wait that every port has. (X1 Center found the waits to follow from both
+// clocks' phase, 15 or 24 kHz and 40 or 80 columns, and the means are this rule's; a turbo II's DMA, measured by X1turbo Agency, writes
+// a byte in the two or three characters that this gives.) ahead is how many clocks after M.clock the access is.
+static void videoMemoryWait(unsigned ahead) {
+	uint64_t const each = characterTime(), past = (M.videoRest + (uint64_t) (M.clock - M.videoClock + ahead) * VIDEO_HZ) % each;
+	M.clock += (uint32_t) (((past ? each - past : 0) + each / 2 + VIDEO_HZ - 1) / VIDEO_HZ) - 1;
+}
+
+static bool isVideoMemory(uint16_t port) {
+	return port >= 0x2000 || M.several;
+}
+
+// In the direct mode a character's pattern is reached in the next horizontal blank: the processor stands still until then
+static void patternWait(uint16_t port) {
+	if (!IS_TURBO || !(T.screen & SCREEN_DIRECT) || port < 0x1400 || port >= 0x1800) {
+		return;
+	}
+	unsigned const across = M.crtc.regs[0] + 1u, shown = M.crtc.regs[1], column = M.crtc.column;
+	uint64_t const left = (uint64_t) (column < shown ? shown - column : shown < across && column < across ? shown + across - column : 1) * characterTime();
+	M.clock += (uint32_t) ((left - M.videoRest + VIDEO_HZ - 1) / VIDEO_HZ);
+	videoTo(M.clock);
+}
+
 static uint8_t portIn(uint16_t port) {
 	videoTo(M.clock);
-	return portRead(port, M.clock);
+	patternWait(port);
+	uint8_t const value = portRead(port, M.clock);
+	if (port >= 0x2000) {
+		videoMemoryWait(0);
+	}
+	return value;
 }
 
 static void portOut(uint16_t port, uint8_t value) {
 	videoTo(M.clock);
+	patternWait(port);
+	bool const waits = isVideoMemory(port);
 	portWrite(port, value, M.clock);
+	if (waits) {
+		videoMemoryWait(0);
+	}
 }
 
 static uint8_t dmaRead(uint16_t address) {
@@ -1272,12 +1311,27 @@ static void dmaWrite(uint16_t address, uint8_t value) {
 	memoryWrite(address, value);
 }
 
+// (The clock is still at the byte's start here. On the turbo II a read from the graphics to memory had no waits, but one between two
+// writes there did.)
 static uint8_t dmaIn(uint16_t port) {
-	return portIn(port);
+	videoTo(M.clock);
+	patternWait(port);
+	uint8_t const value = portRead(port, M.clock);
+	const uint8_t* const r = T.dma.registers;
+	if (port >= 0x2000 && r[(r[0] & 4 ? 2 : 1) * Z80DMA_GROUP] & 8) {
+		videoMemoryWait(4);
+	}
+	return value;
 }
 
 static void dmaOut(uint16_t port, uint8_t value) {
-	portOut(port, value);
+	videoTo(M.clock);
+	patternWait(port);
+	bool const waits = isVideoMemory(port);
+	portWrite(port, value, M.clock);
+	if (waits) {
+		videoMemoryWait(8);
+	}
 }
 
 #define z80 M.cpu

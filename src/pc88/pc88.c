@@ -344,6 +344,11 @@ static void soundTo(void) {
 	pc88SoundTo(M.clock);
 }
 
+// The switch that starts from a disk is off when there's none in: BASIC would look for one for half a minute first
+static bool startsFromDisk(void) {
+	return pc88.drives.disk[0] || (pc88.cd.fitted && !pc88.cd.noDisc);
+}
+
 static uint8_t portIn(uint16_t port) {
 	port &= 0xFF;
 	switch (port) {
@@ -356,7 +361,8 @@ static uint8_t portIn(uint16_t port) {
 	case 0x33: return M.mode == PC88_N80SR ? M.sr : 0xFF;
 	case 0x40:
 		pc88TapeTo(M.clock);
-		return (uint8_t) (0xC0 | (pc88TapeCarrier() ? 4 : 0) | (M.blank ? 0x20 : 0) | (M.clockShift[0] & 1) << 4 | (M.line24 ? 0 : 2));
+		return (uint8_t) (0xC0 | (pc88TapeCarrier() ? 4 : 0) | (M.blank ? 0x20 : 0) | (M.clockShift[0] & 1) << 4 | (startsFromDisk() ? 0 : 8) |
+			(M.line24 ? 0 : 2));
 	case 0x44: case 0x45: case 0x46: case 0x47: case 0xA8: case 0xA9: case 0xAC: case 0xAD:
 		soundTo();
 		return pc88SoundRead(port);
@@ -600,6 +606,8 @@ int pc88DiskWants(struct ArqDisk* disk) {
 	return s[0] == 0x3E && !memcmp(s + 2, command, sizeof(command)) ? PC88_N : -1;
 }
 
+enum { PC88_STARTS = 240 };   // the frames that the computer itself may take to start
+
 bool pc88WantsV1(void) {
 	return M.mode == PC88_V2 && M.digitalFor == 0xFF;
 }
@@ -607,12 +615,14 @@ bool pc88WantsV1(void) {
 void pc88RunFrame(void) {
 	pc88.soundFrames = 0;
 	frameOver = false;
+	bool restarted = false;
 	pc88MouseMoves();
 	pc88.height = M.line24 ? PC88_HEIGHT_MOST : PC88_HEIGHT;
 	while (!frameOver && M.clock < FRAME_MOST) {
 		uint32_t const from = M.clock;
 		interrupts();
 		z80Instruction();
+		restarted |= !M.cpu.pc;
 		if (pc88.cd.next <= (int32_t) M.clock && pc88.cd.fitted) {
 			soundTo();
 			pc88CdTo(M.clock);
@@ -648,6 +658,10 @@ void pc88RunFrame(void) {
 	bool const old = M.digital == 0xFF && !M.analogue, none = !M.digital && !M.analogue && !reads;
 	unsigned const next = M.digitalFor + (old || (none && M.frames & 1));
 	M.digitalFor = (uint8_t) (!old && (!none || (next % 16 == 15 && !pc88VideoIsBlank())) ? 0 : next < 0xFF ? next : 0xFF);
+	// One that crashed, too fast for its own timing, and began the computer's ROM again
+	if (restarted && !(M.control & CONTROL_RAM) && !M.analogue && M.frames > PC88_STARTS) {
+		M.digitalFor = 0xFF;
+	}
 }
 
 // A disk of 40 tracks that an 80-track drive made the image of: it has nothing on the first of every two cylinders between
@@ -703,6 +717,7 @@ void pc88Power(unsigned mode, bool line24, bool eight, enum Pc88Board board) {
 	M.line24 = pc88Is24(mode, line24);
 	M.eight = eight;
 	pc88.drives.unpolled = true;   // (the disk unit's ROM tests a drive with one seek, and a change told of then fails it)
+	pc88.drives.wired = true;      // (BASIC counts the drives when it starts, and an empty one is there too: a drive's table moves its variables)
 	pc88SetTime(2557u * DAY);   // 1 January 1987
 	z80Power(MOSFET_NMOS);
 	pc88CdPower();

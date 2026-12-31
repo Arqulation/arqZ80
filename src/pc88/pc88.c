@@ -356,7 +356,9 @@ static uint8_t portIn(uint16_t port) {
 		pc88TapeTo(M.clock);
 		return pc88SerialRead(port);
 	case 0x30: return switches(0);
-	case 0x31: return switches(1);
+	case 0x31:
+		M.mouse.modeRead |= M.cpu.pc >= 0x8000 || M.control & CONTROL_RAM;
+		return switches(1);
 	case 0x32: return M.misc;
 	case 0x33: return M.mode == PC88_N80SR ? M.sr : 0xFF;
 	case 0x40:
@@ -606,7 +608,7 @@ int pc88DiskWants(struct ArqDisk* disk) {
 	return s[0] == 0x3E && !memcmp(s + 2, command, sizeof(command)) ? PC88_N : -1;
 }
 
-enum { PC88_STARTS = 240 };   // the frames that the computer itself may take to start
+enum { CRASH_LEAST = 150 };   // in twos of frames: longer than the computer takes to start, and a disk to give up
 
 bool pc88WantsV1(void) {
 	return M.mode == PC88_V2 && M.digitalFor == 0xFF;
@@ -655,12 +657,16 @@ void pc88RunFrame(void) {
 	// disks all the while, is given twice as long. (A disk's motor may be left on by one that's lost in BASIC's ROM. One that has RAM in
 	// its place may be taking its time)
 	bool const reads = upd765Status(&M.sub.disk) != 0x80 || (M.sub.motor && (M.control & CONTROL_RAM));
-	bool const old = M.digital == 0xFF && !M.analogue, none = !M.digital && !M.analogue && !reads;
+	// One that has looked at which mode it is goes on in this one by choice
+	bool const old = M.digital == 0xFF && !M.analogue && !M.mouse.modeRead, none = !M.digital && !M.analogue && !reads;
 	unsigned const next = M.digitalFor + (old || (none && M.frames & 1));
 	M.digitalFor = (uint8_t) (!old && (!none || (next % 16 == 15 && !pc88VideoIsBlank())) ? 0 : next < 0xFF ? next : 0xFF);
-	// One that crashed, too fast for its own timing, and began the computer's ROM again
-	if (restarted && !(M.control & CONTROL_RAM) && !M.analogue && M.frames > PC88_STARTS) {
-		M.digitalFor = 0xFF;
+	// One that ran for a while and began the computer's ROM again has crashed, too fast for its own timing. (A disk that starts nothing
+	// may do so every second)
+	M.sub.since += M.sub.since < 0xFF && M.frames & 1;
+	if (restarted) {
+		M.digitalFor = M.sub.since > CRASH_LEAST && !(M.control & CONTROL_RAM) && !M.analogue ? 0xFF : M.digitalFor;
+		M.sub.since = 0;
 	}
 }
 

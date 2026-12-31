@@ -149,7 +149,8 @@ struct Pc88State {
 		// The other kind, on the serial port: the bytes of a report still to go, their clocks, and the buttons last told
 		uint8_t left, wait, report[3], told;
 		uint8_t listened;    // a program has set the port up for it
-		uint8_t spare[2];
+		uint8_t modeRead;    // the program, not the ROM, has read the switches the mode is one of (here for the room)
+		uint8_t spare;
 	} mouse;
 	struct Pc88Sound {
 		struct Opn fm;
@@ -170,7 +171,7 @@ struct Pc88State {
 		uint8_t motor;
 		uint8_t later;           // the disk unit of the later models
 		uint8_t density;         // port F4 (sub.c)
-		uint8_t spare;
+		uint8_t since;           // half the frames since the computer's own processor last began at 0, to 255 (here for the room)
 		struct Upd765 disk;
 		uint8_t ram[0x4000];
 	} sub;

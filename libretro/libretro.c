@@ -288,6 +288,16 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"How two thumbs type on the on-screen keyboard. Buttons, for a controller without sticks: the D-pad moves over the "
 		"left half and A, B, X and Y over the right, and L and R type.",
 		NULL, "input", { { "sticks", "Sticks" }, { "buttons", "Buttons" }, { NULL, NULL } }, "sticks" },
+	{ "arq_z80_osk_type", "Keyboard Typing Buttons", NULL,
+		"Which buttons type on the on-screen keyboard. The other two then change pages, or delete and hold with Two-Thumb Typing on Buttons. "
+		"Auto: L2 and R2 with sticks, L and R with buttons.",
+		NULL, "input", { { "auto", "Auto" }, { "l_r", "L and R" }, { "l2_r2", "L2 and R2" }, { NULL, NULL } }, "auto" },
+	{ "arq_z80_osk_opacity", "Keyboard Opacity", NULL,
+		"How much of the picture the on-screen keyboard's keys hide. At 100% nothing shows through them.",
+		NULL, "input", { OSK_OPACITY_VALUES, { NULL, NULL } }, "50" },
+	{ "arq_z80_osk_place", "Keyboard Position", NULL,
+		"Where the on-screen keyboard opens. R3, or a finger on the arrow at its corner, moves it to the other end.",
+		NULL, "input", { { "bottom", "Bottom" }, { "top", "Top" }, { NULL, NULL } }, "bottom" },
 	KEY_OPTION("a", "A", "Space"), KEY_OPTION("x", "X", "0"), KEY_OPTION("y", "Y", "S"), KEY_OPTION("start", "Start", "Enter"),
 	KEY_OPTION("l", "L", "1"), KEY_OPTION("r", "R", "2"), KEY_OPTION("l2", "L2", "3"), KEY_OPTION("r2", "R2", "4"),
 	KEY_OPTION("l3", "L3", "5"), KEY_OPTION("r3", "R3", "P"),
@@ -546,6 +556,11 @@ static void readOptions(void) {
 	pc88Stick = optionChoice(environ_cb, "arq_z80_pc88_stick", pc88Sticks, 3, JOYSTICK_KEMPSTON);
 	oskWanted = !optionIs(environ_cb, "arq_z80_osk", "disabled");
 	oskPadThumbs(optionIs(environ_cb, "arq_z80_osk_thumbs", "buttons"));
+	static const struct OptionChoice typeWith[] = { { "auto", OSK_TYPE_AUTO }, { "l_r", OSK_TYPE_L_R }, { "l2_r2", OSK_TYPE_L2_R2 } };
+	oskTypeWith((enum OskType) optionChoice(environ_cb, "arq_z80_osk_type", typeWith, 3, OSK_TYPE_AUTO));
+	static const struct OptionChoice opacities[] = { { "10", 10 }, { "20", 20 }, { "30", 30 }, { "40", 40 }, { "60", 60 }, { "70", 70 }, { "80", 80 }, { "90", 90 }, { "100", 100 } };
+	oskOpacity((unsigned) optionChoice(environ_cb, "arq_z80_osk_opacity", opacities, 9, 50));
+	oskAtTop(optionIs(environ_cb, "arq_z80_osk_place", "top"));
 	stickIsDpad = !optionIs(environ_cb, "arq_z80_left_stick_dpad", "disabled");
 	static const char* const channels[4] = { "a", "b", "c", "beeper" };
 	spec.muted = cpc.muted = zx81.muted = x1.muted = pc88.muted = sam.muted = 0;

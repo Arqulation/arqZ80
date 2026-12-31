@@ -144,16 +144,25 @@ void cpcDiskCommand(struct ArqDisk* disk, unsigned side, char command[24]) {
 			loadedBy[j] += i != j && names(file, size, programs[j].name);
 		}
 	}
-	unsigned best = 0;
+	unsigned best = 0, chosen = 0;
 	for (unsigned i = 0; i < count; i++) {
-		const struct Program* const p = &programs[i];
-		unsigned const r = p->rank ? p->rank * 2 + !loadedBy[i] : 0;
+		unsigned const r = programs[i].rank ? programs[i].rank * 2 + !loadedBy[i] : 0;
 		if (r > best) {
 			best = r;
-			snprintf(command, 24, "RUN\"%s%s%s", p->name, p->type[0] ? "." : "", p->type);
+			chosen = i;
 		}
 	}
-	if (!best && starts) {
+	// RUN and a name alone looks for the file without a type before the others of that name, so that's the one the box meant
+	for (unsigned i = 0; i < count && best; i++) {
+		if (programs[i].rank && !programs[i].type[0] && !loadedBy[i] && !strcmp(programs[i].name, programs[chosen].name)) {
+			chosen = i;
+			break;
+		}
+	}
+	if (best) {
+		const struct Program* const p = &programs[chosen];
+		snprintf(command, 24, "RUN\"%s%s%s", p->name, p->type[0] ? "." : "", p->type);
+	} else if (starts) {
 		strcpy(command, "|CPM");
 	}
 }

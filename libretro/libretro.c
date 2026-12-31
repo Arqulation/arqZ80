@@ -2542,10 +2542,14 @@ bool retro_load_game(const struct retro_game_info* game) {
 			arqLoadError(environ_cb, log_cb, "arqZ80", "The game's file couldn't be read");
 			return false;
 		}
-		if (arqHasExtension(name, "cpr") || arqHasExtension(name, "bin")) {
+		// A cartridge's bytes alone are a CPC Plus's or a Timex's, which says in its second byte where it goes
+		const char* const from = game->path ? game->path : "";
+		bool const isTimex = arqHasExtension(name, "bin") && computerOfPath(from) != COMPUTER_CPC &&
+			(specTimexNamed(from) >= 0 || (gameSize >= 0x2000 && gameSize <= 0x10000 && gameData[0] <= 2 && (gameData[1] == 1 || gameData[1] == 2)));
+		if ((arqHasExtension(name, "cpr") || arqHasExtension(name, "bin")) && !isTimex) {
 			gameIsPlus = isCpc = cpcInsertCartridge(gameData, gameSize);
 			best = gameIsPlus ? CPC_6128PLUS : -1;
-		} else if (arqHasExtension(name, "dck")) {
+		} else if (arqHasExtension(name, "dck") || isTimex) {
 			gameIsDock = specInsertDock(gameData, gameSize);
 			best = gameIsDock ? SPEC_TS2068 : -1;
 		} else if (arqHasExtension(name, "rom")) {

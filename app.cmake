@@ -34,9 +34,10 @@ set(APP_SYSTEM_samcoupe "SAM Coupé" "sam coupe" "sam coupé" "mgt sam coupe")
 # The keyboard's default keys, as SDL names them (NONE for none), in libretro's order: B, Y, Select,
 # Start, Up, Down, Left, Right, A, X, L, R, L2, R2, L3, R3. APP_BUTTON_NAMES names them in the menus,
 # - for one the core doesn't use, and APP_BUTTON_ORDER lists them by libretro's numbers.
-# The keyboard is the computer's own, so the pad's buttons have few keys: the arrows and Right Alt for the
-# joystick, and the F keys for the keyboard on the screen.
-set(APP_KEYS RALT NONE F9 NONE UP DOWN LEFT RIGHT NONE NONE NONE NONE NONE NONE NONE NONE)
+# The keyboard is the computer's own, so the pad's buttons have few keys, which work while it types too: the arrows
+# and Right Alt for the joystick, and F12 for the keyboard on the screen.
+set(APP_KEYS_TYPING ON)
+set(APP_KEYS RALT NONE F12 NONE UP DOWN LEFT RIGHT NONE NONE NONE NONE NONE NONE NONE NONE)
 set(APP_BUTTON_NAMES "Joystick Fire" "Key Y" "On-Screen Keyboard" "Key Start" Up Down Left Right "Key A" "Key X"
 	"Key L" "Key R" "Key L2" "Key R2" "Key L3" "Key R3")
 set(APP_BUTTON_ORDER 4 5 6 7 0 8 9 1 3 2 10 11 12 13 14 15)

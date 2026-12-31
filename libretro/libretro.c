@@ -587,8 +587,19 @@ static void readOptions(void) {
 	}
 }
 
+// The keys are asked for each frame (keysRead): this tells the frontend that the keyboard is the computer's own, for the app
+// to keep its shortcuts off the letters, and RetroArch to turn Game Focus on where that's set to Detect
+static void keyboardEvent(bool down, unsigned code, uint32_t character, uint16_t modifiers) {
+	(void) down;
+	(void) code;
+	(void) character;
+	(void) modifiers;
+}
+
 void retro_set_environment(retro_environment_t cb) {
 	environ_cb = cb;
+	struct retro_keyboard_callback keyboard = { keyboardEvent };
+	cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keyboard);
 	arqVfsSetup(cb);
 	bool noGame = true;
 	cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &noGame);

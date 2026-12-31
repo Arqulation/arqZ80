@@ -2196,14 +2196,52 @@ static bool openD88(const struct retro_game_info* game) {
 	return good;
 }
 
+// The CPC's drive and the +3's are for 3" disks: 40 tracks and a few more, and one head. A disk with more tracks was made on a drive that
+// people added, of 80, and one with both sides too on one with two heads
+enum { SMALL_CYLINDERS = 42, WIDE_CYLINDERS = 84 };
+
+// What a wide disk's save state takes more than one from before it had its drive, which still loads
+static size_t wideMore;
+
+static void fitDrive(bool wide, bool both) {
+	cpc.drives.cylinders = spec.drives.cylinders = wide ? WIDE_CYLINDERS : SMALL_CYLINDERS;
+	cpc.drives.heads[0] = spec.drives.heads[0] = both ? 2 : 1;
+}
+
+// It has something on that side past where the small drive's head goes. (An image may only say it has as many tracks)
+static bool isWide(struct ArqDisk* disk, unsigned head) {
+	for (unsigned c = SMALL_CYLINDERS; head < arqDiskHeads(disk) && c < arqDiskCylinders(disk); c++) {
+		const struct ArqDiskTrack* const track = arqDiskTrack(disk, c, head);
+		for (uint32_t i = 0; i < track->count / 8; i++) {
+			if (!track->weak || track->weak[i] != 0xFF) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 static bool openDisksHere(const struct retro_game_info* game) {
 	uint8_t* const blank = blankDisk();
-	struct DisksGame const how = {
-		.extensions = isBeta ? "trd|scl" : "dsk|ipf|trd|scl", .cylinders = isBeta ? spec.betaDrives.cylinders : spec.drives.cylinders,
+	struct DisksGame how = {
+		.extensions = isBeta ? "trd|scl" : "dsk|ipf|trd|scl", .cylinders = isBeta ? spec.betaDrives.cylinders : SMALL_CYLINDERS,
 		.heads = isBeta ? 2 : 1, .turns = !isBeta, .insert = insertDisk,
 		.blank = blank, .blankSize = !blank ? 0 : isBeta ? TRD_SIZE : BLANK_SIZE,
 	};
-	bool const good = disksOpen(environ_cb, log_cb, game, &how);
+	fitDrive(false, false);
+	wideMore = 0;
+	bool good = disksOpen(environ_cb, log_cb, game, &how);
+	if (good && !isBeta && diskIn && isWide(diskIn, 0)) {
+		bool const both = isWide(diskIn, 1);
+		size_t const small = disksStateSize();
+		disksForget();
+		fitDrive(true, both);
+		how.cylinders = WIDE_CYLINDERS;
+		how.heads = both ? 2 : 1;
+		how.turns = !both;
+		good = disksOpen(environ_cb, log_cb, game, &how);
+		wideMore = good && disksStateSize() > small ? disksStateSize() - small : 0;
+	}
 	free(blank);
 	return good;
 }
@@ -2554,13 +2592,11 @@ bool retro_load_game(const struct retro_game_info* game) {
 	int best = SPEC_128K;
 	gameIsTape = gameIsDisk = gameIsMemory = gameIsCartridge = gameIsDock = gameIsPlus = cpcAuto = false;
 	specInsertDock(NULL, 0);
-	spec.drives.heads[0] = 1;
-	spec.drives.cylinders = 42;
+	fitDrive(false, false);
+	wideMore = 0;
 	spec.drives.clock = 4000000;
 	spec.betaDrives = (struct Wd179xDrives) { .heads = { 2, 0 }, .cylinders = 84, .kind = WD179X_2793, .alwaysReady = true };
 	isBeta = false;
-	cpc.drives.heads[0] = 1;
-	cpc.drives.cylinders = 42;
 	cpc.drives.clock = 4000000;
 	memset(cpc.analogue, 32, sizeof(cpc.analogue));
 	char cdError[512] = "";
@@ -2804,9 +2840,11 @@ bool retro_serialize(void* data, size_t size) {
 
 bool retro_unserialize(const void* data, size_t size) {
 	uint32_t from;
-	if (!loaded || size < retro_serialize_size()) {
+	size_t const whole = retro_serialize_size(), less = size < whole ? wideMore : 0;
+	if (!loaded || size < whole - less) {
 		return false;
 	}
+	size_t const disksSize = disksStateSize() - less;
 	size_t own;
 	void* const m = machine(&own);
 	if (isPc88) {
@@ -2826,13 +2864,13 @@ bool retro_unserialize(const void* data, size_t size) {
 	if (from != model) {
 		return false;
 	}
-	if (!disksLoad((const uint8_t*) data + own + OSK_STATE_SIZE, disksStateSize()) ||
-		!tapesRecordLoad((const uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize()) || (severalTapes() && !tapesLoad(((const uint8_t*) data)[retro_serialize_size() - 1]))) {
+	if (!disksLoad((const uint8_t*) data + own + OSK_STATE_SIZE, disksSize) ||
+		!tapesRecordLoad((const uint8_t*) data + own + OSK_STATE_SIZE + disksSize) || (severalTapes() && !tapesLoad(((const uint8_t*) data)[whole - less - 1]))) {
 		return false;
 	}
 	memcpy(m, data, own);
-	memcpy(pc88.card, (const uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize() + tapesRecordSize(), cardSize());
-	memcpy(&pc88.cd.s, (const uint8_t*) data + own + OSK_STATE_SIZE + disksStateSize() + tapesRecordSize() + cardSize(), driveSize());
+	memcpy(pc88.card, (const uint8_t*) data + own + OSK_STATE_SIZE + disksSize + tapesRecordSize(), cardSize());
+	memcpy(&pc88.cd.s, (const uint8_t*) data + own + OSK_STATE_SIZE + disksSize + tapesRecordSize() + cardSize(), driveSize());
 	oskLoad((const uint8_t*) data + own, OSK_STATE_SIZE);
 	return isSam ? samLoaded(model) : isPc88 ? pc88Loaded(model, pc88Monitor) : isX1 ? x1Loaded(model) : isZx81 ? zx81Loaded(model) : isCpc ? cpcLoaded(model) : specLoaded(model);
 }

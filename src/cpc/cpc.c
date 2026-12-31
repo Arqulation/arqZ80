@@ -458,10 +458,6 @@ static void gateArrayWrite(uint8_t value) {
 			M.interrupt &= (uint8_t) ~IRQ_RASTER;
 		}
 		map();
-		break;
-	default:
-		M.banks = value;
-		map();
 	}
 }
 
@@ -490,6 +486,12 @@ static bool videoChipEarly(uint16_t port) {
 static void portWrite(uint16_t port, uint8_t value, uint32_t clock) {
 	if ((port & 0xC000) == 0x4000) {
 		gateArrayWrite(value);
+	}
+	// The memory's own chip looks at A15 alone, not at A14 as the gate array does: a 128K game's loader goes
+	// back to the first 64K with an OUT to port 00C0
+	if (!(port & 0x8000) && value >= 0xC0) {
+		M.banks = value;
+		map();
 	}
 	if (!(port & 0x4200) && !videoChipEarly(port)) {
 		videoChipWrite(port, value);

@@ -20,3 +20,5 @@ bool d88Starts(struct ArqDisk* disk, enum Computer computer);
 // The same, for one of a game's disks by its name: 0 for no, and more for one that's called the system's than for one called the data's or
 // the player's, which often starts too, to say it's the wrong one
 unsigned d88StartsNamed(struct ArqDisk* disk, enum Computer computer, const char* name);
+// The computer the core is running (libretro.c), for the standalone app
+enum Computer coreComputer(void);

@@ -2749,10 +2749,18 @@ bool retro_unserialize(const void* data, size_t size) {
 	return isSam ? samLoaded(model) : isPc88 ? pc88Loaded(model, pc88Monitor) : isX1 ? x1Loaded(model) : isZx81 ? zx81Loaded(model) : isCpc ? cpcLoaded(model) : specLoaded(model);
 }
 
+enum Computer coreComputer(void) {
+	return !loaded ? COMPUTER_UNKNOWN : isSam ? COMPUTER_SAM : isPc88 ? COMPUTER_PC88 : isX1 ? COMPUTER_X1 : isZx81 ? COMPUTER_ZX81 : isCpc ? COMPUTER_CPC : COMPUTER_SPECTRUM;
+}
+
 void* retro_get_memory_data(unsigned id) {
 	// (the memory switches that a CD-ROM's computer keeps with a battery)
 	if (loaded && id == RETRO_MEMORY_SAVE_RAM) {
 		return isPc88 && pc88.cd.fitted ? pc88.cd.s.switches : NULL;
+	}
+	// (the PC-88's text has 4 KB of its own, which RetroAchievements has after the 64)
+	if (loaded && id == RETRO_MEMORY_VIDEO_RAM) {
+		return isPc88 ? pc88.m.fast : NULL;
 	}
 	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? NULL : isSam ? (void*) sam.m.ram : isPc88 ? (void*) pc88.m.ram : isX1 ? (void*) x1.m.ram : isZx81 ? (void*) zx81.m.ram : isCpc ? (void*) cpc.m.ram : (void*) spec.m.ram;
 }
@@ -2760,6 +2768,9 @@ void* retro_get_memory_data(unsigned id) {
 size_t retro_get_memory_size(unsigned id) {
 	if (loaded && id == RETRO_MEMORY_SAVE_RAM) {
 		return isPc88 && pc88.cd.fitted ? PC88_SWITCHES : 0;
+	}
+	if (loaded && id == RETRO_MEMORY_VIDEO_RAM) {
+		return isPc88 ? sizeof(pc88.m.fast) : 0;
 	}
 	return !loaded || id != RETRO_MEMORY_SYSTEM_RAM ? 0 : isSam ? model * (size_t) SAM_PAGE : isPc88 ? sizeof(pc88.m.ram) : isX1 ? sizeof(x1.m.ram) : isZx81 ? zx81.m.ramSize : isCpc ? sizeof(cpc.m.ram) : sizeof(spec.m.ram);
 }

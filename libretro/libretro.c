@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
+#include "archive.h"
 #include "cheats.h"
 #include "disks.h"
 #include "tapes.h"
@@ -52,8 +53,9 @@ static int usualBank;
 static uint8_t* gameData;      // the game's file, kept to start it again
 static size_t gameSize;
 static bool isBeta;  // the game's disks are the Pentagon's
-#define CD_IMAGES "cue|chd|ccd"
+#define CD_IMAGES "cue|chd|ccd|iso|mds|ecm"
 static struct Disc* gameDisc;      // the PC-88's CD
+static struct Archive* discArchive; // the .zip or .7z it's in
 static bool discAlone;             // with no floppy disks of the game's
 static bool gameIsTape, gameIsDisk, gameIsMemory, gameIsCartridge, gameIsDock, gameIn48;
 static bool stickIsDpad = true;  // the left stick presses the D-pad
@@ -352,6 +354,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Fast: the tape plays several times faster, and the Spectrum's own loader takes its blocks at once. Real Time: as "
 		"long as the tape took.",
 		NULL, "media", { { "fast", "Fast" }, { "real", "Real Time" }, { NULL, NULL } }, "fast" },
+	{ "arq_z80_archives", "Archives", NULL,
+		"How a CD in a .zip or .7z is read. In Place reads it from the archive as it is (a .7z, or a CHD "
+		"inside, goes to RAM). RAM refuses a disc it has no room for; Compressed RAM needs about a quarter "
+		"less. Applies when a game next starts.",
+		NULL, "media", { { "in_place", "In Place" }, { "ram", "RAM" }, { "ram_compressed", "Compressed RAM" }, { "storage", "Storage" }, { NULL, NULL } }, "in_place" },
 	{ "arq_z80_channel_selection", "Channel Selection", NULL, "Show a switch for each sound channel.", NULL, "advanced", SWITCH, "disabled" },
 	{ "arq_z80_channel_spec_beeper", "Beeper", NULL, "The Spectrum's speaker.", NULL, "advanced", SWITCH, "enabled" },
 	{ "arq_z80_channel_spec_a", "AY Channel A", NULL, "The 128K's first music channel.", NULL, "advanced", SWITCH, "enabled" },
@@ -606,8 +613,9 @@ void retro_set_environment(retro_environment_t cb) {
 	static const struct retro_controller_description pads[] = { { "Joystick", RETRO_DEVICE_JOYPAD } };
 	static const struct retro_controller_info info[] = { { pads, 1 }, { pads, 1 }, { NULL, 0 } };
 	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*) info);
-	static const struct retro_system_content_info_override whole[] = { { CD_IMAGES, true, false }, { NULL, false, false } };
-	cb(RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE, (void*) whole);   // (a CD isn't read into memory)
+	// A CD isn't read into memory. Its sheets are, being small: RetroArch would unpack one alone from an archive for its path
+	static const struct retro_system_content_info_override whole[] = { { "chd|iso|ecm", true, false }, { NULL, false, false } };
+	cb(RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE, (void*) whole);
 	keysOptions(optionDefinitions, "arq_z80_spec_key_", keyNames);
 	keysOptions(optionDefinitions, "arq_z80_cpc_key_", cpcKeyNames);
 	keysOptions(optionDefinitions, "arq_z80_zx81_key_", zx81KeyNames);
@@ -655,9 +663,9 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "0.1";
-	info->valid_extensions = CD_IMAGES "|tap|tzx|cdt|wav|z80|sna|dsk|mgt|ipf|trd|scl|d88|mfm|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80";
+	info->valid_extensions = CD_IMAGES "|tap|tzx|cdt|wav|z80|sna|dsk|mgt|ipf|trd|scl|d88|mfm|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80|zip|7z";
 	info->need_fullpath = false;
-	info->block_extract = false;
+	info->block_extract = false;   // (so a tape or a disk in an archive has its own hash and patches; a CD is found in its archive anyway)
 }
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
@@ -1655,8 +1663,54 @@ static bool findX1Roms(void) {
 	return true;
 }
 
-// The PC-88's CD-ROM: the game, or in a playlist, the first of it, with floppy disks after it
-static bool openCd(const char* path) {
+// The archive in a path, which may have a file of it after a #; false when it has none
+static bool archiveOf(const char* path, char* archive, size_t size) {
+	const char* const hash = strrchr(path, '#');
+	snprintf(archive, size, "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
+	if (hash && archiveIs(archive)) {
+		return true;
+	}
+	snprintf(archive, size, "%s", path);
+	return archiveIs(archive);
+}
+
+// A CD's image, or an archive with one in it
+static bool isCdImage(const char* path) {
+	char whole[4096];
+	if (!archiveOf(path, whole, sizeof(whole))) {
+		return !arqHasExtension(path, "m3u") && disksIs(path, CD_IMAGES);
+	}
+	struct string_list* const images = file_archive_get_file_list(whole, CD_IMAGES);
+	bool const any = images && images->size;
+	string_list_free(images);
+	return any;
+}
+
+// The disc in an archive, read as the Archives option says; why not in error
+static struct Disc* openCdArchive(const char* path, char* error, size_t size) {
+	static const struct OptionChoice modes[] = { { "in_place", ARCHIVE_IN_PLACE }, { "ram", ARCHIVE_RAM }, { "ram_compressed", ARCHIVE_RAM_COMPRESSED },
+		{ "storage", ARCHIVE_STORAGE } };
+	enum ArchiveMode const mode = (enum ArchiveMode) optionChoice(environ_cb, "arq_z80_archives", modes, 4, ARCHIVE_IN_PLACE);
+	const char* folder = NULL;
+	if (mode == ARCHIVE_STORAGE && !environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &folder)) {
+		folder = NULL;
+	}
+	discArchive = archiveOpen(path, mode, folder, error, size);
+	if (!discArchive) {
+		return NULL;
+	}
+	if (archiveMode(discArchive) != ARCHIVE_IN_PLACE) {
+		char text[512];
+		archiveDescribe(discArchive, text, sizeof(text));
+		struct retro_message message = { text, 600 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+	}
+	return discOpen(archiveImage(discArchive));
+}
+
+// The PC-88's CD-ROM: the game, or in a playlist, the first of it, with floppy disks after it. When there's one that can't be
+// opened, error has why
+static bool openCd(const char* path, char* error, size_t size) {
 	char whole[4096];
 	snprintf(whole, sizeof(whole), "%s", path);
 	if (arqHasExtension(path, "m3u")) {
@@ -1677,7 +1731,16 @@ static bool openCd(const char* path) {
 			return false;
 		}
 	}
-	gameDisc = disksIs(whole, CD_IMAGES) && !arqHasExtension(whole, "m3u") ? discOpen(whole) : NULL;
+	if (!isCdImage(whole)) {
+		return false;
+	}
+	snprintf(error, size, "The CD's image couldn't be read");
+	char archive[4096];
+	gameDisc = archiveOf(whole, archive, sizeof(archive)) ? openCdArchive(archive, error, size) : discOpen(whole);
+	if (!gameDisc) {
+		archiveClose(discArchive);
+		discArchive = NULL;
+	}
 	return gameDisc;
 }
 
@@ -2499,7 +2562,12 @@ bool retro_load_game(const struct retro_game_info* game) {
 	cpc.drives.cylinders = 42;
 	cpc.drives.clock = 4000000;
 	memset(cpc.analogue, 32, sizeof(cpc.analogue));
-	bool const isCd = game && game->path && disksIs(game->path, CD_IMAGES) && openCd(game->path);
+	char cdError[512] = "";
+	bool const isCd = game && game->path && openCd(game->path, cdError, sizeof(cdError));
+	if (!isCd && cdError[0]) {
+		arqLoadError(environ_cb, log_cb, "arqZ80", "%s", cdError);
+		return false;
+	}
 	if (isCd) {
 		pc88Board = PC88_BOARD_INSIDE;
 		pc88.cardBanks = pc88.cardBanks ? pc88.cardBanks : 4;
@@ -2511,12 +2579,14 @@ bool retro_load_game(const struct retro_game_info* game) {
 	bool const isPlaylist = game && arqHasExtension(game->path ? game->path : "", "m3u");
 	if (isCd) {
 		best = PC88_V2;
-		discAlone = !arqHasExtension(game->path, "m3u");
-		gameIsDisk = openPc88Disks(game);
+		// Floppy disks come with it in a playlist or its archive
+		discAlone = !arqHasExtension(game->path, "m3u") && !discArchive;
+		struct retro_game_info const files = { .path = game->path };
+		gameIsDisk = openPc88Disks(&files);
 		if (!gameIsDisk) {
-			// (a playlist of the disc alone)
+			// (or not)
 			discAlone = true;
-			gameIsDisk = openPc88Disks(game);
+			gameIsDisk = openPc88Disks(&files);
 		}
 		isPc88 = true;
 	} else if (isPlaylist && (best = openZx81Playlist(game->path)) >= 0) {
@@ -2664,6 +2734,8 @@ void retro_unload_game(void) {
 		pc88.cd.fitted = false;
 		discClose(gameDisc);
 		gameDisc = NULL;
+		archiveClose(discArchive);
+		discArchive = NULL;
 	}
 	diskIn = NULL;
 	if (basicDisk) {

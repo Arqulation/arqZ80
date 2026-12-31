@@ -613,8 +613,9 @@ void retro_set_environment(retro_environment_t cb) {
 	static const struct retro_controller_description pads[] = { { "Joystick", RETRO_DEVICE_JOYPAD } };
 	static const struct retro_controller_info info[] = { { pads, 1 }, { pads, 1 }, { NULL, 0 } };
 	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*) info);
-	// A CD isn't read into memory. Its sheets are, being small: RetroArch would unpack one alone from an archive for its path
-	static const struct retro_system_content_info_override whole[] = { { "chd|iso|ecm", true, false }, { NULL, false, false } };
+	// A CD isn't read into memory, nor an archive with one. Its sheets are, being small: RetroArch would unpack one alone from an
+	// archive for its path
+	static const struct retro_system_content_info_override whole[] = { { "chd|iso|ecm|zip|7z", true, false }, { NULL, false, false } };
 	cb(RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE, (void*) whole);
 	keysOptions(optionDefinitions, "arq_z80_spec_key_", keyNames);
 	keysOptions(optionDefinitions, "arq_z80_cpc_key_", cpcKeyNames);

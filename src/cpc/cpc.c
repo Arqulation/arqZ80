@@ -231,10 +231,12 @@ static void videoTo(uint32_t clock) {
 				M.beamY = 0;
 			}
 		}
-		if (c->hsync && !hsync) {
+		// (UMC's 6845 may end one and begin again too quickly to be seen: the gate array counts it, and gives the monitor another)
+		bool const again = c->hsync == 2, began = c->hsync && (!hsync || again);
+		if (began) {
 			M.mode = M.control & 3;
 		}
-		if ((c->hsync && !hsync && M.beamX >= LINE_LEAST) || M.beamX >= LINE_MOST) {
+		if ((began && M.beamX >= LINE_LEAST) || M.beamX >= LINE_MOST) {
 			cutShort(false);
 			M.beamX = 0;
 			M.beamY++;
@@ -243,7 +245,7 @@ static void videoTo(uint32_t clock) {
 				M.beamY = 0;
 			}
 		}
-		if (hsync && !c->hsync) {
+		if (hsync && (!c->hsync || again)) {
 			lineCounted();
 		}
 	}

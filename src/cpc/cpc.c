@@ -469,9 +469,13 @@ static void videoChipWrite(uint16_t port, uint8_t value) {
 		return;
 	}
 	mc6845Address(&M.crtc, value);
-	if (cpcIsPlus(M.model)) {
-		plusSequence(value);
-	}
+	plusSequence(value);   // (another has nothing to unlock: cpcAskedForPlus)
+}
+
+bool cpcAskedForPlus(void) {
+	bool const asked = !cpcIsPlus(M.model) && !M.plus.locked;
+	M.plus.locked |= asked;
+	return asked;
 }
 
 // The 6845s have a write as the CPU begins to ask for it, in its second T-state, and Amstrad's own video chips when it's over: OUT (C)

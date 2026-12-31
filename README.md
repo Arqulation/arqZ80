@@ -81,7 +81,7 @@ They go in the system folder, and are known by their contents, whatever they're 
 | Sharp X1 | `iplrom.x1`, `fnt0808.x1`; for tapes in BASIC `cz8cb01.2d`, a disk with HuBASIC CZ-8CB01, or `db-basic.2d`, the disk with dB-BASIC |
 | NEC PC-8801mkIISR | `n88.rom`, `n88_0.rom` to `n88_3.rom`, `n88sub.rom` (the disk drives'), `n88knj1.rom`; for more kanji `n88knj2.rom`, for the dictionary of the later models' Japanese BASIC `n88jisho.rom`, for the N mode `n80.rom`, for N80 `n80_2.rom`, and for N80SR `n80_3.rom`, `n80_2sr.rom` (`n80_2.rom` does too) and, for its hiragana, `fonthira.rom` |
 | SAM Coupé | `samcoupe.rom`, version 3.0 or 3.1, or MAME's `samcoupe.zip` |
-| CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge |
+| CPC 464 Plus, 6128 Plus | the cartridge they came with, as `cpc_plus.cpr`; none is needed for a game on a cartridge. With it there, a disk or tape made for a Plus gets one by itself |
 
 ## Controls
 

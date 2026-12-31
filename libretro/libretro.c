@@ -58,6 +58,9 @@ static bool discAlone;             // with no floppy disks of the game's
 static bool gameIsTape, gameIsDisk, gameIsMemory, gameIsCartridge, gameIsDock, gameIn48;
 static bool stickIsDpad = true;  // the left stick presses the D-pad
 static bool gameIsPlus;         // the game is a cartridge for a CPC Plus or a GX4000
+static bool cpcAuto;            // the CPC is a 6128 that turns into a 6128 Plus for a program that asks for one
+static const struct ArqDisk* startedDisk;  // the disk the CPC was started with, and its side
+static unsigned startedSide;
 
 // --- Options ---
 
@@ -207,9 +210,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_z80_cpc_model", "Amstrad CPC Model", "Model",
 		"Each needs its ROM in the system folder, and the 664 and 6128 the disk drive's (cpc_amsdos.rom). The Plus ones need "
 		"their own cartridge there instead (cpc_plus.cpr), when the game isn't on one. The 464s have no disk drive. A cartridge runs on a 6128 Plus unless "
-		"another with a slot for it is chosen. Applies when a game is loaded.",
-		NULL, "system", { { "464", "464" }, { "664", "664" }, { "6128", "6128" }, { "464plus", "464 Plus" }, { "6128plus", "6128 Plus" },
-			{ "gx4000", "GX4000" }, { NULL, NULL } }, "6128" },
+		"another with a slot for it is chosen. Auto is a 6128, which starts again as a 6128 Plus when a disk or a tape asks for one and "
+		"its cartridge is there. Applies when a game is loaded.",
+		NULL, "system", { { "auto", "Auto" }, { "464", "464" }, { "664", "664" }, { "6128", "6128" }, { "464plus", "464 Plus" }, { "6128plus", "6128 Plus" },
+			{ "gx4000", "GX4000" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_x1_model", "Sharp X1 Model", "Model",
 		"The turbo needs its own ROM and characters in the system folder (iplrom.x1t and fnt0816.x1), and most of its games its kanji (MAME's x1turbo.zip). "
 		"Auto: a turbo when they're there. The turbo Z has 4,096 colours, for the few programs made for it. Applies when a game is loaded.",
@@ -1400,6 +1404,11 @@ void retro_run(void) {
 		}
 		cpc.skipVideo = skip;
 		cpcRunFrame();
+		// At once, so that no state is saved in between. Not with another disk in: what was done since would be lost
+		if (cpcAskedForPlus() && cpcAuto && diskIn == startedDisk && diskSide == startedSide) {
+			model = CPC_6128PLUS;
+			start();
+		}
 		disksFrame(cpc.m.disk.motor);
 		if (cpc.soundFrames) {
 			audio_batch_cb(cpc.samples, (size_t) cpc.soundFrames);
@@ -1554,16 +1563,17 @@ static bool findPlusCartridge(void) {
 		found = data && cpcInsertCartridge(data, size);
 		free(data);
 	}
-	if (!found) {
-		arqLoadError(environ_cb, log_cb, "arqZ80", "The Amstrad CPC Plus needs the cartridge it came with in the system folder (cpc_plus.cpr)");
-	}
 	return found;
 }
 
 static bool findCpcRoms(unsigned wanted) {
 	static const char* const names[CPC_MODELS] = { "464", "664", "6128" };
 	if (cpcIsPlus(wanted)) {
-		return gameIsPlus || findPlusCartridge();
+		if (gameIsPlus || findPlusCartridge()) {
+			return true;
+		}
+		arqLoadError(environ_cb, log_cb, "arqZ80", "The Amstrad CPC Plus needs the cartridge it came with in the system folder (cpc_plus.cpr)");
+		return false;
 	}
 	uint32_t crcs[3];
 	unsigned const count = cpcRoms(wanted, crcs);
@@ -2232,6 +2242,8 @@ static int tapeModel(const struct retro_game_info* game, const struct ArqTape* t
 }
 
 static bool startCpc(void) {
+	startedDisk = diskIn;
+	startedSide = diskSide;
 	static const struct OptionChoice types[] = { { "0", 0 }, { "1", 1 }, { "2", 2 }, { "4", 4 } };
 	cpcPower(model, (unsigned) optionChoice(environ_cb, "arq_z80_cpc_crtc", types, 4, 0));
 	if ((diskIn || cpc.tapeFile) && !optionIs(environ_cb, "arq_z80_autostart", "disabled")) {
@@ -2465,7 +2477,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	};
 	int const wanted = optionChoice(environ_cb, "arq_z80_spec_model", models, 11, -1);
 	int best = SPEC_128K;
-	gameIsTape = gameIsDisk = gameIsMemory = gameIsCartridge = gameIsDock = gameIsPlus = false;
+	gameIsTape = gameIsDisk = gameIsMemory = gameIsCartridge = gameIsDock = gameIsPlus = cpcAuto = false;
 	specInsertDock(NULL, 0);
 	spec.drives.heads[0] = 1;
 	spec.drives.cylinders = 42;
@@ -2560,7 +2572,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	// Only a +3 and a Pentagon have a disk drive, each its own kind. A snapshot of a 128K's memory doesn't fit in a 48K, nor the other way round
 	model = wanted >= 0 && !gameIsDisk && (gameIsTape || !game || gameIsDock || specHas128((unsigned) wanted) == specHas128((unsigned) best)) ? (unsigned) wanted : (unsigned) best;
 	model = gameIsDock && !specHasDock(model) ? SPEC_TS2068 : model;
-	static const struct OptionChoice cpcModels[] = { { "464", CPC_464 }, { "664", CPC_664 }, { "6128", CPC_6128 },
+	static const struct OptionChoice cpcModels[] = { { "auto", CPC_MODELS }, { "464", CPC_464 }, { "664", CPC_664 }, { "6128", CPC_6128 },
 		{ "464plus", CPC_464PLUS }, { "6128plus", CPC_6128PLUS }, { "gx4000", CPC_GX4000 } };
 	if (!game && optionIs(environ_cb, "arq_z80_computer", "cpc")) {
 		isCpc = true;
@@ -2585,7 +2597,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 		model = optionIs(environ_cb, "arq_z80_sam_memory", "256k") ? 16 : optionIs(environ_cb, "arq_z80_sam_memory", "1536k") ? SAM_PAGES + SAM_PACK : SAM_PAGES;  // (pages of 16K)
 	}
 	if (isCpc) {
-		model = (unsigned) optionChoice(environ_cb, "arq_z80_cpc_model", cpcModels, 6, CPC_6128);
+		model = (unsigned) optionChoice(environ_cb, "arq_z80_cpc_model", cpcModels, 7, CPC_MODELS);
+		cpcAuto = model == CPC_MODELS && (gameIsDisk || gameIsTape) && !optionIs(environ_cb, "arq_z80_autostart", "disabled") && findPlusCartridge();
+		model = model == CPC_MODELS ? CPC_6128 : model;
 		// A disk needs a drive
 		model = gameIsDisk && !cpcHasDisk(model) ? (cpcIsPlus(model) ? CPC_6128PLUS : CPC_6128) : model;
 		model = gameIsPlus && !cpcIsPlus(model) ? CPC_6128PLUS : model;
@@ -2645,7 +2659,7 @@ void retro_unload_game(void) {
 	free(gameData);
 	gameData = NULL;
 	gameSize = 0;
-	gameIsTape = gameIsDisk = gameIsMemory = gameIsCartridge = gameIsDock = gameIsPlus = false;
+	gameIsTape = gameIsDisk = gameIsMemory = gameIsCartridge = gameIsDock = gameIsPlus = cpcAuto = false;
 	specInsertDock(NULL, 0);
 	loaded = false;
 	oskUse(NULL, 0);
@@ -2716,6 +2730,9 @@ bool retro_unserialize(const void* data, size_t size) {
 	memcpy(&from, (const uint8_t*) data + (isSam ? offsetof(struct SamState, pages) : isPc88 ? offsetof(struct Pc88State, mode) : isX1 ? offsetof(struct X1State, model) : isZx81 ? offsetof(struct Zx81State, model) : isCpc ? offsetof(struct CpcState, model) : offsetof(struct SpecState, model)), sizeof(from));
 	if (isPc88 && pc88Auto && (from == PC88_V2 || from == PC88_V1S)) {
 		pc88Found = (int) from;
+		model = from;
+	}
+	if (isCpc && cpcAuto && (from == CPC_6128 || from == CPC_6128PLUS)) {
 		model = from;
 	}
 	if (from != model) {

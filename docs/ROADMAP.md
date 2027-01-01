@@ -112,6 +112,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - `EX (SP),HL`: the shared Z80 writes the low byte first. The order can matter only where the two bytes are delayed
   differently.
 - The clock of the sound chip on Quicksilva's board for the ZX81. Here it's the ZON X-81's, half the CPU's.
+- How long a PC-8801's processor waits for its graphics in V1S while they're shown. Another emulator's notes say 42 clocks, as here, and its
+  code has 30, with 3 and not 1 once the picture is over. No real PC-8801 has been compared.
 - How long an X1's processor waits for its video memory. x1center's notes say that it takes turns with the picture. Here each has half
   of a character's time, and the waits that gives are on average those that another X1 emulator's tables have. No real X1 has been compared.
 - How long an X1's drive turns once its motor is let go, which its ROM relies on. Here 1.2 seconds, as MAME has it.

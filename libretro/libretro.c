@@ -2325,6 +2325,7 @@ static void insertTape(struct ArqTape* tape) {
 		return;
 	}
 	specInsertTape(tape);
+	spec.otherTapes = tapesCount() > 1;
 	gameIn48 = tape && specTapeIn48(tape, tapesName(tapesSave()));
 }
 

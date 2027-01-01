@@ -71,6 +71,7 @@ struct SpecState {
 	uint8_t tapeLevel, tapePlaying, tapeByHand, pollRow;
 	uint8_t tapeUnread;      // started by itself, and no loader has read it yet
 	uint8_t tapeIdle;        // frames since a loader last read it
+	uint16_t tapeEnded;      // the frame (its low bits) a loader first wanted more than the tape has; 0 when it hasn't
 	uint32_t tapeStarted;    // the block it started from
 	uint32_t pollClock, polls, polledHash, listens;
 	// The +3's disk controller, run up to diskClock and a part of a T-state
@@ -87,6 +88,7 @@ struct Spec {
 	// What isn't the machine's own state
 	uint8_t rom[4][0x4000];
 	struct ArqTape* tapeFile;
+	bool otherTapes;         // the game has more than this one
 	struct Upd765Drives drives;
 	struct Wd179xDrives betaDrives;
 	char program[13];        // what specLoadTape loads from the disk by name; empty when the disk starts by itself

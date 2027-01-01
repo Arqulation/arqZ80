@@ -846,7 +846,7 @@ static void portOut(uint16_t port, uint8_t value) {
 // its work with the tape's next block, and returns as it would.
 // The 2068s have the same code in their second ROM, at 0112.
 enum { LD_START = 0x056C, LD_START_2068 = 0x0112 };
-enum { LOADED_KEYS_OFF = 10, TYPED_KEYS_OFF = 50 };  // frames
+enum { LOADED_KEYS_OFF = 10, TYPED_KEYS_OFF = 50, CHANGE_FRAMES = 500 };  // frames
 
 static uint16_t loaderAt;
 
@@ -875,8 +875,16 @@ static bool loadBlock(void) {
 	}
 	uint32_t const block = arqTapePlays(file, M.tape.block);
 	if (block == file->count) {
-		// At the tape's end it's wound back, for a game whose later parts want the first again
+		// At the tape's end it's wound back, for a game whose later parts want the first again. One of several is left for
+		// a while first: the game may be asking for the next.
+		if (M.tape.block && spec.otherTapes) {
+			M.tapeEnded = M.tapeEnded ? M.tapeEnded : (uint16_t) (M.frames | 1);
+			if ((uint16_t) (M.frames + 1 - M.tapeEnded) <= CHANGE_FRAMES) {
+				return false;
+			}
+		}
 		if (M.tape.block) {
+			M.tapeEnded = 0;
 			arqTapeSeek(&M.tape, 0);
 			return loadBlock();
 		}
@@ -887,6 +895,7 @@ static bool loadBlock(void) {
 		return false;
 	}
 	arqTapeSeek(&M.tape, block + 1);
+	M.tapeEnded = 0;
 	M.keysOff = M.keysOff > LOADED_KEYS_OFF ? M.keysOff : LOADED_KEYS_OFF;
 	const uint8_t* const bytes = file->file + b->at;
 	uint8_t const flag = M.cpu.af_.byte.hi;
@@ -948,6 +957,7 @@ static bool loadBlock(void) {
 void specInsertTape(struct ArqTape* tape) {
 	specPlayTape(false);
 	spec.tapeFile = tape;
+	M.tapeEnded = 0;
 	arqTapeSeek(&M.tape, 0);
 }
 

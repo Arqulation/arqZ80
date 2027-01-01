@@ -104,8 +104,8 @@ static bool ends(const char* name, const char* with) {
 
 bool zx81AddTape(const uint8_t* data, size_t size, const char* name) {
 	uint32_t const before = zx81.programCount;
-	// (a .tzx's bytes are fewer than its own, and a .p gets a name)
-	uint8_t* const more = data && size ? realloc(zx81.tape, zx81.tapeSize + size + 1) : NULL;
+	// (a .tzx's bytes are fewer than its own, and a .p gets a name and perhaps its last byte)
+	uint8_t* const more = data && size ? realloc(zx81.tape, zx81.tapeSize + size + 2) : NULL;
 	if (!more) {
 		return false;
 	}
@@ -127,8 +127,13 @@ bool zx81AddTape(const uint8_t* data, size_t size, const char* name) {
 		bool const named = ends(name, ".p81") || ends(name, ".o") || ends(name, ".80");
 		zx81.tape[made] = 0xA6;
 		memcpy(zx81.tape + made + !named, data, size);
-		add(made, size + !named);
-		made += size + !named;
+		size_t bytes = size + !named;
+		// One that lacks its last byte: that's always the 80 which ends the variables, just before the address in E_LINE
+		if (!named && ends(name, ".p") && size > 0x74 && word(data + 11, 2) == 0x4009 + size + 1) {
+			zx81.tape[made + bytes++] = 0x80;
+		}
+		add(made, bytes);
+		made += bytes;
 	}
 	zx81.tapeSize = made;
 	return zx81.programCount > before;

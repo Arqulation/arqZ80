@@ -1683,7 +1683,7 @@ static bool findX1Roms(void) {
 
 // The archive in a path, which may have a file of it after a #; false when it has none
 static bool archiveOf(const char* path, char* archive, size_t size) {
-	const char* const hash = strrchr(path, '#');
+	const char* const hash = path_get_archive_delim(path);
 	snprintf(archive, size, "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (hash && archiveIs(archive)) {
 		return true;
@@ -1861,7 +1861,7 @@ static bool findRoms(unsigned wanted) {
 static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t room, bool* with48k, size_t* size) {
 	*with48k = false;
 	const char* const path = game->path ? game->path : "";
-	const char* const hash = strrchr(path, '#');
+	const char* const hash = path_get_archive_delim(path);
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {

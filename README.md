@@ -9,7 +9,7 @@ It runs the Sinclair ZX Spectrum 16K, 48K, 128K, +2, +2A and +3, their Timex rel
 starts by itself, on the model its name or its code asks for. A disk starts on the +3 or the CPC, whichever its folder's
 name or its contents say it's for, and a `.cdt` on the CPC; a folder or a name with Timex, TC2048, TC2068 or TS2068 in it picks that machine; Computer in the options settles it by hand.
 
-A game on several tapes, or both sides of one, is changed from the frontend's disk menu: put them in a zip or an `.m3u`, or start the file named "Side A", "Part 1" or "Tape 1" with the others beside it. A zip of X1 or PC-88 disks starts with the first that can start, by name, so a disk to save on may come before it; the next one is in the second drive.
+A game on several tapes, or both sides of one, is changed from the frontend's disk menu: put them in a zip or an `.m3u`, or start the file named "Side A", "Part 1" or "Tape 1" with the others beside it. A zip of X1 or PC-88 disks starts with the first that can start, by name, so a disk to save on may come before it; the next one is in the second drive. In the app's Load Game, left or right on a zip or `.7z` with several files lists them, to start with another.
 
 ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN. The `.tzx` files of a zip play one after another, for a game whose characters are on a tape of their own, and so do the tapes in an `.m3u`. Quicksilva's character and sound boards are there for the games that use them. So is the 8K of RAM that many add-ons put at 2000, once a program shows its own characters from it.
 

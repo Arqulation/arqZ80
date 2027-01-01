@@ -11,6 +11,8 @@ name or its contents say it's for, and a `.cdt` on the CPC; a folder or a name w
 
 A game on several tapes, or both sides of one, is changed from the frontend's disk menu: put them in a zip or an `.m3u`, or start the file named "Side A", "Part 1" or "Tape 1" with the others beside it. A zip of X1 or PC-88 disks starts with the first that can start, by name, so a disk to save on may come before it; the next one is in the second drive. In the app's Load Game, left or right on a zip or `.7z` with several files lists them, to start with another.
 
+A Spectrum or CPC tape can be a `.wav` recording too. Keep it in a folder named for its machine, such as `zxspectrum` or `amstradcpc`, or choose the machine in Computer: elsewhere a `.wav` is taken for an X1's.
+
 ZX81 and ZX80 tapes, `.tzx` ones too, are known by what's on them, and load at once. One that doesn't start itself is given RUN. The `.tzx` files of a zip play one after another, for a game whose characters are on a tape of their own, and so do the tapes in an `.m3u`. Quicksilva's character and sound boards are there for the games that use them. So is the 8K of RAM that many add-ons put at 2000, once a program shows its own characters from it.
 
 A Sharp X1's disks are `.d88`, `.mfm` and `.2d` ones, started by its own ROM. It has two drives, and many games want a disk in each: the second has the game's second disk by itself, and Second Disk Drive in the options puts another there. A few disks

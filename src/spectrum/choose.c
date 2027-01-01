@@ -68,6 +68,21 @@ bool specTapeIn48(const struct ArqTape* tape, const char* name) {
 	if (name && says(name, "128K")) {
 		return false;
 	}
+	// The 128's BASIC runs code of its own from 5B00 to 5BFF, so a first program that loads something there, by its header, can't
+	// have come from it
+	static const uint8_t header[3] = { 0x13, 0x00, 0x00 };
+	unsigned programs = 0;
+	for (size_t i = 0; i + 20 <= tape->size && programs < 2; i++) {
+		const uint8_t* const h = tape->file + i;
+		if (memcmp(h, header, sizeof(header)) || h[3] > 3) {
+			continue;
+		}
+		programs += !h[3];
+		unsigned const from = h[16] | h[17] << 8, to = from + (h[14] | h[15] << 8);
+		if (h[3] == 3 && from >= 0x4000 && from < 0x5C00 && to > 0x5B00 && to <= 0x10000) {
+			return true;
+		}
+	}
 	// 5B5C is where the 128's BASIC keeps what it last wrote to the paging port. It's 0 when the machine started in
 	// its 48 BASIC, so a game that pages by it would bring the 128's ROM in. Its uses: LD with A, BC, DE or HL, and
 	// the number in a BASIC line, as a PEEK has it.

@@ -2070,7 +2070,9 @@ static uint8_t* blankD88(bool high) {
 }
 
 static struct ArqDisk* openX1Disk(const uint8_t* data, size_t size, const char* name) {
-	return arqHasExtension(name, "2d") || (!*name && size == X1_BLANK) ? arqDiskOpenSectors(data, size, 2, 16, 1) : arqDiskOpenHigh(data, size);
+	// (And one that's named .d88, but hasn't its size where a .d88 has)
+	bool const sectors = size == X1_BLANK && (data[28] | data[29] << 8 | data[30] << 16 | (uint32_t) data[31] << 24) != size;
+	return arqHasExtension(name, "2d") || sectors ? arqDiskOpenSectors(data, size, 2, 16, 1) : arqDiskOpenHigh(data, size);
 }
 
 static size_t x1ChangesMost(const struct ArqDisk* disk, unsigned cylinders, unsigned heads) {

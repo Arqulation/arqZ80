@@ -628,10 +628,12 @@ void retro_set_environment(retro_environment_t cb) {
 	static const struct retro_controller_description pads[] = { { "Joystick", RETRO_DEVICE_JOYPAD } };
 	static const struct retro_controller_info info[] = { { pads, 1 }, { pads, 1 }, { NULL, 0 } };
 	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*) info);
-	// A CD isn't read into memory, nor an archive with one. Its sheets are, being small: RetroArch would unpack one alone from an
-	// archive for its path
+#ifdef ARQ_Z80_IN_APP
+	// The app needn't read a CD into memory, nor an archive with one. RetroArch must: for a path it unpacks a CD beside its archive,
+	// over the player's own file of that name, and deletes it at the end
 	static const struct retro_system_content_info_override whole[] = { { "chd|iso|ecm|zip|7z", true, false }, { NULL, false, false } };
 	cb(RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE, (void*) whole);
+#endif
 	keysOptions(optionDefinitions, "arq_z80_spec_key_", keyNames);
 	keysOptions(optionDefinitions, "arq_z80_cpc_key_", cpcKeyNames);
 	keysOptions(optionDefinitions, "arq_z80_zx81_key_", zx81KeyNames);

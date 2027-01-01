@@ -111,6 +111,7 @@ if(ARQ_Z80_APP)
 	arqulators_app(arq_z80-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
 		SOURCES libretro/libretro.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
 		LIBS arq_z80 arqulators-disks arqulators-tapes arqulators-disc arqulators-libretro)
+	target_compile_definitions(arq_z80-app PRIVATE ARQ_Z80_IN_APP)
 endif()
 
 # Drives the libretro core like a frontend and checks save states replay exactly

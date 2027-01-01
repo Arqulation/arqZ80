@@ -112,7 +112,8 @@ under `src/`. Arqulators holds what other emulators can use too.
 - `EX (SP),HL`: the shared Z80 writes the low byte first. The order can matter only where the two bytes are delayed
   differently.
 - The clock of the sound chip on Quicksilva's board for the ZX81. Here it's the ZON X-81's, half the CPU's.
-- How long an X1's processor waits for its video memory. x1center's notes only say that it's a few dots. Here it doesn't.
+- How long an X1's processor waits for its video memory. x1center's notes say that it takes turns with the picture. Here each has half
+  of a character's time, and the waits that gives are on average those that another X1 emulator's tables have. No real X1 has been compared.
 - How long an X1's drive turns once its motor is let go, which its ROM relies on. Here 1.2 seconds, as MAME has it.
 - How long Western Digital's controllers are busy with a RESTORE at the first track. The data sheet ends it at once, but two
   X1 games wait to see it busy: here 32 microseconds.

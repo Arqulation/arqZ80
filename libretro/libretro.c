@@ -680,7 +680,7 @@ unsigned retro_api_version(void) {
 void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
-	info->library_version = "1.0";
+	info->library_version = "1.0.1";
 	info->valid_extensions = CD_IMAGES "|tap|tzx|cdt|wav|z80|sna|dsk|mgt|ipf|trd|scl|d88|mfm|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80|zip|7z";
 	info->need_fullpath = false;
 	info->block_extract = false;   // (so a tape or a disk in an archive has its own hash and patches; a CD is found in its archive anyway)

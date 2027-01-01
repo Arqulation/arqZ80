@@ -2345,7 +2345,14 @@ static void insertBlankTape(struct ArqTapeRecord* record, struct ArqTape* tape, 
 
 // Whether a recording is taken for the X1's: it says nothing of its computer itself
 static bool samplesAreX1(const char* path) {
-	return !optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc") && computerOfPath(path ? path : "") != COMPUTER_CPC;
+	static const char* const others[] = { "spectrum", "cpc", "zx81", "zx80", "pc88", "sam" };
+	for (size_t i = 0; i < sizeof(others) / sizeof(*others); i++) {
+		if (optionIs(environ_cb, "arq_z80_computer", others[i])) {
+			return false;
+		}
+	}
+	enum Computer const folder = computerOfPath(path ? path : "");
+	return optionIs(environ_cb, "arq_z80_computer", "x1") || folder == COMPUTER_UNKNOWN || folder == COMPUTER_X1;
 }
 
 static bool openTapes(const struct retro_game_info* game) {
@@ -2361,8 +2368,8 @@ static int tapeModel(const struct retro_game_info* game, const struct ArqTape* t
 		return PC88_V2;
 	}
 	if (tape && tape->samples) {
-		isX1 = samplesAreX1(path);
-		return isX1 ? X1_PLAIN : -1;
+		isX1 = true;
+		return X1_PLAIN;
 	}
 	if (optionIs(environ_cb, "arq_z80_computer", "sam") || (samTapeIs(tape) && !optionIs(environ_cb, "arq_z80_computer", "spectrum") && !optionIs(environ_cb, "arq_z80_computer", "cpc"))) {
 		isSam = true;

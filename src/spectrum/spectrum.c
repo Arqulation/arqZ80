@@ -891,11 +891,14 @@ static bool loadBlock(void) {
 	const uint8_t* const bytes = file->file + b->at;
 	uint8_t const flag = M.cpu.af_.byte.hi;
 	bool const load = M.cpu.af_.byte.lo & 1;
-	uint8_t parity = bytes[0], last = bytes[0];
+	// (Z' is reset for the first byte, which is compared with the kind asked for. A loader of a program's own that comes in
+	// after that, with Z' set, gets any block, and that byte with the rest.)
+	bool const any = M.cpu.af_.byte.lo & 0x40;
+	uint8_t parity = any ? 0 : bytes[0], last = bytes[0];
 	uint16_t ix = M.cpu.ix.word, left = M.cpu.de.word;
 	bool good = false;
-	if (bytes[0] == flag) {
-		uint32_t at = 1;
+	if (any || bytes[0] == flag) {
+		uint32_t at = !any;
 		bool same = true;
 		while (left && at < b->size && same) {
 			last = bytes[at++];
@@ -915,6 +918,10 @@ static bool loadBlock(void) {
 			parity ^= last;
 			good = !parity;
 		}
+	}
+	if (any || bytes[0] == flag) {
+		// The ROM leaves Z' set after the first byte, and such a loader counts on it
+		M.cpu.af_.byte.lo = 0x44 | (load ? 1 : 0);
 	}
 	M.cpu.ix.word = ix;
 	M.cpu.de.word = left;
@@ -975,11 +982,29 @@ bool specCharKey(char c, uint8_t key[2]) {
 	return at || symbol;
 }
 
+// A tape without a program in BASIC, whose first file is bytes: LOAD "" passes over those for ever, and its instructions
+// say LOAD "" CODE
+static bool tapeIsCode(void) {
+	const struct ArqTape* const file = spec.tapeFile;
+	int first = -1;
+	for (uint32_t i = 0; file && i < file->count; i++) {
+		const struct ArqTapeBlock* const b = &file->blocks[i];
+		if (b->kind == ARQ_TAPE_DATA && b->size == 19 && !file->file[b->at]) {
+			int const kind = file->file[b->at + 1];
+			if (!kind) {
+				return false;  // whatever its speed
+			}
+			first = first < 0 && arqTapeStandard(b) ? kind : first;
+		}
+	}
+	return first == 3;
+}
+
 static unsigned typedKeys(void) {
 	if (M.typingAtMenu == AT_TRDOS) {
 		return TRDOS_KEYS + (spec.program[0] ? 2 + (unsigned) strlen(spec.program) + 2 : 0);
 	}
-	return spec.program[0] ? 2 + (unsigned) (sizeof(loadWord) - 1 + strlen(spec.program)) + 2 : M.typingAtMenu ? 1 : 4;
+	return spec.program[0] ? 2 + (unsigned) (sizeof(loadWord) - 1 + strlen(spec.program)) + 2 : M.typingAtMenu ? 1 : tapeIsCode() ? 6 : 4;
 }
 
 static void typedKey(unsigned n, uint8_t key[2]) {
@@ -998,7 +1023,8 @@ static void typedKey(unsigned n, uint8_t key[2]) {
 		return;
 	}
 	if (!spec.program[0]) {
-		memcpy(key, M.typingAtMenu ? typed128[0] : typed48[(n - 1) & 3], 2);
+		static const uint8_t code[3][2] = { { SPEC_CAPS, SPEC_SYMBOL }, { SPEC_I, NO_KEY }, { SPEC_ENTER, NO_KEY } };
+		memcpy(key, M.typingAtMenu ? typed128[0] : n > 3 && tapeIsCode() ? code[(n - 4) % 3] : typed48[(n - 1) & 3], 2);
 		return;
 	}
 	unsigned const word = sizeof(loadWord) - 1, name = (unsigned) strlen(spec.program);
@@ -1020,6 +1046,7 @@ static void typedKey(unsigned n, uint8_t key[2]) {
 
 void specLoadTape(bool in48) {
 	spec.program[0] = 0;
+	in48 |= tapeIsCode() && !spec.drives.disk[0];
 	if (plus3 && !in48 && spec.drives.disk[0]) {
 		specDiskProgram(spec.drives.disk[0], spec.drives.side[0], spec.program);
 	}

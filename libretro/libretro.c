@@ -2680,7 +2680,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 		const char* const from = game->path ? game->path : "";
 		bool const isTimex = arqHasExtension(name, "bin") && computerOfPath(from) != COMPUTER_CPC &&
 			(specTimexNamed(from) >= 0 || (gameSize >= 0x2000 && gameSize <= 0x10000 && gameData[0] <= 2 && (gameData[1] == 1 || gameData[1] == 2)));
-		if ((arqHasExtension(name, "cpr") || arqHasExtension(name, "bin")) && !isTimex) {
+		// (Some .cpr files are called .dsk)
+		bool const isCpr = gameSize > 12 && !memcmp(gameData, "RIFF", 4) && !memcmp(gameData + 8, "AMS!", 4);
+		if (isCpr || ((arqHasExtension(name, "cpr") || arqHasExtension(name, "bin")) && !isTimex)) {
 			gameIsPlus = isCpc = cpcInsertCartridge(gameData, gameSize);
 			best = gameIsPlus ? CPC_6128PLUS : -1;
 		} else if (arqHasExtension(name, "dck") || isTimex) {

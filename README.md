@@ -74,7 +74,7 @@ They go in the system folder, and are known by their contents, whatever they're 
 | Timex TC2048 | `tc2048.rom` |
 | Timex TC2068, TS2068 | `tc2068-0.rom`, `tc2068-1.rom` |
 | Pentagon | `128p-0.rom`, `128p-1.rom` (the same as `128-1.rom`), `trdos.rom` (TR-DOS 5.03) |
-| CPC 464 | `cpc464.rom` |
+| CPC 464 | `cpc464.rom`, and for disks, on the drive that was sold for it, `cpc_amsdos.rom` |
 | CPC 664 | `cpc664.rom`, `cpc_amsdos.rom` |
 | CPC 6128 | `cpc6128.rom`, `cpc_amsdos.rom` |
 | ZX81 | `zx81.rom` |

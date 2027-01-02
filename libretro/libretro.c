@@ -210,8 +210,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"16K has the RAM pack on the back, which most programs need. 1K is the ZX81 or ZX80 alone. Applies on Restart.",
 		NULL, "system", { { "16k", "16K" }, { "1k", "1K" }, { NULL, NULL } }, "16k" },
 	{ "arq_z80_cpc_model", "Amstrad CPC Model", "Model",
-		"Each needs its ROM in the system folder, and the 664 and 6128 the disk drive's (cpc_amsdos.rom). The Plus ones need "
-		"their own cartridge there instead (cpc_plus.cpr), when the game isn't on one. The 464s have no disk drive. A cartridge runs on a 6128 Plus unless "
+		"Each needs its ROM in the system folder, and disks the drive's (cpc_amsdos.rom), as the 664 and 6128 always do. The Plus ones need "
+		"their own cartridge there instead (cpc_plus.cpr), when the game isn't on one. A 464 gets its disk drive with a disk. A cartridge runs on a 6128 Plus unless "
 		"another with a slot for it is chosen. Auto is a 6128, which starts again as a 6128 Plus when a disk or a tape asks for one and "
 		"its cartridge is there. Applies when a game is loaded.",
 		NULL, "system", { { "auto", "Auto" }, { "464", "464" }, { "664", "664" }, { "6128", "6128" }, { "464plus", "464 Plus" }, { "6128plus", "6128 Plus" },
@@ -1604,7 +1604,7 @@ static bool findPlusCartridge(void) {
 }
 
 static bool findCpcRoms(unsigned wanted) {
-	static const char* const names[CPC_MODELS] = { "464", "664", "6128" };
+	static const char* const names[CPC_MODELS] = { [CPC_464] = "464", [CPC_664] = "664", [CPC_6128] = "6128", [CPC_464DRIVE] = "464" };
 	if (cpcIsPlus(wanted)) {
 		if (gameIsPlus || findPlusCartridge()) {
 			return true;
@@ -2756,7 +2756,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		cpcAuto = model == CPC_MODELS && (gameIsDisk || gameIsTape) && !optionIs(environ_cb, "arq_z80_autostart", "disabled") && findPlusCartridge();
 		model = model == CPC_MODELS ? CPC_6128 : model;
 		// A disk needs a drive
-		model = gameIsDisk && !cpcHasDisk(model) ? (cpcIsPlus(model) ? CPC_6128PLUS : CPC_6128) : model;
+		model = gameIsDisk && !cpcHasDisk(model) ? (cpcIsPlus(model) ? CPC_6128PLUS : CPC_464DRIVE) : model;
 		model = gameIsPlus && !cpcIsPlus(model) ? CPC_6128PLUS : model;
 		// A console with no keyboard only plays cartridges
 		model = !gameIsPlus && model == CPC_GX4000 ? CPC_6128PLUS : model;

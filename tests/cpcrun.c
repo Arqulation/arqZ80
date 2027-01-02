@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-// Runs a CPC with no frontend: cpcrun <464|664|6128> <its ROM> <AMSDOS ROM, or -> <picture.ppm> [disk or tape]
+// Runs a CPC with no frontend: cpcrun <464|464drive|664|6128> <its ROM> <AMSDOS ROM, or -> <picture.ppm> [disk or tape]
 //   or <464plus|6128plus|gx4000> <cartridge> - <picture.ppm> [disk or tape]
 //   CPCRUN_FRAMES=n   how long (200)
 //   CPCRUN_CRTC=n     the 6845's type (0)
@@ -41,7 +41,7 @@ int main(int argc, char** argv) {
 	if (argc < 5) {
 		return 2;
 	}
-	unsigned const model = !strcmp(argv[1], "464") ? CPC_464 : !strcmp(argv[1], "664") ? CPC_664 :
+	unsigned const model = !strcmp(argv[1], "464") ? CPC_464 : !strcmp(argv[1], "464drive") ? CPC_464DRIVE : !strcmp(argv[1], "664") ? CPC_664 :
 		!strcmp(argv[1], "464plus") ? CPC_464PLUS : !strcmp(argv[1], "6128plus") ? CPC_6128PLUS : !strcmp(argv[1], "gx4000") ? CPC_GX4000 : CPC_6128;
 	static uint8_t file[4 << 20];
 	if (cpcIsPlus(model)) {

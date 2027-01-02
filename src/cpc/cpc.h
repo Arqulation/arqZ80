@@ -21,7 +21,8 @@
 enum { CPC_WIDTH = 768, CPC_HEIGHT = 272 };
 enum { CPC_HZ = 4000000, CPC_SOUND_MOST = 1200 };
 
-enum CpcModel { CPC_464, CPC_664, CPC_6128, CPC_464PLUS, CPC_6128PLUS, CPC_GX4000, CPC_MODELS };
+// (The last is a 464 with the disk drive that was sold for it. Save states have these numbers.)
+enum CpcModel { CPC_464, CPC_664, CPC_6128, CPC_464PLUS, CPC_6128PLUS, CPC_GX4000, CPC_464DRIVE, CPC_MODELS };
 
 // A key: its line of the keyboard times 8, and its bit there. Line 9 also has the first joystick. Its fire 1 here is the
 // button of a joystick with one, which Amstrad's own manual calls fire 2.

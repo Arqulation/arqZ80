@@ -14,7 +14,7 @@ struct Cpc cpc;
 unsigned cpcRoms(unsigned model, uint32_t crcs[3]) {
 	static const uint32_t roms[CPC_MODELS][3] = {
 		[CPC_464] = { 0x815752DF, 0x7D9A3BAC }, [CPC_664] = { 0x3F5A6DC4, 0x32FEE492, 0x1FE22ECD },
-		[CPC_6128] = { 0x0219BB74, 0xCA6AF63D, 0x1FE22ECD },
+		[CPC_6128] = { 0x0219BB74, 0xCA6AF63D, 0x1FE22ECD }, [CPC_464DRIVE] = { 0x815752DF, 0x7D9A3BAC, 0x1FE22ECD },
 	};
 	memcpy(crcs, roms[model], sizeof(roms[model]));
 	return cpcIsPlus(model) ? 0 : cpcHasDisk(model) ? 3 : 2;
@@ -25,7 +25,7 @@ bool cpcHasDisk(unsigned model) {
 }
 
 bool cpcIsPlus(unsigned model) {
-	return model >= CPC_464PLUS;
+	return model >= CPC_464PLUS && model <= CPC_GX4000;
 }
 
 bool cpcInsertCartridge(const uint8_t* data, size_t size) {

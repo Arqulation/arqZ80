@@ -2567,7 +2567,11 @@ static bool start(void) {
 void retro_reset(void) {
 	if (loaded) {
 		bool const was = pc88Tall();
+		// The disk stays where it stopped. A game's check that needs some luck with that would else fail at each restart
+		uint32_t* const angle = isCpc ? &cpc.m.disk.angle : &spec.m.disk.angle;
+		uint32_t const at = *angle;
 		start();
+		*angle = at;
 		monitorChanged ^= isPc88 && pc88Tall() != was;
 	}
 }

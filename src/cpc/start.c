@@ -13,12 +13,12 @@
 // the files the directory hides come last, BASIC programs come before machine code, and DISC and DISK first. What
 // isn't a program is left out, and one that another BASIC program loads comes after it.
 
-enum { ENTRIES = 64, SECTORS = 9, LOOKED_AT = 8 * DISK_SECTOR };
+enum { ENTRIES = 64, SECTORS = 9, LOOKED_AT = 32 * DISK_SECTOR };   // (16 KB is all that a file's first entry has)
 
 struct Program {
 	char name[9], type[4];
 	unsigned rank, reserved;
-	uint8_t blocks[4], records;
+	uint8_t blocks[16], records;
 };
 
 static unsigned rank(const char* name, const char* type, bool hidden) {
@@ -33,7 +33,7 @@ static unsigned rank(const char* name, const char* type, bool hidden) {
 // The start of a program's file; how many bytes of it there are
 static unsigned readProgram(struct ArqDisk* disk, unsigned side, const struct Program* p, uint8_t out[LOOKED_AT]) {
 	unsigned size = 0;
-	for (unsigned i = 0; i < 8 && size < p->records * 128u; i++) {
+	for (unsigned i = 0; i < LOOKED_AT / DISK_SECTOR && size < p->records * 128u; i++) {
 		unsigned const sector = p->blocks[i / 2] * 2u + i % 2;
 		unsigned first;
 		if (!p->blocks[i / 2] || !diskSector(disk, side, p->reserved + sector / SECTORS, sector % SECTORS, out + size, &first)) {
@@ -51,6 +51,15 @@ static bool hasHeader(const uint8_t* file, unsigned size) {
 		sum += file[i];
 	}
 	return sum && sum == (file[67] | (unsigned) file[68] << 8);
+}
+
+// A protected BASIC program is in code: AMSDOS has two tables that it goes round for each 128 bytes, 11 long and 13
+static void decode(uint8_t* file, unsigned size) {
+	enum { FIRST = 11, SECOND = 13 };
+	const uint8_t* const table = cpcIsPlus(cpc.m.model) ? cpc.cartridge[3] + 0x1378 : cpc.rom[2] + 0x1281;
+	for (unsigned i = 128; i < size; i++) {
+		file[i] ^= table[i % 128 % FIRST] ^ table[FIRST + i % 128 % SECOND];
+	}
 }
 
 static bool sameLetters(const uint8_t* text, const char* name, unsigned length) {
@@ -76,12 +85,23 @@ static bool runs(const struct Program* p, const uint8_t* file, unsigned size) {
 	return i < size && isdigit(file[i]) && strcmp(p->type, "BIN");
 }
 
-// Whether a BASIC program has another's name in quotes, with the ! that keeps its loading quiet or without
-static bool names(const uint8_t* file, unsigned size, const char* name) {
-	unsigned const length = (unsigned) strlen(name);
-	for (unsigned i = 128; i + length + 2 < size; i++) {
-		unsigned const at = i + 1 + (file[i + 1] == '!');
-		if (file[i] == '"' && sameLetters(file + at, name, length) && (file[at + length] == '"' || file[at + length] == '.')) {
+// Whether a BASIC program has another's name in quotes, with its type or without, maybe with spaces after it, and with the
+// ! that keeps its loading quiet or without
+static bool names(const uint8_t* file, unsigned size, const struct Program* p) {
+	unsigned const length = (unsigned) strlen(p->name), type = (unsigned) strlen(p->type);
+	for (unsigned i = 128; i + length + type + 4 < size; i++) {
+		unsigned end = i + 1 + (file[i + 1] == '!');
+		if (file[i] != '"' || !sameLetters(file + end, p->name, length)) {
+			continue;
+		}
+		end += length;
+		if (file[end] == '.' && sameLetters(file + end + 1, p->type, type)) {
+			return true;
+		}
+		while (end < size - 1 && file[end] == ' ') {
+			end++;
+		}
+		if (file[end] == '"' || !file[end]) {   // (the line's end closes them too)
 			return true;
 		}
 	}
@@ -134,27 +154,54 @@ void cpcDiskCommand(struct ArqDisk* disk, unsigned side, char command[24]) {
 		memcpy(p->blocks, entry + 16, sizeof(p->blocks));
 		count += p->rank != 0;
 	}
-	unsigned loadedBy[ENTRIES] = { 0 };
+	uint64_t leadsTo[ENTRIES] = { 0 };   // the others each BASIC program loads, a bit each
 	for (unsigned i = 0; i < count; i++) {
 		unsigned const size = readProgram(disk, side, &programs[i], file);
 		if (!runs(&programs[i], file, size)) {
 			programs[i].rank = 0;
 		}
-		for (unsigned j = 0; j < count && hasHeader(file, size) && file[18] < 2; j++) {
-			loadedBy[j] += i != j && names(file, size, programs[j].name);
+		if (!hasHeader(file, size) || file[18] > 1) {
+			continue;
+		}
+		if (file[18]) {
+			decode(file, size);
+		}
+		for (unsigned j = 0; j < count; j++) {
+			leadsTo[i] |= (uint64_t) (i != j && names(file, size, &programs[j])) << j;
 		}
 	}
-	unsigned best = 0, chosen = 0;
+	// And those that they load in turn
+	for (unsigned k = 0; k < count; k++) {
+		for (unsigned i = 0; i < count; i++) {
+			leadsTo[i] |= leadsTo[i] >> k & 1 ? leadsTo[k] : 0;
+		}
+	}
+	// One that leads back to what loads it is no later than that: a menu's programs load the menu again
+	bool loaded[ENTRIES] = { false };
 	for (unsigned i = 0; i < count; i++) {
-		unsigned const r = programs[i].rank ? programs[i].rank * 2 + !loadedBy[i] : 0;
+		for (unsigned j = 0; j < count; j++) {
+			loaded[j] |= (leadsTo[i] >> j & 1) && !(leadsTo[j] >> i & 1);
+		}
+	}
+	unsigned best = 0, chosen = 0, rankFirst = 0;
+	for (unsigned i = 0; i < count; i++) {
+		unsigned const r = programs[i].rank ? programs[i].rank * 2 + !loaded[i] : 0;
 		if (r > best) {
 			best = r;
 			chosen = i;
 		}
+		rankFirst = programs[i].rank > programs[rankFirst].rank ? i : rankFirst;
+	}
+	// BASIC that was given machine code's type is still BASIC: one that loads the first of the BASIC programs comes before it
+	for (unsigned i = 0; i < count && best; i++) {
+		if (programs[i].rank == 20 && !loaded[i] && (leadsTo[i] >> rankFirst & 1) && !(leadsTo[rankFirst] >> i & 1)) {
+			chosen = i;
+			break;
+		}
 	}
 	// RUN and a name alone looks for the file without a type before the others of that name, so that's the one the box meant
 	for (unsigned i = 0; i < count && best; i++) {
-		if (programs[i].rank && !programs[i].type[0] && !loadedBy[i] && !strcmp(programs[i].name, programs[chosen].name)) {
+		if (programs[i].rank && !programs[i].type[0] && !loaded[i] && !strcmp(programs[i].name, programs[chosen].name)) {
 			chosen = i;
 			break;
 		}

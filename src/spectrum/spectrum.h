@@ -151,7 +151,7 @@ bool specCharKey(char c, uint8_t key[2]);
 void specPlayTape(bool play);
 void specRewindTape(void);
 
-// A .z80 or .sna snapshot. specSnapshotModel says which machine it needs (-1 if it isn't one); specSnapshot
+// A .z80, .sna or .szx snapshot. specSnapshotModel says which machine it needs (-1 if it isn't one); specSnapshot
 // loads it into that machine, powered on.
 int specSnapshotModel(const uint8_t* data, size_t size);
 bool specSnapshot(const uint8_t* data, size_t size);

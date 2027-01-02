@@ -8,7 +8,7 @@
 #include <string.h>
 #include <time.h>
 
-// specrun <folder of ROMs> <file>...: runs each .tap, .tzx, .z80 or .sna with no frontend and prints, a line a
+// specrun <folder of ROMs> <file>...: runs each .tap, .tzx, .z80, .sna or .szx with no frontend and prints, a line a
 // file, the model, the picture's hash at the end, how many of the last 200 frames changed it, whether pressing
 // keys and the joystick changed it from what it would have been, how far the tape got, and the frames a second.
 //   SPECRUN_FRAMES=n     how long (3000)

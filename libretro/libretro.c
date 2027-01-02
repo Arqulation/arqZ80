@@ -681,7 +681,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
 	info->library_name = "arqZ80";
 	info->library_version = "1.0.1";
-	info->valid_extensions = CD_IMAGES "|tap|tzx|cdt|wav|z80|sna|dsk|mgt|ipf|trd|scl|d88|mfm|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80|zip|7z";
+	info->valid_extensions = CD_IMAGES "|tap|tzx|cdt|wav|z80|sna|szx|dsk|mgt|ipf|trd|scl|d88|mfm|2d|t88|cmt|n80|m3u|rom|dck|cpr|bin|p|p81|81|o|80|zip|7z";
 	info->need_fullpath = false;
 	info->block_extract = false;   // (so a tape or a disk in an archive has its own hash and patches; a CD is found in its archive anyway)
 }
@@ -1865,7 +1865,7 @@ static uint8_t* gameFile(const struct retro_game_info* game, char* name, size_t 
 	char archive[4096];
 	snprintf(archive, sizeof(archive), "%.*s", hash ? (int) (hash - path) : (int) strlen(path), path);
 	if (path_is_compressed_file(archive)) {
-		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|wav|t88|cmt|n80|z80|sna|dsk|mgt|ipf|trd|scl|d88|mfm|2d|rom|dck|cpr|bin|p|p81|81|o|80");
+		struct string_list* const list = file_archive_get_file_list(archive, "tap|tzx|cdt|wav|t88|cmt|n80|z80|sna|szx|dsk|mgt|ipf|trd|scl|d88|mfm|2d|rom|dck|cpr|bin|p|p81|81|o|80");
 		const char* pick = NULL;
 		for (size_t i = 0; list && i < list->size; i++) {
 			const char* const file = list->elems[i].data;
@@ -2695,7 +2695,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		} else if (arqHasExtension(name, "rom")) {
 			gameIsCartridge = true;
 			best = SPEC_48K;
-		} else if (arqHasExtension(name, "z80") || arqHasExtension(name, "sna")) {
+		} else if (arqHasExtension(name, "z80") || arqHasExtension(name, "sna") || arqHasExtension(name, "szx")) {
 			best = specSnapshotModel(gameData, gameSize);
 			// Without a Pentagon's ROMs a 128K runs what uses only its memory and sound
 			best = best == SPEC_PENTAGON && !(findRom(0x124AD9E0, 0x4000, spec.rom[0]) && findRom(0x10751ABA, 0x4000, spec.rom[2])) ? SPEC_128K : best;

@@ -225,14 +225,55 @@ static inline void put(uint8_t* to, uint64_t dots, uint8_t colour) {  // where t
 	memcpy(to, &was, 8);
 }
 
+static uint8_t textAt(unsigned i) {
+	uint16_t const at = (uint16_t) (D.address[3] + i);
+	return at >= 0xF000 && pc88FastText() ? M.fast[at & 0xFFF] : M.ram[at];
+}
+
+// Whether a word is in a row, in capitals or not. 40 columns have every other character
+static unsigned rowSays(unsigned row, const char* word, unsigned from, unsigned step) {
+	for (unsigned at = from; at < T.columns; at++) {
+		unsigned i = 0;
+		while (word[i] && at + i * step < T.columns && (textAt(row + at + i * step) | 0x20) == (word[i] | 0x20)) {
+			i++;
+		}
+		if (!word[i]) {
+			return at + i * step;
+		}
+	}
+	return 0;
+}
+
+// BASIC's names of the function keys, on the last row
+static bool keysRow(unsigned row) {
+	return rowSays(row, "load", 0, 1) && rowSays(row, "auto", 0, 1) && rowSays(row, "list", 0, 1);
+}
+
+bool pc88VideoAsksV1(void) {
+	unsigned const row = T.columns + T.attributes * 2u;
+	bool asks = false;
+	for (unsigned y = 0; (T.status & TEXT_ON) && T.fetching && y < T.rows; y++) {
+		for (unsigned step = 1; step <= 2; step++) {
+			if (rowSays(y * row, "V2", 0, step)) {
+				return false;
+			}
+			unsigned const after = rowSays(y * row, "V1", 0, step), mode = after ? rowSays(y * row, "mode", after, step) : 0;
+			asks = asks || (mode && mode <= after + 5 * step);
+		}
+	}
+	return asks;
+}
+
 bool pc88VideoIsBlank(void) {
 	// (Text that's all black says nothing: BASIC's, on a computer that isn't the one its program set the colours for)
 	unsigned const row = T.columns + T.attributes * 2u;
 	bool text = false, black = false, seen = T.kind != KIND_COLOUR;
 	for (unsigned i = 0; (T.status & TEXT_ON) && T.fetching && i < row * T.rows; i++) {
-		uint16_t const at = (uint16_t) (D.address[3] + i);
-		uint8_t const byte = at >= 0xF000 && pc88FastText() ? M.fast[at & 0xFFF] : M.ram[at];
+		uint8_t const byte = textAt(i);
 		unsigned const column = i % row;
+		if (!column && i == row * (T.rows - 1u) && !text && keysRow(i)) {
+			break;
+		}
 		if (column < T.columns) {
 			text = text || (byte && byte != ' ');
 		} else if ((column - T.columns) % 2 && (byte & 8)) {

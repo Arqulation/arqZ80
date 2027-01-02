@@ -661,6 +661,10 @@ void pc88RunFrame(void) {
 	bool const old = M.digital == 0xFF && !M.analogue && !M.mouse.modeRead, none = !M.digital && !M.analogue && !reads;
 	unsigned const next = M.digitalFor + (old || (none && M.frames & 1));
 	M.digitalFor = (uint8_t) (!old && (!none || (next % 16 == 15 && !pc88VideoIsBlank())) ? 0 : next < 0xFF ? next : 0xFF);
+	// Some look at the mode, say that it should be V1 and stop
+	if (M.mode == PC88_V2 && M.frames % 32 == 0 && pc88VideoAsksV1()) {
+		M.digitalFor = 0xFF;
+	}
 	// One that ran for a while and began the computer's ROM again has crashed, too fast for its own timing. (A disk that starts nothing
 	// may do so every second)
 	M.sub.since += M.sub.since < 0xFF && M.frames & 1;

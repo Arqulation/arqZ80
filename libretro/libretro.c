@@ -222,7 +222,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "system", { { "auto", "Auto" }, { "x1", "X1" }, { "turbo", "X1 turbo" }, { "turboz", "X1 turbo Z" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_pc88_mode", "PC-88 Mode", "Mode",
 		"The switch on the front of the PC-8801mkIISR. V2 is for games of 1985 and after, and V1S or V1H for those made for the PC-8801s before it. Auto starts in V2, "
-		"and again in V1S if the game sets its colours as those did or shows nothing for about ten seconds; pick V1S for an older game that still doesn't run. N is for the PC-8001's programs, and N80 for the PC-8001mkII's, with that computer's ROM (n80_2.rom); N80SR for the PC-8001mkIISR's (n80_3.rom). Applies on Restart.",
+		"and again in V1S if the game sets its colours as those did, says it's for V1 or shows nothing for about ten seconds; pick V1S for an older game that still doesn't run. N is for the PC-8001's programs, and N80 for the PC-8001mkII's, with that computer's ROM (n80_2.rom); N80SR for the PC-8001mkIISR's (n80_3.rom). Applies on Restart.",
 		NULL, "system", { { "auto", "Auto" }, { "v2", "V2" }, { "v1h", "V1H (Fast)" }, { "v1s", "V1S (Standard)" }, { "n", "N" }, { "n80", "N80 (PC-8001mkII)" }, { "n80sr", "N80SR (PC-8001mkIISR)" }, { NULL, NULL } }, "auto" },
 	{ "arq_z80_pc88_speed", "PC-88 Speed", "Speed",
 		"The processor's. 8 MHz is as on the models of 1986 and after, for programs that are slow or need one of those: many games run too fast with it. Auto: 8 MHz for a CD-ROM, which is made for it. Applies on Restart.",

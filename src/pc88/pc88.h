@@ -232,7 +232,7 @@ void pc88Reset(void);
 void pc88RunFrame(void);
 // The program is made for V1, and the machine is in V2: it gives the palette the values of before the mkIISR (an analogue
 // colour takes two writes, and one of those always has bit 6), or it has come to nothing, as one does that calls what's
-// elsewhere in V2's ROM
+// elsewhere in V2's ROM, or it says so
 bool pc88WantsV1(void);
 void pc88InsertDisk(unsigned drive, struct ArqDisk* disk);
 bool pc88MouseUsed(void);
@@ -302,7 +302,8 @@ bool pc88SoundInterrupt(bool silent);   // silent: port 32 keeps the one built i
 
 void pc88VideoReset(void);
 void pc88VideoLine(void);       // draws the line that starts now, and brings its text
-bool pc88VideoIsBlank(void);    // there's no text, and the graphics show one colour alone
+bool pc88VideoAsksV1(void);     // the text says to use V1 mode, and nothing of V2
+bool pc88VideoIsBlank(void);    // there's no text but the function keys' names, and the graphics show one colour alone
 uint32_t pc88VideoDots(void);   // how many a line has
 unsigned pc88VideoLines(void);
 void pc88VideoLoaded(void);

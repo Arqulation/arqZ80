@@ -199,11 +199,14 @@ void cpcDiskCommand(struct ArqDisk* disk, unsigned side, char command[24]) {
 			break;
 		}
 	}
-	// RUN and a name alone looks for the file without a type before the others of that name, so that's the one the box meant
-	for (unsigned i = 0; i < count && best; i++) {
-		if (programs[i].rank && !programs[i].type[0] && !loaded[i] && !strcmp(programs[i].name, programs[chosen].name)) {
-			chosen = i;
-			break;
+	// RUN and a name alone looks for a file without a type, then BASIC's and then machine code's, so the first of those with
+	// the name is the one the box meant, hidden or not
+	static const char* const order[] = { "", "BAS", "BIN" };
+	unsigned const named = chosen;
+	for (unsigned k = 0; k < 3 && best && chosen == named && strcmp(programs[named].type, order[k]); k++) {
+		for (unsigned i = 0; i < count && chosen == named; i++) {
+			bool const same = !strcmp(programs[i].type, order[k]) && !strcmp(programs[i].name, programs[named].name);
+			chosen = programs[i].rank && !loaded[i] && same ? i : chosen;
 		}
 	}
 	if (best) {

@@ -4,8 +4,10 @@
 #include "spectrum.h"
 
 #include <string.h>
+#include <zlib.h>
 
-// Snapshots: .z80 (its three versions, by worldofspectrum.org/faq/reference/z80format.htm) and .sna.
+// Snapshots: .z80 (its three versions, by worldofspectrum.org/faq/reference/z80format.htm), .sna, and .szx (ZX-State,
+// by spectaculator.com/docs/zx-state/).
 
 enum { SNA_48K = 49179, SNA_128K = 131103, SNA_128K_LONG = 147487 };
 
@@ -17,7 +19,201 @@ static bool isSna(size_t size) {
 	return size == SNA_48K || size == SNA_128K || size == SNA_128K_LONG;
 }
 
+// .szx: an 8-byte header and then blocks, each a 4-byte name, its length and that many bytes. Read: Z80R (the
+// processor), SPCR (the ports), AY (the sound chip) and RAMP (a 16K page of RAM). A file that needs other memory
+// than this in the processor's sight is refused: a ROM of its own, an Interface 2 or Timex cartridge, or an
+// interface's ROM or RAM paged in (but for a Pentagon's TR-DOS, by B128). Every other block is passed over, among
+// them the tape, the disks, the joysticks and the keyboard.
+enum { SZX_MOST = 16 << 20, SZX_PACKED_MOST = 0x4000 + 0x400 };
+
+struct Szx {
+	int model;
+	uint8_t minor;
+	const uint8_t* cpu;
+	const uint8_t* ports;
+	const uint8_t* ay;
+	bool trdos;
+	unsigned pages;          // a bit for each page the file has
+	uint8_t ram[8][0x4000];
+};
+
+static uint32_t le32(const uint8_t* p) {
+	return le16(p) | (uint32_t) le16(p + 2) << 16;
+}
+
+static bool isSzx(const uint8_t* d, size_t size) {
+	return size >= 8 && !memcmp(d, "ZXST", 4);
+}
+
+// The machines arqZ80 has, by the header's number; -1 for one it hasn't
+static int szxModel(uint8_t machine) {
+	static const int8_t models[] = { SPEC_16K, SPEC_48K, SPEC_128K, SPEC_PLUS2, SPEC_PLUS2A, SPEC_PLUS3, -1, SPEC_PENTAGON };
+	return machine < sizeof(models) ? models[machine] : -1;
+}
+
+static bool szxPage(struct Szx* s, const uint8_t* b, size_t length) {
+	if (length < 3 || b[2] >= 8 || s->pages & 1u << b[2]) {
+		return false;
+	}
+	size_t const held = length - 3;
+	if (!(le16(b) & 1)) {
+		if (held != 0x4000) {
+			return false;
+		}
+		memcpy(s->ram[b[2]], b + 3, 0x4000);
+	} else {
+		if (held > SZX_PACKED_MOST) {
+			return false;
+		}
+		uLongf out = 0x4000;
+		uLong in = (uLong) held;
+		if (uncompress2(s->ram[b[2]], &out, b + 3, &in) != Z_OK || out != 0x4000 || in != held) {
+			return false;
+		}
+	}
+	s->pages |= 1u << b[2];
+	return true;
+}
+
+// A block kept once, at least as long as its fields
+static bool szxKeep(const uint8_t** at, const uint8_t* b, size_t length, size_t fields) {
+	if (*at || length < fields) {
+		return false;
+	}
+	*at = b;
+	return true;
+}
+
+static bool szxBlock(struct Szx* s, const uint8_t* name, const uint8_t* b, size_t length) {
+	if (!memcmp(name, "Z80R", 4)) {
+		return szxKeep(&s->cpu, b, length, 37) && b[28] < 3;
+	}
+	if (!memcmp(name, "SPCR", 4)) {
+		return szxKeep(&s->ports, b, length, 8);
+	}
+	if (!memcmp(name, "AY\0\0", 4)) {
+		return szxKeep(&s->ay, b, length, 18);
+	}
+	if (!memcmp(name, "RAMP", 4)) {
+		return szxPage(s, b, length);
+	}
+	// A Beta 128: paged in is flag 4, and a ROM of its own flag 2
+	if (!memcmp(name, "B128", 4)) {
+		if (length < 4) {
+			return false;
+		}
+		if (!(le32(b) & 4)) {
+			return true;
+		}
+		s->trdos = true;
+		return s->model == SPEC_PENTAGON && !(le32(b) & 2);
+	}
+	if (!memcmp(name, "ROM\0", 4) || !memcmp(name, "IF2R", 4) || !memcmp(name, "DOCK", 4) || !memcmp(name, "LEC\0", 4) || !memcmp(name, "ZXCF", 4)) {
+		return false;
+	}
+	// The interfaces that say whether their memory is paged in
+	if (!memcmp(name, "IF1\0", 4)) {
+		return length >= 2 && !(le16(b) & 4);
+	}
+	if (!memcmp(name, "MFCE", 4)) {
+		return length >= 2 && !(b[1] & 1);
+	}
+	if (!memcmp(name, "OPUS", 4) || !memcmp(name, "PLSD", 4) || !memcmp(name, "SNET", 4)) {
+		return length >= 4 && !(le32(b) & 1);
+	}
+	if (!memcmp(name, "USPE", 4)) {
+		return length >= 1 && !b[0];
+	}
+	if (!memcmp(name, "ZXAT", 4)) {
+		return length >= 8 && b[7] == 0xFF;
+	}
+	return true;
+}
+
+// Reads a whole file before anything of the machine is touched
+static bool readSzx(const uint8_t* d, size_t size, struct Szx* s) {
+	if (size > SZX_MOST || d[4] != 1) {
+		return false;
+	}
+	s->model = szxModel(d[6]);
+	s->minor = d[5];
+	s->cpu = s->ports = s->ay = NULL;
+	s->trdos = false;
+	s->pages = 0;
+	if (s->model < 0) {
+		return false;
+	}
+	for (size_t at = 8; at < size;) {
+		if (size - at < 8) {
+			return false;
+		}
+		size_t const length = le32(d + at + 4);
+		if (length > size - at - 8 || !szxBlock(s, d + at, d + at + 8, length)) {
+			return false;
+		}
+		at += 8 + length;
+	}
+	unsigned const needed = s->model == SPEC_16K ? 1u << 5 : s->model == SPEC_48K ? 1u << 5 | 1u << 2 | 1u << 0 : 0xFF;
+	return s->cpu && s->ports && (s->pages & needed) == needed;
+}
+
+// The byte of RAM the processor sees at an address, or -1 in the ROM
+static int szxByte(const struct Szx* s, uint16_t address) {
+	if (address < 0x4000) {
+		return -1;
+	}
+	unsigned const page = address < 0x8000 ? 5 : address < 0xC000 ? 2 : specHas128(spec.m.model) ? s->ports[1] & 7u : 0;
+	return s->ram[page][address & 0x3FFF];
+}
+
+static bool loadSzx(const struct Szx* s) {
+	struct Z80* const c = &spec.m.cpu;
+	if (s->trdos && !specHasBeta(spec.m.model)) {
+		return false;
+	}
+	for (unsigned page = 0; page < 8; page++) {
+		if (s->pages & 1u << page) {
+			memcpy(spec.m.ram[page], s->ram[page], 0x4000);
+		}
+	}
+	spec.m.border = s->ports[0] & 7;
+	spec.m.ear = s->ports[3] >> 3 & 3;
+	specPage(s->ports[1]);
+	specPage3(s->ports[2]);
+	specPageTrdos(s->trdos);
+	if (s->ay && specHasAy(spec.m.model)) {
+		for (unsigned r = 0; r < 16; r++) {
+			specAyWrite(r, s->ay[2 + r]);
+		}
+		spec.m.ay.address = s->ay[1] & 15;
+	}
+	const uint8_t* const b = s->cpu;
+	c->af.word = le16(b), c->bc.word = le16(b + 2), c->de.word = le16(b + 4), c->hl.word = le16(b + 6);
+	c->af_.word = le16(b + 8), c->bc_.word = le16(b + 10), c->de_.word = le16(b + 12), c->hl_.word = le16(b + 14);
+	c->ix.word = le16(b + 16), c->iy.word = le16(b + 18), c->sp = le16(b + 20), c->pc = le16(b + 22);
+	c->ir.byte.hi = b[24], c->ir.byte.lo = b[25];
+	c->iff1 = b[26] != 0, c->iff2 = b[27] != 0;
+	c->im = b[28];
+	spec.m.clock = le32(b + 29) % specFrameClocks(spec.m.model);
+	c->ei = b[34] & 1;
+	c->halt = b[34] >> 1 & 1;
+	c->q = b[34] >> 2 & 1;
+	// (MEMPTR came with version 1.4)
+	c->wz.word = s->minor >= 4 ? le16(b + 35) : 0;
+	// A halted Z80 is past its HALT here; a file may leave PC on it
+	if (c->halt && szxByte(s, c->pc) == 0x76 && szxByte(s, (uint16_t) (c->pc - 1)) != 0x76) {
+		c->pc++;
+	}
+	return true;
+}
+
+// (128K: too large for the stack)
+static struct Szx szx;
+
 int specSnapshotModel(const uint8_t* d, size_t size) {
+	if (isSzx(d, size)) {
+		return readSzx(d, size, &szx) ? szx.model : -1;
+	}
 	if (isSna(size)) {
 		// (Only one made with TR-DOS's ROM paged in needs a Pentagon)
 		return size == SNA_48K ? SPEC_48K : d[SNA_48K + 3] == 1 ? SPEC_PENTAGON : SPEC_128K;
@@ -185,7 +381,7 @@ static bool loadZ80(const uint8_t* d, size_t size, bool has128) {
 
 bool specSnapshot(const uint8_t* d, size_t size) {
 	int const model = specSnapshotModel(d, size);
-	if (model < 0 || !(isSna(size) ? loadSna(d, size) : loadZ80(d, size, specHas128(spec.m.model)))) {
+	if (model < 0 || !(isSzx(d, size) ? loadSzx(&szx) : isSna(size) ? loadSna(d, size) : loadZ80(d, size, specHas128(spec.m.model)))) {
 		return false;
 	}
 	flags();
